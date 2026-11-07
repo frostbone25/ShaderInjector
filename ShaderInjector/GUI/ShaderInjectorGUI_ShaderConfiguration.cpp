@@ -263,6 +263,17 @@ namespace ShaderInjectorGUI
 		return categories;
 	}
 
+	std::string GetShaderConfigurationCategoryDescription(const ShaderConfiguration::DocumentDisk& document, const std::string& categoryName)
+	{
+		for (const ShaderConfiguration::ShaderConfigurationCategory& category : document.categories)
+		{
+			if (category.name == categoryName)
+				return category.description;
+		}
+
+		return {};
+	}
+
 	void SetConfigurationManagementMessage(const std::string& message);
 
 	void DrawShaderConfigurationCategorySelector(ShaderConfiguration::PropertyDisk& property, const std::vector<std::string>& categories)
@@ -360,11 +371,53 @@ namespace ShaderInjectorGUI
 		return "Unknown preset";
 	}
 
+	void DrawShaderConfigurationDescriptionTooltip(const std::string& description)
+	{
+		if (!description.empty() && ImGui::BeginItemTooltip())
+		{
+			ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.0f);
+			ImGui::TextUnformatted(description.c_str());
+			ImGui::PopTextWrapPos();
+			ImGui::EndTooltip();
+		}
+	}
+
+	void DrawShaderConfigurationDescriptionInput(const char* helpText, std::string& descriptionDraft)
+	{
+		const float descriptionHeight = ImGui::GetTextLineHeight() * 7.0f + ImGui::GetStyle().FramePadding.y * 2.0f;
+		PropertyWidgets::PrepareRow("Description", helpText, descriptionHeight);
+
+		//let imgui grow the draft as needed so existing descriptions remain fully editable.
+		const auto resizeDescription = [](ImGuiInputTextCallbackData* callbackData)
+		{
+			auto& draft = *static_cast<std::string*>(callbackData->UserData);
+			draft.resize(callbackData->BufTextLen);
+			callbackData->Buf = draft.data();
+			return 0;
+		};
+		//wrap within the value column and let imgui show its vertical scrollbar when the text overflows.
+		const ImGuiInputTextFlags descriptionFlags = ImGuiInputTextFlags_CallbackResize | ImGuiInputTextFlags_WordWrap;
+		ImGui::InputTextMultiline("##Description", descriptionDraft.data(), descriptionDraft.capacity() + 1, ImVec2(ImGui::CalcItemWidth(), descriptionHeight), descriptionFlags, resizeDescription, &descriptionDraft);
+	}
+
 	void DrawShaderConfigurationManagement(ShaderConfiguration::DocumentDisk& document, const std::vector<std::string>& categories)
 	{
+		static std::string editingPresetID;
+		static std::string savedPresetDescription;
+		static std::string presetDescriptionDraft;
+
 		const bool operationRunning = ShaderConfigurationOperationIsRunning();
 		const std::vector<ShaderConfiguration::PresetDisk>& presets = DatabaseShaderConfigurations::GetPresets();
 		const std::string activePresetName = GetShaderConfigurationPresetName(document);
+		const auto getActiveDescription = [&document, &presets]() -> std::string
+		{
+			for (const ShaderConfiguration::PresetDisk& preset : presets)
+			{
+				if (preset.id == document.presetID)
+					return preset.description;
+			}
+			return {};
+		};
 
 		ImGui::BeginDisabled(operationRunning);
 		PropertyWidgets::PrepareRow("Active preset");
@@ -381,12 +434,16 @@ namespace ShaderInjectorGUI
 				if (ImGui::Selectable(preset.name.c_str(), selected) && !selected)
 					SelectShaderConfigurationPreset(preset.id);
 
+				DrawShaderConfigurationDescriptionTooltip(preset.description);
+
 				if (selected)
 					ImGui::SetItemDefaultFocus();
 			}
 
 			ImGui::EndCombo();
 		}
+		else
+			DrawShaderConfigurationDescriptionTooltip(getActiveDescription());
 
 		ImGui::SameLine();
 		ImGui::BeginDisabled(operationRunning || !gShaderConfigurationDirty);
@@ -407,10 +464,23 @@ namespace ShaderInjectorGUI
 		{
 			PropertyWidgets::PrepareRow("Preset name");
 			ImGui::InputTextWithHint("##PresetName", "Name for create or rename", gPresetName, sizeof(gPresetName));
-			const float presetActionWidth = (std::max)(1.0f, (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 3.0f) / 4.0f);
+			const std::string activeDescription = getActiveDescription();
+
+			//keep the draft tied to the preset whose text was loaded this frame.
+			if (editingPresetID != document.presetID || savedPresetDescription != activeDescription)
+			{
+				editingPresetID = document.presetID;
+				savedPresetDescription = activeDescription;
+				presetDescriptionDraft = activeDescription;
+			}
+
+			ImGui::PushID(editingPresetID.c_str());
+			DrawShaderConfigurationDescriptionInput("This text is saved in the preset and appears when you hover over it.", presetDescriptionDraft);
+			ImGui::PopID();
+
 			ImGui::BeginDisabled(gShaderConfigurationDirty);
 
-			if (ImGui::Button("Create##ShaderConfigurationPreset", ImVec2(presetActionWidth, 0)))
+			if (ImGui::Button("Create##ShaderConfigurationPreset"))
 			{
 				std::string error;
 
@@ -427,7 +497,7 @@ namespace ShaderInjectorGUI
 
 			ImGui::SameLine();
 
-			if (ImGui::Button("Rename##ShaderConfigurationPreset", ImVec2(presetActionWidth, 0)))
+			if (ImGui::Button("Rename##ShaderConfigurationPreset"))
 			{
 				std::string error;
 
@@ -440,20 +510,37 @@ namespace ShaderInjectorGUI
 					SetConfigurationManagementMessage(error);
 			}
 
+			ImGui::EndDisabled();
 			ImGui::SameLine();
 
-			if (ImGui::Button("Delete##ShaderConfigurationPreset", ImVec2(presetActionWidth, 0)))
+			ImGui::BeginDisabled(editingPresetID != document.presetID || presetDescriptionDraft == savedPresetDescription);
+			if (ImGui::Button("Save Description##ShaderConfigurationPreset"))
 			{
-				gPresetIDPendingDelete = document.presetID;
-				gDeletePresetConfirmationOpen = true;
+				std::string error;
+				if (DatabaseShaderConfigurations::SetPresetDescription(editingPresetID, presetDescriptionDraft, error))
+				{
+					savedPresetDescription = presetDescriptionDraft;
+					SetConfigurationManagementMessage("");
+				}
+				else
+					SetConfigurationManagementMessage(error);
 			}
 
 			ImGui::EndDisabled();
 
 			ImGui::SameLine();
 
-			if (ImGui::Button("Open Folder##ShaderConfigurationPresets", ImVec2(presetActionWidth, 0)) && !ShaderInjectorIO::OpenDirectory(ShaderInjectorIO::GetShaderConfigurationDirectory()))
+			if (ImGui::Button("Open Folder##ShaderConfigurationPresets") && !ShaderInjectorIO::OpenDirectory(ShaderInjectorIO::GetShaderConfigurationDirectory()))
 				WriteToRuntimeLogError("Could not open the Shader Configuration folder.");
+
+			ImGui::SameLine();
+			ImGui::BeginDisabled(gShaderConfigurationDirty);
+			if (ImGui::Button("Delete##ShaderConfigurationPreset"))
+			{
+				gPresetIDPendingDelete = document.presetID;
+				gDeletePresetConfirmationOpen = true;
+			}
+			ImGui::EndDisabled();
 			ImGui::TreePop();
 		}
 
@@ -497,24 +584,30 @@ namespace ShaderInjectorGUI
 			ImGui::TextWrapped("%s", gConfigurationManagementMessage);
 	}
 
-	void DrawShaderConfigurationCategories(const std::vector<std::string>& categories)
+	void DrawShaderConfigurationCategories(const ShaderConfiguration::DocumentDisk& document, const std::vector<std::string>& categories)
 	{
+		static std::string selectedCategoryName = "Uncategorized";
+		static std::string editingCategoryName;
+		static std::string savedDescription;
+		static std::string descriptionDraft;
+
 		const bool operationRunning = ShaderConfigurationOperationIsRunning();
 		ImGui::BeginDisabled(operationRunning);
-		static int selectedCategoryIndex = 0;
-		if (selectedCategoryIndex >= static_cast<int>(categories.size()))
-			selectedCategoryIndex = 0;
+
+		//track the selection by name because adding or renaming a category can reorder the list.
+		if (std::find(categories.begin(), categories.end(), selectedCategoryName) == categories.end())
+			selectedCategoryName = "Uncategorized";
 
 		PropertyWidgets::PrepareRow("Recognized category");
 
-		if (ImGui::BeginCombo("##ManageCategory", categories[selectedCategoryIndex].c_str()))
+		if (ImGui::BeginCombo("##ManageCategory", selectedCategoryName.c_str()))
 		{
-			for (size_t categoryIndex = 0; categoryIndex < categories.size(); ++categoryIndex)
+			for (const std::string& categoryName : categories)
 			{
-				if (ImGui::Selectable(categories[categoryIndex].c_str(), selectedCategoryIndex == static_cast<int>(categoryIndex)))
+				if (ImGui::Selectable(categoryName.c_str(), selectedCategoryName == categoryName))
 				{
-					selectedCategoryIndex = static_cast<int>(categoryIndex);
-					std::snprintf(gCategoryName, sizeof(gCategoryName), "%s", categories[categoryIndex].c_str());
+					selectedCategoryName = categoryName;
+					std::snprintf(gCategoryName, sizeof(gCategoryName), "%s", categoryName.c_str());
 				}
 			}
 
@@ -524,15 +617,28 @@ namespace ShaderInjectorGUI
 		PropertyWidgets::PrepareRow("Category name");
 		ImGui::InputTextWithHint("##NewCategoryName", "Name for add or rename", gCategoryName, sizeof(gCategoryName));
 
-		const float categoryActionWidth = (std::max)(1.0f, (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 2.0f) / 3.0f);
+		const std::string currentDescription = GetShaderConfigurationCategoryDescription(document, selectedCategoryName);
 
-		if (ImGui::Button("Add##ShaderConfigurationCategory", ImVec2(categoryActionWidth, 0)))
+		//start from the catalog text when the selection or the saved description changes.
+		if (editingCategoryName != selectedCategoryName || savedDescription != currentDescription)
+		{
+			editingCategoryName = selectedCategoryName;
+			savedDescription = currentDescription;
+			descriptionDraft = currentDescription;
+		}
+
+		ImGui::PushID(selectedCategoryName.c_str());
+		DrawShaderConfigurationDescriptionInput("This text appears when you hover over the category in the properties list.", descriptionDraft);
+		ImGui::PopID();
+
+		if (ImGui::Button("Add##ShaderConfigurationCategory"))
 		{
 			std::string error;
 
 			if (DatabaseShaderConfigurations::AddCategory(gCategoryName, error))
 			{
 				MarkShaderConfigurationEdited(false, false);
+				selectedCategoryName = StringHelper::TrimWhitespace(gCategoryName);
 				gCategoryName[0] = '\0';
 				SetConfigurationManagementMessage("");
 			}
@@ -542,15 +648,16 @@ namespace ShaderInjectorGUI
 
 		ImGui::SameLine();
 
-		if (ImGui::Button("Rename##ShaderConfigurationCategory", ImVec2(categoryActionWidth, 0)))
+		if (ImGui::Button("Rename##ShaderConfigurationCategory"))
 		{
 			std::string error;
 
-			if (categories[selectedCategoryIndex] == "Uncategorized")
+			if (selectedCategoryName == "Uncategorized")
 				SetConfigurationManagementMessage("The Uncategorized category cannot be renamed.");
-			else if (DatabaseShaderConfigurations::RenameCategory(categories[selectedCategoryIndex], gCategoryName, error))
+			else if (DatabaseShaderConfigurations::RenameCategory(selectedCategoryName, gCategoryName, error))
 			{
 				MarkShaderConfigurationEdited(false, false);
+				selectedCategoryName = StringHelper::TrimWhitespace(gCategoryName);
 				gCategoryName[0] = '\0';
 				SetConfigurationManagementMessage("");
 			}
@@ -560,13 +667,31 @@ namespace ShaderInjectorGUI
 
 		ImGui::SameLine();
 
-		if (ImGui::Button("Remove##ShaderConfigurationCategory", ImVec2(categoryActionWidth, 0)))
+		ImGui::BeginDisabled(descriptionDraft == savedDescription);
+		if (ImGui::Button("Save Description##ShaderConfigurationCategory"))
+		{
+			std::string error;
+			if (DatabaseShaderConfigurations::SetCategoryDescription(selectedCategoryName, descriptionDraft, error))
+			{
+				savedDescription = descriptionDraft;
+				SetConfigurationManagementMessage("");
+			}
+			else
+				SetConfigurationManagementMessage(error);
+		}
+		ImGui::EndDisabled();
+
+		ImGui::SameLine();
+
+		if (ImGui::Button("Remove##ShaderConfigurationCategory"))
 		{
 			std::string error;
 
-			if (DatabaseShaderConfigurations::RemoveCategory(categories[selectedCategoryIndex], error))
+			if (DatabaseShaderConfigurations::RemoveCategory(selectedCategoryName, error))
 			{
 				MarkShaderConfigurationEdited(false, false);
+				selectedCategoryName = "Uncategorized";
+				gCategoryName[0] = '\0';
 				SetConfigurationManagementMessage("");
 			}
 			else
@@ -574,7 +699,6 @@ namespace ShaderInjectorGUI
 		}
 
 		ImGui::EndDisabled();
-
 	}
 
 	bool DrawShaderConfigurationProperty(ShaderConfiguration::PropertyDisk& property, bool operationRunning)
@@ -1164,14 +1288,33 @@ namespace ShaderInjectorGUI
 
 		ImGui::SetNextItemWidth(-FLT_MIN);
 		ImGui::InputTextWithHint("##ShaderConfigurationSearch", "Search properties...", gShaderConfigurationSearch, sizeof(gShaderConfigurationSearch));
+
+		const bool expandCategories = ImGui::Button("Expand Categories");
+		ImGui::SameLine();
+		const bool collapseCategories = ImGui::Button("Collapse Categories");
 		DrawShaderConfigurationProgress();
 
+		static std::string previousSearch;
 		const std::string lowercaseSearch = StringHelper::LowercaseAscii(StringHelper::TrimWhitespace(gShaderConfigurationSearch));
 		const bool operationRunning = ShaderConfigurationOperationIsRunning();
 		size_t visiblePropertyCount = 0;
 
-		if (ImGui::BeginChild("ShaderConfiguration##PropertyList", ImVec2(0, 260), ImGuiChildFlags_Borders))
+		if (ImGui::BeginChild("ShaderConfiguration##PropertyList", ImVec2(0, 260), ImGuiChildFlags_Borders | ImGuiChildFlags_ResizeY))
 		{
+			//update the tree state even for categories hidden by the current search.
+			if (expandCategories || collapseCategories)
+			{
+				for (const std::string& categoryName : categories)
+				{
+					ImGui::PushID(categoryName.c_str());
+					ImGui::GetStateStorage()->SetBool(ImGui::GetID("##ShaderConfigurationCategory"), expandCategories);
+					ImGui::PopID();
+				}
+			}
+
+			//open matching groups once per search so they can still be collapsed while filtering.
+			const bool revealSearchMatches = !lowercaseSearch.empty() && lowercaseSearch != previousSearch && !collapseCategories;
+			previousSearch = lowercaseSearch;
 			size_t sourceGroupStart = 0;
 
 			while (sourceGroupStart < categories.size())
@@ -1200,10 +1343,11 @@ namespace ShaderInjectorGUI
 
 					ImGui::PushID(categories[sourceGroupStart].c_str());
 
-					if (!lowercaseSearch.empty())
+					if (revealSearchMatches)
 						ImGui::SetNextItemOpen(true, ImGuiCond_Always);
 
 					const bool sourceGroupOpen = ImGui::TreeNodeEx("##ShaderConfigurationCategory", ImGuiTreeNodeFlags_SpanAvailWidth, "%s", groupLabel.c_str());
+					DrawShaderConfigurationDescriptionTooltip(GetShaderConfigurationCategoryDescription(configurationDocument, categories[sourceGroupStart]));
 
 					if (sourceGroupOpen)
 					{
@@ -1302,7 +1446,7 @@ namespace ShaderInjectorGUI
 			{
 				const std::vector<std::string> currentCategories = ShaderConfigurationCategoryNames(configurationDocument);
 				ImGui::SeparatorText("Categories");
-				DrawShaderConfigurationCategories(currentCategories);
+				DrawShaderConfigurationCategories(configurationDocument, currentCategories);
 				const std::vector<std::string> updatedCategories = ShaderConfigurationCategoryNames(configurationDocument);
 				ImGui::BeginDisabled(ShaderConfigurationOperationIsRunning());
 				DrawAddRenderPassProperty(updatedCategories);

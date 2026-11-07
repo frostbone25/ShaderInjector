@@ -237,6 +237,67 @@ namespace
 		return panelBottom;
 	}
 
+	void CheckMultilinePropertyRow()
+	{
+		BeginFrame(420.0f, 300.0f);
+		const float controlHeight = 65.0f;
+		const float rowRight = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+		PropertyWidgets::PrepareRow("Description", nullptr, controlHeight);
+		const ImRect labelRect = GImGui->LastItemData.Rect;
+		char description[64]{};
+		ImGui::InputTextMultiline("##Description", description, sizeof(description), ImVec2(ImGui::CalcItemWidth(), controlHeight));
+		const ImRect controlRect = GImGui->LastItemData.Rect;
+		Check(controlRect.Min.y > labelRect.Min.y && controlRect.Max.y < labelRect.Max.y, "multiline input fits within the property row height");
+		Check(controlRect.Min.x > labelRect.Max.x && controlRect.Max.x < rowRight, "multiline input fits within the padded value column");
+		EndFrame();
+	}
+
+	void CheckCategoryHeaderTooltip()
+	{
+		auto& document = DatabaseShaderConfigurations::GetEditableDocument();
+		Check(!document.properties.empty(), "find a property for the category hover test");
+		if (document.properties.empty())
+			return;
+
+		const ShaderConfiguration::DocumentDisk originalDocument = document;
+		document.properties.resize(1);
+		document.properties.front().category = "Lighting";
+		document.categories = {{"Lighting", "Controls lighting intensity."}};
+
+		const bool originalAdvancedMode = Globals::gShaderInjectorAdvancedMode;
+		Globals::gShaderInjectorAdvancedMode = false;
+		const ImGuiHoveredFlags originalHoverFlags = ImGui::GetStyle().HoverFlagsForTooltipMouse;
+		ImGui::GetStyle().HoverFlagsForTooltipMouse = ImGuiHoveredFlags_None;
+
+		BeginFrame(1200.0f, 900.0f);
+		ImGui::SetNextItemOpen(true, ImGuiCond_Always);
+		const ImGuiID propertyListID = ImGui::GetID("ShaderConfiguration##PropertyList");
+		ShaderInjectorGUI::DrawShaderConfiguration();
+		ImVec2 headerPosition(-100.0f, -100.0f);
+		for (const ImGuiWindow* childWindow : ImGui::GetCurrentWindow()->DC.ChildWindows)
+		{
+			if (childWindow->ChildId == propertyListID)
+				headerPosition = ImVec2(childWindow->DC.CursorStartPos.x + ImGui::GetFontSize(), childWindow->DC.CursorStartPos.y + ImGui::GetFontSize() * 0.5f);
+		}
+		EndFrame();
+
+		BeginFrame(1200.0f, 900.0f, headerPosition);
+		ShaderInjectorGUI::DrawShaderConfiguration();
+		const ImGuiWindow* tooltip = ImGui::FindWindowByName("##Tooltip_00");
+		Check(tooltip && tooltip->Active, "hovering a category header shows its tooltip in basic mode");
+		EndFrame();
+
+		document.categories.front().description.clear();
+		BeginFrame(1200.0f, 900.0f, headerPosition);
+		ShaderInjectorGUI::DrawShaderConfiguration();
+		Check(!tooltip || !tooltip->Active, "a category without a description has no tooltip");
+		EndFrame();
+
+		ImGui::GetStyle().HoverFlagsForTooltipMouse = originalHoverFlags;
+		Globals::gShaderInjectorAdvancedMode = originalAdvancedMode;
+		document = originalDocument;
+	}
+
 	void CheckPresetSelectionAppliesValues()
 	{
 		const std::string originalPresetID = DatabaseShaderConfigurations::GetEditableDocument().presetID;
@@ -506,6 +567,8 @@ bool RunShaderConfigurationUITests()
 	io.Fonts->GetTexDataAsRGBA32(&fontPixels, &fontWidth, &fontHeight);
 	GImGui->ErrorCallback = CaptureImGuiError;
 
+	CheckMultilinePropertyRow();
+	CheckCategoryHeaderTooltip();
 	CheckSelectablePropertyRow();
 	CheckConfigurationPropertySelection();
 	CheckPanelIdleAndBusyStates();

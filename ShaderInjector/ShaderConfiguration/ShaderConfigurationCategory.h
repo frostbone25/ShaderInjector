@@ -10,7 +10,8 @@ namespace ShaderConfiguration
 	{
 	public:
 		std::string name;
+		std::string description;
 
-		NLOHMANN_ORDERED_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(ShaderConfigurationCategory, name)
+		NLOHMANN_ORDERED_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(ShaderConfigurationCategory, name, description)
 	};
 } //namespace ShaderConfiguration

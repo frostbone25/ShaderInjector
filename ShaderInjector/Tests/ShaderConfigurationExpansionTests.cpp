@@ -68,6 +68,9 @@ namespace
 
 	bool CheckCategorySource(ExpansionChecks& checks)
 	{
+		const auto legacyCategory = nlohmann::ordered_json{{"name", "Lighting"}}.get<ShaderConfiguration::ShaderConfigurationCategory>();
+		checks.Check(legacyCategory.name == "Lighting" && legacyCategory.description.empty(), "older categories load with an empty description");
+
 		const std::string bom = "\xEF\xBB\xBF";
 		const std::string sourceText = bom +
 			"// general note\r\n"
@@ -243,6 +246,9 @@ namespace
 		checks.Check(DatabaseShaderConfigurations::CreatePreset("Performance Copy", error), "create a preset using the selected values");
 		const std::string createdPresetID = DatabaseShaderConfigurations::GetDocument().presetID;
 		checks.Check(!createdPresetID.empty() && createdPresetID != performancePresetID, "created preset receives an independent stable ID");
+		const std::string presetDescription = "Performance preset.\nReduces lighting cost by 20%.";
+		checks.Check(DatabaseShaderConfigurations::SetPresetDescription(createdPresetID, presetDescription, error), "save an embedded preset description");
+		checks.Check(DatabaseShaderConfigurations::SavePreset(error), "save preset values after editing its description");
 		checks.Check(DatabaseShaderConfigurations::RenamePreset(createdPresetID, "Performance Copy Renamed", error), "rename created preset without changing its ID");
 		checks.Check(DatabaseShaderConfigurations::GetDocument().presetID == createdPresetID, "renaming a preset retains its stable ID");
 		checks.Check(DatabaseShaderConfigurations::GetAppliedConfiguration() == appliedSnapshot, "preset editing does not publish a new applied snapshot");
@@ -281,7 +287,19 @@ namespace
 					sourceWithoutCategory.erase(categoryStart, categoryEnd - categoryStart + 1);
 			}
 			checks.Check(sourceWithoutCategory == sourceBeforeCategory, "category authoring changes only the metadata comment bytes");
+
+			const std::string categoryDescription = "Controls the shader effect strength.\nValues are shown in percent (%).";
+			checks.Check(DatabaseShaderConfigurations::SetCategoryDescription("Expansion Group", categoryDescription, error), "save a multiline category description");
+			std::string sourceAfterDescription;
+			checks.Check(ShaderInjectorIO::ReadTextFile(mainPath, sourceAfterDescription) && sourceAfterDescription == sourceWithCategory, "description edits preserve shader source bytes");
 			checks.Check(DatabaseShaderConfigurations::RenameCategory("Expansion Group", "Renamed Group", error), "rename category metadata");
+			ShaderConfiguration::DocumentDisk savedCatalog;
+			checks.Check(ShaderConfiguration::LoadJson(catalogPath, savedCatalog), "load catalog with the renamed category");
+			checks.Check(std::any_of(savedCatalog.categories.begin(), savedCatalog.categories.end(), [&categoryDescription](const ShaderConfiguration::ShaderConfigurationCategory& category)
+			{
+				return category.name == "Renamed Group" && category.description == categoryDescription;
+			}), "category rename preserves the saved description");
+			checks.Check(DatabaseShaderConfigurations::SetCategoryDescription("Renamed Group", "", error), "clear the saved category description");
 			checks.Check(DatabaseShaderConfigurations::RemoveCategory("Renamed Group", error), "remove category and restore Uncategorized grouping");
 		}
 
@@ -318,6 +336,9 @@ namespace
 		checks.Check(!renderPassProperty.id.empty(), "custom render pass binding has a stable property ID");
 		checks.Check(DatabaseShaderConfigurations::ApplyChanges().succeeded, "apply custom render pass definitions");
 		checks.Check(DatabaseShaderConfigurations::ReloadProperties(), "reload configuration with custom render pass properties");
+		const std::string describedPresetPath = ShaderInjectorIO::JoinPath(presetDirectory, ShaderConfiguration::GetPresetFileName(createdPresetID));
+		ShaderConfiguration::PresetDisk describedPreset;
+		checks.Check(ShaderConfiguration::LoadPresetJson(describedPresetPath, describedPreset) && describedPreset.description == presetDescription, "preset description survives saving values, renaming, applying, and reloading");
 		const auto& reloadedProperties = DatabaseShaderConfigurations::GetEditableDocument().properties;
 		checks.Check(std::any_of(reloadedProperties.begin(), reloadedProperties.end(), [](const ShaderConfiguration::PropertyDisk& property)
 			{ return property.propertyType == ShaderConfiguration::PropertyType::RenderPass && property.renderPassID == "ExpansionTestPass"; }), "custom render pass definitions survive metadata reload");
@@ -358,6 +379,7 @@ namespace
 
 		SetConfigurationTestSaveFailure(true);
 		checks.Check(!DatabaseShaderConfigurations::AddCategory("Must Not Persist", error), "category creation reports failed catalog save");
+		checks.Check(!DatabaseShaderConfigurations::SetCategoryDescription("Rollback Group", "Must not persist", error), "category description reports failed catalog save");
 		checks.Check(!DatabaseShaderConfigurations::SetPropertyCategory(propertyID, "Uncategorized", error), "property category reports failed catalog save");
 		checks.Check(!DatabaseShaderConfigurations::RenameCategory("Rollback Group", "Failed Rename", error), "category rename reports failed catalog save");
 		checks.Check(!DatabaseShaderConfigurations::RemoveCategory("Rollback Group", error), "category removal reports failed catalog save");

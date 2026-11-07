@@ -24,7 +24,7 @@ namespace PropertyWidgets
 		return std::string("###") + controlID;
 	}
 
-	static bool PreparePropertyRow(const char* label, const char* helpText, bool selectable, bool selected)
+	static bool PreparePropertyRow(const char* label, const char* helpText, bool selectable, bool selected, float controlHeight)
 	{
 		ImGuiWindow* window = ImGui::GetCurrentWindow();
 		const ImGuiID frameKey = ImHashStr("PropertyWidgets.LastRowFrame");
@@ -56,7 +56,8 @@ namespace PropertyWidgets
 		//both cells share a height, including enough room for wrapped labels and padding around the control.
 		const float labelTextWidth = (std::max)(1.0f, labelColumnWidth - cellPadding.x * 2.0f);
 		const ImVec2 labelTextSize = ImGui::CalcTextSize(visibleLabel.c_str(), nullptr, false, labelTextWidth);
-		const float rowHeight = (std::max)(ImGui::GetFrameHeight(), labelTextSize.y + style.FramePadding.y * 2.0f) + cellPadding.y * 2.0f;
+		const float minimumControlHeight = (std::max)(ImGui::GetFrameHeight(), controlHeight);
+		const float rowHeight = (std::max)(minimumControlHeight, labelTextSize.y + style.FramePadding.y * 2.0f) + cellPadding.y * 2.0f;
 		const ImVec2 columnBoundary(rowPosition.x + labelColumnWidth, rowPosition.y);
 		const ImVec2 rowBottomRight(rowPosition.x + rowWidth, rowPosition.y + rowHeight);
 
@@ -126,14 +127,14 @@ namespace PropertyWidgets
 		return clicked;
 	}
 
-	void PrepareRow(const char* label, const char* helpText)
+	void PrepareRow(const char* label, const char* helpText, float controlHeight)
 	{
-		PreparePropertyRow(label, helpText, false, false);
+		PreparePropertyRow(label, helpText, false, false, controlHeight);
 	}
 
 	bool PrepareSelectableRow(const char* label, const char* helpText, bool selected)
 	{
-		return PreparePropertyRow(label, helpText, true, selected);
+		return PreparePropertyRow(label, helpText, true, selected, 0.0f);
 	}
 } //namespace PropertyWidgets
 

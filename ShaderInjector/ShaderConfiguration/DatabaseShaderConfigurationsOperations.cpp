@@ -61,6 +61,7 @@ namespace DatabaseShaderConfigurations
 			if (ShaderConfiguration::LoadPresetJson(presetPath, savedPreset) && savedPreset.id == preset.id)
 			{
 				preset.name = savedPreset.name;
+				preset.description = std::move(savedPreset.description);
 				preset.values = std::move(savedPreset.values);
 			}
 

@@ -32,8 +32,10 @@ namespace DatabaseShaderConfigurations
 	bool SavePreset(std::string& outError);
 	bool CreatePreset(const std::string& name, std::string& outError);
 	bool RenamePreset(const std::string& presetID, const std::string& newName, std::string& outError);
+	bool SetPresetDescription(const std::string& presetID, const std::string& description, std::string& outError);
 	bool DeletePreset(const std::string& presetID, std::string& outError);
 	bool AddCategory(const std::string& name, std::string& outError);
+	bool SetCategoryDescription(const std::string& name, const std::string& description, std::string& outError);
 	bool RenameCategory(const std::string& oldName, const std::string& newName, std::string& outError);
 	bool RemoveCategory(const std::string& name, std::string& outError);
 	bool SetPropertyCategory(const std::string& propertyID, const std::string& category, std::string& outError);

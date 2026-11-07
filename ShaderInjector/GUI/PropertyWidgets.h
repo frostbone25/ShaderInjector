@@ -11,7 +11,7 @@ namespace PropertyWidgets
 	inline float labelWidthFraction = 1.0f / 3.0f;
 
 	//custom controls can share the same columns, including a text field with an adjacent action button.
-	void PrepareRow(const char* label, const char* helpText = nullptr);
+	void PrepareRow(const char* label, const char* helpText = nullptr, float controlHeight = 0.0f);
 
 	//a selectable label keeps the same wrapped row and leaves the value widget in its usual column.
 	bool PrepareSelectableRow(const char* label, const char* helpText, bool selected);

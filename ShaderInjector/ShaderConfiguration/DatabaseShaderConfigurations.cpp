@@ -298,7 +298,10 @@ namespace DatabaseShaderConfigurations
 				ShaderConfiguration::PresetDisk migratedPreset = MakePreset(gDocument, ShaderConfiguration::defaultPresetName);
 				ShaderConfiguration::PresetDisk* existingDefaultPreset = FindPreset(migratedPreset.id);
 				if (existingDefaultPreset)
+				{
+					migratedPreset.description = existingDefaultPreset->description;
 					*existingDefaultPreset = migratedPreset;
+				}
 				else
 					gPresets.push_back(migratedPreset);
 				std::string migrationError;
@@ -468,6 +471,7 @@ namespace DatabaseShaderConfigurations
 			return false;
 		}
 		ShaderConfiguration::PresetDisk preset = MakePreset(gDocument, existingPreset->name);
+		preset.description = existingPreset->description;
 		if (!ShaderConfiguration::WritePresetAtomically(PresetPath(preset.id), preset, outError))
 		{
 			return false;
@@ -523,6 +527,29 @@ namespace DatabaseShaderConfigurations
 		}
 		*preset = std::move(renamed);
 		outError.clear();
+		return true;
+	}
+
+	bool SetPresetDescription(const std::string& presetID, const std::string& description, std::string& outError)
+	{
+		EnsureLoaded();
+		std::lock_guard<std::recursive_mutex> configurationLock(gConfigurationMutex);
+		ShaderConfiguration::PresetDisk* preset = FindPreset(presetID);
+
+		if (!preset)
+		{
+			outError = "The selected preset does not exist.";
+			return false;
+		}
+
+		//write a copy so a failed save keeps the previous description and values.
+		ShaderConfiguration::PresetDisk updatedPreset = *preset;
+		updatedPreset.description = description;
+
+		if (!ShaderConfiguration::WritePresetAtomically(PresetPath(presetID), updatedPreset, outError))
+			return false;
+
+		preset->description = std::move(updatedPreset.description);
 		return true;
 	}
 
@@ -582,6 +609,36 @@ namespace DatabaseShaderConfigurations
 		if (!SaveCatalog(outError))
 		{
 			gDocument.categories.pop_back();
+			return false;
+		}
+
+		return true;
+	}
+
+	bool SetCategoryDescription(const std::string& name, const std::string& description, std::string& outError)
+	{
+		EnsureLoaded();
+		std::lock_guard<std::recursive_mutex> configurationLock(gConfigurationMutex);
+
+		const auto category = std::find_if(gDocument.categories.begin(), gDocument.categories.end(), [&name](const ShaderConfiguration::ShaderConfigurationCategory& item) { return item.name == name; });
+
+		if (category == gDocument.categories.end() && name != "Uncategorized")
+		{
+			outError = "The category does not exist.";
+			return false;
+		}
+
+		auto previousCategories = gDocument.categories;
+
+		//a fresh source scan can show Uncategorized before it has an entry in the catalog.
+		if (category == gDocument.categories.end())
+			gDocument.categories.push_back({name, description});
+		else
+			category->description = description;
+
+		if (!SaveCatalog(outError))
+		{
+			gDocument.categories = std::move(previousCategories);
 			return false;
 		}
 
