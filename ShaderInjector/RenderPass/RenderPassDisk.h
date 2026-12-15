@@ -13,6 +13,7 @@
 #include "Enum/RenderPassPassOperation.h"
 #include "Enum/RenderPassDispatchMode.h"
 #include "Enum/RenderPassViewportMode.h"
+#include "Enum/RenderPassTextureLayout.h"
 #include "Enum/RenderPassResourceAccess.h"
 #include "Enum/RenderPassGameResourceViewType.h"
 #include "Enum/RenderPassEventType.h"
@@ -43,10 +44,15 @@ namespace RenderPass
 		ShaderResource::ResolutionPolicyDisk resolution;
 		DispatchPolicyDisk dispatch;
 		ViewportPolicyDisk viewport;
+		//scene-buffer layout follows dynamic resolution's active view; view-local textures are written whole.
+		TextureLayout textureLayout = TextureLayout::SceneBuffer;
 		std::vector<LogicalResourceBindingDisk> inputs;
 		std::vector<LogicalResourceBindingDisk> outputs;
 		std::vector<RuntimeResourceDefinitionDisk> runtimeResources;
 		uint32_t chainDownsampleFactor = 8;
+		int32_t consumerMipPadding = -1;
+		//runtime-only cap derived from direct consumer resolution policies; zero means unlimited.
+		uint32_t resolvedMipLevelLimit = 0;
 		uint32_t sourceTextureShaderRegister = 0;
 		uint32_t sourceTextureRegisterSpace = 0;
 		bool trackResourceBindings = true;
@@ -99,10 +105,12 @@ namespace RenderPass
 			resolution,
 			dispatch,
 			viewport,
+			textureLayout,
 			inputs,
 			outputs,
 			runtimeResources,
 			chainDownsampleFactor,
+			consumerMipPadding,
 			sourceTextureShaderRegister,
 			sourceTextureRegisterSpace,
 			trackResourceBindings,

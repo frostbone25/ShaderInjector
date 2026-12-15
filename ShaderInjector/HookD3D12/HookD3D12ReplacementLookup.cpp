@@ -220,9 +220,11 @@ namespace HookD3D12
 		}
 	}
 
-	void RebuildCapturedShaderLocationIndex()
+	//index pipelines from the given positions onward. The capture vectors are append-only, so indexing
+	//just the new tail gives the same map as a full rebuild (graphics: first wins; stream: last wins and
+	//overrides graphics) without re-walking every PSO the game has created so far.
+	static void IndexCapturedShaderLocations(size_t firstGraphicsPipeline, size_t firstStreamPipeline)
 	{
-		gCapturedShaderLocations.clear();
 
 		const ShaderTarget::ShaderType graphicsTypes[] =
 		{
@@ -245,7 +247,7 @@ namespace HookD3D12
 			ShaderTarget::MeshShader,
 		};
 
-		for (size_t pipelineIndex = 0; pipelineIndex < gGraphicsPipelines.size(); ++pipelineIndex)
+		for (size_t pipelineIndex = firstGraphicsPipeline; pipelineIndex < gGraphicsPipelines.size(); ++pipelineIndex)
 		{
 			for (ShaderTarget::ShaderType shaderType : graphicsTypes)
 			{
@@ -256,7 +258,7 @@ namespace HookD3D12
 			}
 		}
 
-		for (size_t pipelineIndex = 0; pipelineIndex < gPipelineStates.size(); ++pipelineIndex)
+		for (size_t pipelineIndex = firstStreamPipeline; pipelineIndex < gPipelineStates.size(); ++pipelineIndex)
 		{
 			for (ShaderTarget::ShaderType shaderType : streamTypes)
 			{
@@ -271,6 +273,19 @@ namespace HookD3D12
 		gIndexedStreamPipelineCount = gPipelineStates.size();
 	}
 
+	void RebuildCapturedShaderLocationIndex()
+	{
+		gCapturedShaderLocations.clear();
+		IndexCapturedShaderLocations(0, 0);
+	}
+
+	static bool gCapturedShaderLocationsStale = false;
+
+	void InvalidateCapturedShaderLocationIndex()
+	{
+		gCapturedShaderLocationsStale = true;
+	}
+
 	const std::vector<uint8_t>* FindCapturedShaderBytecode(
 		uint64_t shaderHash,
 		ShaderTarget::ShaderType shaderType,
@@ -278,10 +293,19 @@ namespace HookD3D12
 	{
 		outStreamPipeline = false;
 
-		if (gIndexedGraphicsPipelineCount != gGraphicsPipelines.size() ||
-			gIndexedStreamPipelineCount != gPipelineStates.size())
+		//released captures have zero hashes, so a full rebuild indexes only live pipelines.
+		if (gCapturedShaderLocationsStale ||
+			gIndexedGraphicsPipelineCount > gGraphicsPipelines.size() ||
+			gIndexedStreamPipelineCount > gPipelineStates.size())
 		{
+			gCapturedShaderLocationsStale = false;
 			RebuildCapturedShaderLocationIndex();
+		}
+		else if (gIndexedGraphicsPipelineCount != gGraphicsPipelines.size() ||
+				 gIndexedStreamPipelineCount != gPipelineStates.size())
+		{
+			//the stream pass must still run after graphics so a stream entry keeps priority.
+			IndexCapturedShaderLocations(gIndexedGraphicsPipelineCount, gIndexedStreamPipelineCount);
 		}
 
 		const auto location = gCapturedShaderLocations.find(ShaderIdentityKey{shaderHash, shaderType});
@@ -703,23 +727,21 @@ namespace HookD3D12
 		//the driver for another blob or spending a rebuild slot.
 		for (const auto& target : gLoadedShaderTargets)
 		{
-			if (!IsShaderTargetEffectivelyEnabled(target))
-				continue;
+			bool lengthCanMatch =
+				PersistedPipelineEntryTargetsShader(target, target) &&
+				CachedBlobLengthCanMatch(target.pipelineCachedBlobLength, cachedBlobSize);
 
-			if (PersistedPipelineEntryTargetsShader(target, target) &&
-				CachedBlobLengthCanMatch(target.pipelineCachedBlobLength, cachedBlobSize))
+			for (size_t templateIndex = 0; !lengthCanMatch && templateIndex < target.pipelineTemplates.size(); ++templateIndex)
 			{
+				const auto& pipelineTemplate = target.pipelineTemplates[templateIndex];
+				lengthCanMatch =
+					PersistedPipelineEntryTargetsShader(target, pipelineTemplate) &&
+					CachedBlobLengthCanMatch(pipelineTemplate.pipelineCachedBlobLength, cachedBlobSize);
+			}
+
+			//metadata before the (much more expensive) enable check, as in FindEnabledShaderTarget.
+			if (lengthCanMatch && IsShaderTargetEffectivelyEnabled(target))
 				return true;
-			}
-
-			for (const auto& pipelineTemplate : target.pipelineTemplates)
-			{
-				if (PersistedPipelineEntryTargetsShader(target, pipelineTemplate) &&
-					CachedBlobLengthCanMatch(pipelineTemplate.pipelineCachedBlobLength, cachedBlobSize))
-				{
-					return true;
-				}
-			}
 		}
 
 		return false;
@@ -732,27 +754,24 @@ namespace HookD3D12
 
 		for (const ShaderTarget::ShaderTargetDisk& target : gLoadedShaderTargets)
 		{
-			if (!IsShaderTargetEffectivelyEnabled(target))
-				continue;
-
 			size_t serializedLength = 0;
-
-			if (PersistedPipelineEntryTargetsShader(target, target) &&
+			bool lengthMatches =
+				PersistedPipelineEntryTargetsShader(target, target) &&
 				TryParseCachedBlobLength(target.pipelineCachedBlobLength, serializedLength) &&
-				serializedLength == cachedBlobSize)
+				serializedLength == cachedBlobSize;
+
+			for (size_t templateIndex = 0; !lengthMatches && templateIndex < target.pipelineTemplates.size(); ++templateIndex)
 			{
-				return true;
+				const ShaderTarget::ShaderPipelineTemplateDisk& pipelineTemplate = target.pipelineTemplates[templateIndex];
+				lengthMatches =
+					PersistedPipelineEntryTargetsShader(target, pipelineTemplate) &&
+					TryParseCachedBlobLength(pipelineTemplate.pipelineCachedBlobLength, serializedLength) &&
+					serializedLength == cachedBlobSize;
 			}
 
-			for (const ShaderTarget::ShaderPipelineTemplateDisk& pipelineTemplate : target.pipelineTemplates)
-			{
-				if (PersistedPipelineEntryTargetsShader(target, pipelineTemplate) &&
-					TryParseCachedBlobLength(pipelineTemplate.pipelineCachedBlobLength, serializedLength) &&
-					serializedLength == cachedBlobSize)
-				{
-					return true;
-				}
-			}
+			//metadata before the (much more expensive) enable check, as in FindEnabledShaderTarget.
+			if (lengthMatches && IsShaderTargetEffectivelyEnabled(target))
+				return true;
 		}
 
 		return false;
@@ -796,10 +815,8 @@ namespace HookD3D12
 		{
 			const ShaderTarget::ShaderTargetDisk& replacement = gLoadedShaderTargets[i];
 
-			if (!IsShaderTargetEffectivelyEnabled(replacement))
-				continue;
-
-			if (ReplacementHasCachedBlobHash(replacement, cachedBlobHash))
+			//identity before the (much more expensive) enable check, as in FindEnabledShaderTarget.
+			if (ReplacementHasCachedBlobHash(replacement, cachedBlobHash) && IsShaderTargetEffectivelyEnabled(replacement))
 				return i;
 		}
 
@@ -821,14 +838,11 @@ namespace HookD3D12
 			 ++replacementIndex)
 		{
 			const ShaderTarget::ShaderTargetDisk& replacement = gLoadedShaderTargets[replacementIndex];
-
-			if (!IsShaderTargetEffectivelyEnabled(replacement))
-				continue;
-
 			const bool replacementIsCompute = replacement.shaderType == ShaderTarget::ComputeShader;
 
 			if (replacementIsCompute != computePipeline ||
-				!CachedBlobMetadataMatches(replacement, cachedBlobSize, rootSignatureHash))
+				!CachedBlobMetadataMatches(replacement, cachedBlobSize, rootSignatureHash) ||
+				!IsShaderTargetEffectivelyEnabled(replacement))
 			{
 				continue;
 			}
@@ -908,6 +922,10 @@ namespace HookD3D12
 
 	bool GraphicsPipelineMatchesReplacementTemplate(const GraphicsPipelineInfo& pipeline, const ShaderTarget::ShaderTargetDisk& replacement)
 	{
+		//a released capture keeps its slot but can no longer serve as a rebuild template.
+		if (!pipeline.pipelineState)
+			return false;
+
 		return ReplacementHashMatches(pipeline.vertexShaderHash, replacement.vsHash) &&
 			   ReplacementHashMatches(pipeline.pixelShaderHash, replacement.psHash) &&
 			   ReplacementHashMatches(pipeline.geometryShaderHash, replacement.gsHash) &&
@@ -917,6 +935,10 @@ namespace HookD3D12
 
 	bool StreamPipelineMatchesReplacementTemplate(const PipelineStateInfo& pipeline, const ShaderTarget::ShaderTargetDisk& replacement)
 	{
+		//a released capture keeps its slot but can no longer serve as a rebuild template.
+		if (!pipeline.pipelineState)
+			return false;
+
 		return ReplacementHashMatches(pipeline.vertexShaderHash, replacement.vsHash) &&
 			   ReplacementHashMatches(pipeline.pixelShaderHash, replacement.psHash) &&
 			   ReplacementHashMatches(pipeline.computeShaderHash, replacement.csHash) &&
@@ -957,30 +979,46 @@ namespace HookD3D12
 		if (!shaderHash)
 			return -1;
 
+		//identity first, enablement second: the enable check looks up the package's compiled variant under the
+		//compile mutex, and the apply scan asks this for every stage of every captured PSO. Checking it before
+		//the hash made a cold-cache start (600k+ precached PSOs) spend ~0.5 s per frame here.
 		for (int i = 0; i < (int)gLoadedShaderTargets.size(); i++)
 		{
 			const ShaderTarget::ShaderTargetDisk& replacement = gLoadedShaderTargets[i];
 
-			if (!IsShaderTargetEffectivelyEnabled(replacement) || replacement.shaderType != shaderType)
+			if (replacement.shaderType != shaderType)
 				continue;
 
-			if (Hash::ParseHashText(replacement.originalShaderBytecodeHash) == shaderHash)
-				return i;
+			bool aliasMatch = false;
 
-			for (const std::string& aliasHash : replacement.shaderBytecodeHashAliases)
+			if (Hash::ParseHashText(replacement.originalShaderBytecodeHash) != shaderHash)
 			{
-				if (Hash::ParseHashText(aliasHash) == shaderHash)
-				{
-					bool streamPipeline = false;
+				aliasMatch = std::any_of(
+					replacement.shaderBytecodeHashAliases.begin(),
+					replacement.shaderBytecodeHashAliases.end(),
+					[shaderHash](const std::string& aliasHash)
+					{
+						return Hash::ParseHashText(aliasHash) == shaderHash;
+					});
 
-					FindCapturedShaderBytecode(shaderHash, shaderType, streamPipeline);
-
-					if (streamPipeline)
-						PersistStreamPipelineTemplatesForShaderAlias(gLoadedShaderTargets[i], shaderType, shaderHash);
-
-					return i;
-				}
+				if (!aliasMatch)
+					continue;
 			}
+
+			if (!IsShaderTargetEffectivelyEnabled(replacement))
+				continue;
+
+			if (aliasMatch)
+			{
+				bool streamPipeline = false;
+
+				FindCapturedShaderBytecode(shaderHash, shaderType, streamPipeline);
+
+				if (streamPipeline)
+					PersistStreamPipelineTemplatesForShaderAlias(gLoadedShaderTargets[i], shaderType, shaderHash);
+			}
+
+			return i;
 		}
 
 		//hash-only misses need no bytecode at all; scanning every captured PSO here makes startup work quadratic.

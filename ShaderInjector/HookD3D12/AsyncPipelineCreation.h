@@ -119,5 +119,8 @@ namespace HookD3D12::AsyncPipelineCreation
 	bool Promote(const std::string& key);
 	TicketResult Poll(const std::string& key);
 	void QueueReleaseOnWorker(Microsoft::WRL::ComPtr<ID3D12PipelineState> pipelineState);
+	//drop finished (not pending) requests whose key names this original PSO: pending ones still hold a
+	//reference to it, finished ones would otherwise be handed to a new PSO that reuses its address.
+	void DiscardCompletedRequestsForOriginal(ID3D12PipelineState* originalPipelineState);
 	void ReleaseResources();
 }

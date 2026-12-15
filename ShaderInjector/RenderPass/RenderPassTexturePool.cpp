@@ -57,6 +57,10 @@ namespace RenderPassTexturePool
 		std::atomic<uint64_t> gConfigurationGeneration{1};
 		std::atomic<uint64_t> gTextureGeneration{1};
 		std::atomic<uint64_t> gFrameIndex{0};
+		//Set when a render-pass graph runs. Frame generation (DLSS-G) presents a generated frame and the real one
+		//for every rendered frame; only a Present that follows render-pass work may flip the history pair, or the
+		//index steps by two per rendered frame and Previous keeps resolving to the same stale version.
+		std::atomic<bool> gRenderPassWorkSinceAdvance{false};
 		thread_local std::vector<InputTextureOverride> gInputTextureOverrides;
 		thread_local size_t gExecutionScopeDepth = 0;
 		thread_local uint64_t gExecutionFrameIndex = 0;
@@ -407,9 +411,10 @@ namespace RenderPassTexturePool
 					&formatSupport,
 					sizeof(formatSupport))) ||
 				(formatSupport.Support1 & requiredDimensionSupport) == 0 ||
-				(formatSupport.Support1 & D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE) == 0)
+				(formatSupport.Support1 & D3D12_FORMAT_SUPPORT1_SHADER_LOAD) == 0)
 			{
-				outError = "Runtime texture format does not support shader sampling.";
+				//an SRV only needs Load support; integer formats (e.g. the packed SSR pyramid) are loadable but never filterable.
+				outError = "Runtime texture format does not support shader reads.";
 				return false;
 			}
 			if ((description.flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) != 0 &&
@@ -666,7 +671,10 @@ namespace RenderPassTexturePool
 		//Present may advance on another thread while this graph is recorded.
 		//Keep every input/output in this execution on the same history pair.
 		if (gExecutionScopeDepth++ == 0)
+		{
 			gExecutionFrameIndex = gFrameIndex.load(std::memory_order_acquire);
+			gRenderPassWorkSinceAdvance.store(true, std::memory_order_release);
+		}
 	}
 
 	ScopedInputTextureOverrides::~ScopedInputTextureOverrides()
@@ -876,6 +884,7 @@ namespace RenderPassTexturePool
 
 	void MarkPassOutputsWritten(const RenderPass::RenderPassDisk& renderPass, bool executionSucceeded)
 	{
+		gRenderPassWorkSinceAdvance.store(true, std::memory_order_release);
 		std::lock_guard<std::mutex> lock(gPoolMutex);
 		const uint64_t frameIndex = CurrentFrameIndex();
 		for (const auto& output : renderPass.outputs)
@@ -1270,7 +1279,7 @@ namespace RenderPassTexturePool
 		return true;
 	}
 
-	void AdvanceFrame()
+	bool AdvanceFrame()
 	{
 		if (gHasPendingQueueTextures.load(std::memory_order_acquire) ||
 			gHasSubmittedTextures.load(std::memory_order_acquire))
@@ -1312,8 +1321,13 @@ namespace RenderPassTexturePool
 			gPendingQueueTextures.clear();
 			gHasPendingQueueTextures.store(false, std::memory_order_release);
 		}
+		//a Present with no render-pass work since the last advance is not a new rendered frame (frame generation
+		//presents an extra generated frame per rendered one); keep the history pair and same-frame outputs as they are.
+		if (!gRenderPassWorkSinceAdvance.exchange(false, std::memory_order_acq_rel))
+			return false;
 		//transient cross-anchor outputs also expire at Present, even when no history textures are configured.
 		gFrameIndex.fetch_add(1, std::memory_order_release);
+		return true;
 	}
 
 	bool HasRecordedCommandListWork()
@@ -1379,6 +1393,7 @@ namespace RenderPassTexturePool
 		gRecordingEpochs.clear();
 		gRecordedCommandListCount.store(0, std::memory_order_release);
 		gFrameIndex.store(0, std::memory_order_release);
+		gRenderPassWorkSinceAdvance.store(false, std::memory_order_release);
 		gConfigurationGeneration.fetch_add(1, std::memory_order_release);
 	}
 
@@ -1430,5 +1445,18 @@ namespace RenderPassTexturePool
 	{
 		std::lock_guard<std::mutex> lock(gPerformanceStatisticsMutex);
 		return gLastPerformanceStatistics;
+	}
+
+	uint64_t GetLiveTextureBytes()
+	{
+		static std::atomic<uint64_t> lastBytes{0};
+		std::unique_lock<std::mutex> lock(gPoolMutex, std::try_to_lock);
+		if (!lock.owns_lock())
+			return lastBytes.load(std::memory_order_relaxed);
+		uint64_t bytes = 0;
+		for (const auto& texture : gTextures)
+			bytes += texture.second.allocationBytes;
+		lastBytes.store(bytes, std::memory_order_relaxed);
+		return bytes;
 	}
 } //namespace RenderPassTexturePool

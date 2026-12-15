@@ -16,6 +16,7 @@
 #include "ShaderInjectorInternalResources.h"
 #include "ShaderPatch/ShaderPatchCache.h"
 #include "ShaderConfiguration/DatabaseShaderConfigurations.h"
+#include "DebugBridge/DebugBridge.h"
 
 //dllmain starts this worker so hook setup can wait for the game without holding the loader lock.
 static DWORD WINAPI OnAttachDLL(LPVOID)
@@ -32,6 +33,10 @@ static DWORD WINAPI OnAttachDLL(LPVOID)
 	ShaderInjectorIO::WriteToLogFile("dllmain->OnAttachDLL: Shader Injector version " + std::string(SHADER_INJECTOR_VERSION_STRING));
 
 	RenderDocIntegration::Initialize();
+
+	//the bridge only reads published state, so it can listen before the game creates a device.
+	if (Globals::gDebugBridgeEnabled)
+		DebugBridge::Start();
 
 	//capture device and pipeline creation before package loading can miss the game's startup work.
 	//Present and draw injection remain gated until all injector resources are ready.
@@ -80,6 +85,9 @@ static DWORD WINAPI OnAttachDLL(LPVOID)
 	//load the graph definitions before a hooked draw can trigger an injected pass.
 	DatabaseRenderPasses::RefreshRenderPasses();
 
+	//compiled blobs are a cache that otherwise grows forever on disk; runs once, in the background.
+	ShaderInjectorIO::PruneStaleCompiledBlobsAsync();
+
 	ShaderInjectorIO::WriteToLogFile("dllmain->OnAttachDLL: startup worker initialized.");
 
 	//prepare internal marker/null shaders before the captured pipelines can receive an injected replacement.
@@ -115,6 +123,8 @@ BOOL APIENTRY DllMain(HMODULE dllModule, DWORD callReason, LPVOID)
 	case DLL_PROCESS_DETACH:
 		//a clean exit is the shader patch cache's only save point; a crash keeps the previous file.
 		ShaderPatchCache::Save();
+		DebugBridge::Stop();
+		ShaderInjectorIO::FlushLogFile();
 		//release the proxy and remove hooks while the process detaches.
 		FreeRealDsoundDll();
 		MH_DisableHook(MH_ALL_HOOKS);

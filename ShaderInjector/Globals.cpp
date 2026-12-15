@@ -27,12 +27,16 @@ namespace Globals
 
 	bool gShowShaderInjectorGUI = true;
 	bool gShaderInjectorAdvancedMode = false;
+	std::string gSelectedPreset = selectedPresetInjectorDefault;
 
 	std::atomic<bool> gShaderInjectorEnabled = true;
 	std::atomic<bool> gShaderPatchesEnabled = true;
 	bool gRenderDocIntegrationEnabled = false;
 	bool gRenderDocAutoAttachEnabled = false;
 	bool gPerformanceTelemetryEnabled = false;
+	bool gDebugBridgeEnabled = false;
+	std::atomic<bool> gDebugViewsEnabled = false;
+	std::atomic<bool> gDebugBoundaryDrain = false;
 	bool gDisableLogs = false;
 	bool gVerboseLog = true;
 	bool gLogModifiedShaderNames = true;
@@ -48,6 +52,7 @@ namespace Globals
 	int gShaderDiscoveryQueuedShaderLimit = 8192;
 	double gShaderDiscoveryMinimumSimilarityScore = 0.90;
 	double gShaderDiscoverySimilarityAmbiguityMargin = 0.02;
+	uint32_t gShaderResourceMaximumTextureDimension = 8192;
 
 	std::vector<uint8_t> nullPixelShaderBlob;
 	std::vector<uint8_t> markerPixelShaderBlob;

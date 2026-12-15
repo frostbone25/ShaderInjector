@@ -31,6 +31,8 @@ namespace RenderPassReplacement
 		ID3D12RootSignature* rootSignature,
 		bool computePipeline,
 		std::string& outError);
+	//the game released this original PSO: retire every render-pass PSO built from it (Present thread).
+	void ForgetOriginalPipeline(ID3D12PipelineState* originalPipelineState);
 	void InvalidateFailedPipelines();
 	void ReleaseResources();
 } //namespace RenderPassReplacement

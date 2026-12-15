@@ -1,11 +1,15 @@
 #include "ShaderInjectorIO.h"
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <ctime>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <string>
+#include <vector>
 
 #include "../Globals.h"
 
@@ -86,25 +90,111 @@ namespace ShaderInjectorIO
 		std::ofstream currentLog(currentLogPath, std::ios::trunc);
 	}
 
+	//the log stays open for the whole session. Reopening it for every line cost an open/close (and an
+	//antivirus scan) per entry, which was measurable on hook threads while VerboseLog is on by default.
+	static std::ofstream gLogStream;
+	static bool gLogStreamOpenFailed = false;
+
+	//recent lines for the debug bridge and diagnostics; bounded so a long session cannot grow it.
+	static constexpr size_t recentLogLineCapacity = 2048;
+	static std::deque<std::string> gRecentLogLines;
+	static uint64_t gLogLineSequence = 0;
+	static std::atomic<uint64_t> gErrorCount{0};
+	static std::atomic<uint64_t> gWarningCount{0};
+
+	static void CloseLogStreamLocked()
+	{
+		if (gLogStream.is_open())
+		{
+			gLogStream.flush();
+			gLogStream.close();
+		}
+	}
+
+	static bool EnsureLogStreamLocked()
+	{
+		if (gLogStream.is_open())
+			return true;
+
+		//a failed open is retried at most once per session so a locked file cannot cost an open per line.
+		if (gLogStreamOpenFailed)
+			return false;
+
+		std::error_code error;
+		std::filesystem::create_directories(PathFromUTF8(GetLogsDirectory()), error);
+		gLogStream.open(PathFromUTF8(GetLogFilePath()), std::ios::app);
+		gLogStreamOpenFailed = !gLogStream.is_open();
+		return gLogStream.is_open();
+	}
+
 	static void WriteLogEntry(const std::string& logText, bool bypassVerboseFilter)
 	{
 		if (!ShouldWriteLogEntry(bypassVerboseFilter))
 			return;
 
+		std::string line;
+		line.reserve(logText.size() + 12);
+		line += '[';
+		line += CurrentTimestamp();
+		line += "] ";
+		line += logText;
+
 		std::lock_guard<std::mutex> logLock(gLogMutex);
-		std::ofstream logFile(PathFromUTF8(GetLogFilePath()), std::ios::app);
+
+		gRecentLogLines.push_back(line);
+		++gLogLineSequence;
+
+		if (gRecentLogLines.size() > recentLogLineCapacity)
+			gRecentLogLines.pop_front();
 
 		//logging is best effort, so a file error never interrupts rendering or hook execution.
-		if (!logFile.is_open())
+		if (!EnsureLogStreamLocked())
 			return;
 
-		logFile << '[' << CurrentTimestamp() << "] " << logText << '\n';
+		gLogStream << line << '\n';
+
+		//flushing each line keeps the file complete if the game crashes; it is a write call, not an open.
+		gLogStream.flush();
 	}
 
 	void RotateLogFiles()
 	{
 		std::lock_guard<std::mutex> logLock(gLogMutex);
+		CloseLogStreamLocked();
+		gLogStreamOpenFailed = false;
 		RotateLogFilesLocked();
+	}
+
+	void FlushLogFile()
+	{
+		std::lock_guard<std::mutex> logLock(gLogMutex);
+		CloseLogStreamLocked();
+	}
+
+	std::vector<std::string> GetRecentLogLines(size_t maximumLines, const std::string& filter)
+	{
+		std::lock_guard<std::mutex> logLock(gLogMutex);
+		std::vector<std::string> lines;
+
+		for (auto lineIt = gRecentLogLines.rbegin(); lineIt != gRecentLogLines.rend() && lines.size() < maximumLines; ++lineIt)
+		{
+			if (filter.empty() || lineIt->find(filter) != std::string::npos)
+				lines.push_back(*lineIt);
+		}
+
+		std::reverse(lines.begin(), lines.end());
+		return lines;
+	}
+
+	LogStatistics GetLogStatistics()
+	{
+		std::lock_guard<std::mutex> logLock(gLogMutex);
+		LogStatistics statistics{};
+		statistics.linesWritten = gLogLineSequence;
+		statistics.errors = gErrorCount.load(std::memory_order_relaxed);
+		statistics.warnings = gWarningCount.load(std::memory_order_relaxed);
+		statistics.bufferedLines = gRecentLogLines.size();
+		return statistics;
 	}
 
 	void WriteToLogFile(const std::string& logText)
@@ -119,6 +209,7 @@ namespace ShaderInjectorIO
 
 	void WriteToLogFileError(const std::string& logText)
 	{
+		gErrorCount.fetch_add(1, std::memory_order_relaxed);
 		WriteLogEntry("[ERROR] " + logText, true);
 	}
 
@@ -129,6 +220,7 @@ namespace ShaderInjectorIO
 
 	void WriteToLogFileWarning(const std::string& logText)
 	{
+		gWarningCount.fetch_add(1, std::memory_order_relaxed);
 		WriteLogEntry("[WARNING] " + logText, true);
 	}
 } //namespace ShaderInjectorIO

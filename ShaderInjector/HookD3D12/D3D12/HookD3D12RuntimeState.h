@@ -53,9 +53,14 @@ namespace HookD3D12
 	void RecordUncapturedPipelineStateLocked(ID3D12PipelineState* pipelineState, ID3D12RootSignature* observedGraphicsRootSignature, ID3D12RootSignature* observedComputeRootSignature, const char* reason);
 	bool TryResolvePublishedPipelineState(ID3D12PipelineState* requestedPipelineState, ID3D12PipelineState*& resolvedPipelineState);
 	void RebuildPipelineStateOverrideMap();
+	//republish the PSO override snapshot on the present thread when something marked it dirty.
+	void PublishPipelineStateOverridesIfDirty();
+	size_t GetPipelineStateOverrideCount();
 	void RememberDirectCommandQueue(ID3D12CommandQueue* commandQueue);
 	bool AdoptMostRecentDirectCommandQueue(IDXGISwapChain3* swapChain);
 	void ProcessPendingRebuilds();
+	//Present thread: release captured PSOs the game no longer references (see HookD3D12.cpp).
+	void ReclaimReleasedCapturedPipelines();
 	void GatherPipelineInfo(IDXGISwapChain3* swapChain);
 	void ApplyShaderTargetPSOs();
 	void InstallPipelineHooks();

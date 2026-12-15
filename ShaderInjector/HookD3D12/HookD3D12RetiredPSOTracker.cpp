@@ -13,6 +13,8 @@
 
 #include "Globals.h"
 #include "IO/ShaderInjectorIO.h"
+#include "Performance/PerformanceMetrics.h"
+#include "StringHelper.h"
 
 namespace HookD3D12
 {
@@ -120,8 +122,36 @@ namespace HookD3D12
 		if (!listState)
 			return;
 
+		RecordReplacementBinding(pipelineState, commandList, *listState);
+	}
+
+	void RecordReplacementBinding(ID3D12PipelineState* pipelineState, ID3D12GraphicsCommandList* commandList, CommandListPipelineState& listState)
+	{
+		if (!pipelineState || !commandList)
+			return;
+
+		const uint64_t recordingGeneration = listState.recordingGeneration.load(std::memory_order_acquire);
+
+		//a repeated bind in the same recording adds nothing: the tracker already holds a reference stamped
+		//with this generation, and that alone keeps a retired entry pending until the list is reset.
+		if (listState.recordedReplacementGeneration != recordingGeneration)
+		{
+			listState.recordedReplacementFilter.fill(nullptr);
+			listState.recordedReplacementGeneration = recordingGeneration;
+		}
+
+		ID3D12PipelineState*& filterSlot = listState.recordedReplacementFilter[(reinterpret_cast<uintptr_t>(pipelineState) >> 4) % listState.recordedReplacementFilter.size()];
+
+		if (filterSlot == pipelineState)
+		{
+			PerformanceMetrics::Increment(PerformanceMetrics::Counter::ReplacementBindingDeduplicated);
+			return;
+		}
+
+		filterSlot = pipelineState;
+		PerformanceMetrics::Increment(PerformanceMetrics::Counter::ReplacementBindingRecorded);
+
 		std::lock_guard<std::mutex> lock(gRetiredMutex);
-		const uint64_t recordingGeneration = listState->recordingGeneration.load(std::memory_order_acquire);
 
 		//a bind can race the retire, so the pending entry takes the reference and its proof restarts.
 		if (gRetiredPipelineStateSet.find(pipelineState) != gRetiredPipelineStateSet.end())
@@ -355,6 +385,17 @@ namespace HookD3D12
 
 		gQueueTrackers.push_back({commandQueue, fence, 1});
 		gLastObservedQueue = commandQueue;
+
+		//which queues the game submits to (an async compute queue changes where anchored passes run and what they
+		//can overlap with); logged once per queue.
+		const D3D12_COMMAND_QUEUE_DESC queueDescription = commandQueue->GetDesc();
+		ShaderInjectorIO::WriteToLogFile(StringHelper::Format(
+			"HookD3D12RetiredPSOTracker->ObserveSubmissionQueue: queue=%p type=%u priority=%d flags=0x%X nodeMask=%u",
+			commandQueue,
+			static_cast<unsigned>(queueDescription.Type),
+			queueDescription.Priority,
+			static_cast<unsigned>(queueDescription.Flags),
+			queueDescription.NodeMask));
 	}
 
 	RetiredPSODiagnostics GetRetiredPSODiagnostics()

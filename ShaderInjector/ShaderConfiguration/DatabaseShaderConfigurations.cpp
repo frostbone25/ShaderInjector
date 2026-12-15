@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "Globals.h"
 #include "IO/ShaderInjectorIO.h"
 #include "ShaderConfiguration/ShaderConfigurationCategories.h"
 #include "ShaderConfiguration/ShaderConfigurationInternal.h"
@@ -60,6 +61,8 @@ namespace DatabaseShaderConfigurations
 				else
 					property.value = ShaderConfiguration::Internal::NormalizeValue(property.valueType, selectedValue, property.defaultValue, false);
 			}
+
+			ShaderConfiguration::NormalizeEnumSelections(document);
 		}
 
 		void LoadPresetCatalog()
@@ -107,16 +110,78 @@ namespace DatabaseShaderConfigurations
 			return presetID;
 		}
 
-		bool ApplyCategoryUpdates(const std::map<std::string, std::string>& propertyCategories, std::string& outError)
+		//the catalog's injector default, falling back to the built-in Default preset and then the first preset.
+		std::string InjectorDefaultPresetIDLocked()
+		{
+			if (FindPreset(gDocument.injectorDefaultPresetID))
+				return gDocument.injectorDefaultPresetID;
+			if (FindPreset(ShaderConfiguration::defaultPresetID))
+				return ShaderConfiguration::defaultPresetID;
+			if (!gPresets.empty())
+				return gPresets.front().id;
+			return gDocument.injectorDefaultPresetID;
+		}
+
+		//SelectedPreset stores the preset's name, or the "Default" keyword while the injector default is selected
+		//so a pack that later marks a different default moves users who never chose one along with it.
+		std::string SelectedPresetSettingValueLocked(const std::string& presetID)
+		{
+			if (presetID == InjectorDefaultPresetIDLocked())
+				return Globals::selectedPresetInjectorDefault;
+			const ShaderConfiguration::PresetDisk* preset = FindPreset(presetID);
+			if (preset && !preset->name.empty())
+				return preset->name;
+			return presetID;
+		}
+
+		//remember the user's choice in ShaderInjector.ini so the next launch starts from it.
+		void PersistSelectedPresetLocked(const std::string& presetID)
+		{
+			const std::string value = SelectedPresetSettingValueLocked(presetID);
+			if (Globals::gSelectedPreset == value)
+				return;
+			Globals::gSelectedPreset = value;
+			if (!ShaderInjectorIO::WriteInjectorSelectedPreset(value))
+				ShaderInjectorIO::WriteToLogFileWarning("DatabaseShaderConfigurations->PersistSelectedPreset: could not save SelectedPreset=" + value);
+		}
+
+		//the preset a session starts with: SelectedPreset from ShaderInjector.ini, else the injector default.
+		std::string ResolveStartupPresetIDLocked()
+		{
+			const std::string selected = StringHelper::TrimWhitespace(Globals::gSelectedPreset);
+			if (selected.empty())
+			{
+				//an ini written before SelectedPreset existed keeps the catalog's active preset.
+				if (FindPreset(gDocument.presetID))
+					return gDocument.presetID;
+				return InjectorDefaultPresetIDLocked();
+			}
+
+			if (StringHelper::LowercaseAscii(selected) == StringHelper::LowercaseAscii(Globals::selectedPresetInjectorDefault))
+				return InjectorDefaultPresetIDLocked();
+
+			for (const ShaderConfiguration::PresetDisk& preset : gPresets)
+			{
+				if (preset.name == selected)
+					return preset.id;
+			}
+			if (FindPreset(selected))
+				return selected;
+
+			ShaderInjectorIO::WriteToLogFileWarning("DatabaseShaderConfigurations->ResolveStartupPreset: SelectedPreset=" + selected + " does not exist; using the injector default preset");
+			return InjectorDefaultPresetIDLocked();
+		}
+
+		bool ApplyPropertyMetadataUpdates(const std::map<std::string, std::string>& propertyUpdates, const std::string& tag, std::string ShaderConfiguration::PropertyDisk::* field, std::string& outError)
 		{
 			const ShaderConfiguration::DocumentDisk previousDocument = gDocument;
-			std::map<std::string, std::string> originalSourceText;
 			std::map<std::string, std::string> updatedSourceText;
 			const std::string modifiedShadersDirectory = ShaderInjectorIO::GetModifiedShadersDirectory();
 
-			for (const auto& propertyCategory : propertyCategories)
+			for (const auto& update : propertyUpdates)
 			{
-				auto property = std::find_if(gDocument.properties.begin(), gDocument.properties.end(), [&propertyCategory](const ShaderConfiguration::PropertyDisk& item) { return item.id == propertyCategory.first; });
+				const std::string& propertyID = update.first;
+				auto property = std::find_if(gDocument.properties.begin(), gDocument.properties.end(), [&propertyID](const ShaderConfiguration::PropertyDisk& item) { return item.id == propertyID; });
 				if (property == gDocument.properties.end() || property->propertyType != ShaderConfiguration::PropertyType::Shader || !IsSafeRelativeSourcePath(property->sourcePath))
 				{
 					outError = "A shader property source could not be updated.";
@@ -124,37 +189,34 @@ namespace DatabaseShaderConfigurations
 				}
 
 				const std::string sourcePath = ShaderInjectorIO::JoinPath(modifiedShadersDirectory, property->sourcePath);
-				if (originalSourceText.find(sourcePath) == originalSourceText.end())
+				auto [source, firstUpdate] = updatedSourceText.try_emplace(sourcePath);
+
+				if (firstUpdate && !ShaderInjectorIO::ReadTextFile(sourcePath, source->second))
 				{
-					std::string sourceText;
-					if (!ShaderInjectorIO::ReadTextFile(sourcePath, sourceText))
-					{
-						outError = "Could not read shader source while updating its category.";
-						return false;
-					}
-					originalSourceText[sourcePath] = sourceText;
-					updatedSourceText[sourcePath] = std::move(sourceText);
+					outError = "Could not read shader source while updating " + tag + ".";
+					return false;
 				}
 
 				std::string updatedText;
-				if (!ShaderConfiguration::UpdatePropertyCategorySource(updatedSourceText[sourcePath], *property, propertyCategory.second, updatedText, outError))
+				if (!ShaderConfiguration::UpdatePropertySourceMetadata(source->second, *property, tag, update.second, updatedText, outError))
 					return false;
-				updatedSourceText[sourcePath] = std::move(updatedText);
+
+				source->second = std::move(updatedText);
 			}
 
 			std::map<std::string, std::string> stagedPaths;
 			std::map<std::string, std::string> backupPaths;
 			for (const auto& sourceText : updatedSourceText)
 			{
-				const std::string stagedPath = sourceText.first + ".category.pending";
-				const std::string backupPath = sourceText.first + ".category.backup";
+				const std::string stagedPath = sourceText.first + ".metadata.pending";
+				const std::string backupPath = sourceText.first + ".metadata.backup";
 				ShaderInjectorIO::DeleteFileIfExists(stagedPath);
 				ShaderInjectorIO::DeleteFileIfExists(backupPath);
 				if (!ShaderInjectorIO::WriteTextFile(stagedPath, sourceText.second))
 				{
 					for (const auto& staged : stagedPaths)
 						ShaderInjectorIO::DeleteFileIfExists(staged.second);
-					outError = "Could not stage shader category edits.";
+					outError = "Could not stage " + tag + " edits.";
 					return false;
 				}
 				stagedPaths[sourceText.first] = stagedPath;
@@ -186,15 +248,16 @@ namespace DatabaseShaderConfigurations
 				if (!ShaderInjectorIO::MovePath(stagedPaths[sourcePath], sourcePath))
 				{
 					restoreSources();
-					outError = "Could not publish shader category edits.";
+					outError = "Could not publish " + tag + " edits.";
 					return false;
 				}
 			}
 
-			for (const auto& propertyCategory : propertyCategories)
+			for (const auto& update : propertyUpdates)
 			{
-				auto property = std::find_if(gDocument.properties.begin(), gDocument.properties.end(), [&propertyCategory](const ShaderConfiguration::PropertyDisk& item) { return item.id == propertyCategory.first; });
-				property->category = propertyCategory.second;
+				const std::string& propertyID = update.first;
+				auto property = std::find_if(gDocument.properties.begin(), gDocument.properties.end(), [&propertyID](const ShaderConfiguration::PropertyDisk& item) { return item.id == propertyID; });
+				(*property).*field = update.second;
 			}
 
 			if (!SaveCatalog(outError))
@@ -207,6 +270,11 @@ namespace DatabaseShaderConfigurations
 			for (const std::string& sourcePath : backedUpPaths)
 				ShaderInjectorIO::DeleteFileIfExists(backupPaths[sourcePath]);
 			return true;
+		}
+
+		bool ApplyCategoryUpdates(const std::map<std::string, std::string>& propertyCategories, std::string& outError)
+		{
+			return ApplyPropertyMetadataUpdates(propertyCategories, "[CONFIG CATEGORY]", &ShaderConfiguration::PropertyDisk::category, outError);
 		}
 	}
 
@@ -317,14 +385,16 @@ namespace DatabaseShaderConfigurations
 				ShaderConfiguration::WritePresetJson(PresetPath(defaultPreset.id), defaultPreset);
 			}
 
-			ShaderConfiguration::PresetDisk* activePreset = FindPreset(gDocument.presetID);
+			ShaderConfiguration::PresetDisk* activePreset = FindPreset(ResolveStartupPresetIDLocked());
 			if (!activePreset)
-			{
 				activePreset = &gPresets.front();
-				gDocument.presetID = activePreset->id;
-			}
-			ApplyPresetValues(gDocument, *activePreset);
+			gDocument.presetID = activePreset->id;
+			ShaderInjectorIO::WriteToLogFile("DatabaseShaderConfigurations->EnsureLoaded: startup preset=" + activePreset->id + " injectorDefault=" + InjectorDefaultPresetIDLocked());
+			//an older ini gains the key now, recording the preset this session actually started with.
+			if (Globals::gSelectedPreset.empty())
+				PersistSelectedPresetLocked(activePreset->id);
 			SortPropertiesBySource(gDocument);
+			ApplyPresetValues(gDocument, *activePreset);
 			gAppliedDocument = gDocument;
 			gHasAppliedDocument = true;
 
@@ -456,6 +526,40 @@ namespace DatabaseShaderConfigurations
 			return false;
 		}
 		ApplyPresetValues(gDocument, *preset);
+		PersistSelectedPresetLocked(preset->id);
+		outError.clear();
+		return true;
+	}
+
+	std::string GetInjectorDefaultPresetID()
+	{
+		EnsureLoaded();
+		std::lock_guard<std::recursive_mutex> configurationLock(gConfigurationMutex);
+		return InjectorDefaultPresetIDLocked();
+	}
+
+	bool SetInjectorDefaultPreset(const std::string& presetID, std::string& outError)
+	{
+		EnsureLoaded();
+		std::lock_guard<std::recursive_mutex> configurationLock(gConfigurationMutex);
+		if (!FindPreset(presetID))
+		{
+			outError = "The selected preset does not exist.";
+			return false;
+		}
+
+		const std::string previousPresetID = gDocument.injectorDefaultPresetID;
+		gDocument.injectorDefaultPresetID = presetID;
+		gAppliedDocument.injectorDefaultPresetID = presetID;
+		if (!SaveCatalog(outError))
+		{
+			gDocument.injectorDefaultPresetID = previousPresetID;
+			gAppliedDocument.injectorDefaultPresetID = previousPresetID;
+			return false;
+		}
+
+		//the selected preset is unchanged, but whether it is stored as "Default" or by name may have flipped.
+		PersistSelectedPresetLocked(gDocument.presetID);
 		outError.clear();
 		return true;
 	}
@@ -500,6 +604,7 @@ namespace DatabaseShaderConfigurations
 			return false;
 		}
 		gPresets.push_back(std::move(preset));
+		PersistSelectedPresetLocked(presetID);
 		outError.clear();
 		return true;
 	}
@@ -526,6 +631,9 @@ namespace DatabaseShaderConfigurations
 			return false;
 		}
 		*preset = std::move(renamed);
+		//SelectedPreset stores names, so renaming the selected preset must update it.
+		if (presetID == gDocument.presetID)
+			PersistSelectedPresetLocked(presetID);
 		outError.clear();
 		return true;
 	}
@@ -582,7 +690,10 @@ namespace DatabaseShaderConfigurations
 
 		gPresets.erase(preset);
 		if (gDocument.presetID == presetID)
+		{
 			ApplyPresetValues(gDocument, gPresets.front());
+			PersistSelectedPresetLocked(gDocument.presetID);
+		}
 		outError.clear();
 		return true;
 	}
@@ -745,7 +856,18 @@ namespace DatabaseShaderConfigurations
 		const ShaderConfiguration::DocumentDisk previousDocument = gDocument;
 		if (property->propertyType == ShaderConfiguration::PropertyType::Shader)
 		{
-			const std::map<std::string, std::string> propertyCategories = {{propertyID, categoryName}};
+			std::map<std::string, std::string> propertyCategories = {{propertyID, categoryName}};
+
+			//the dropdown is one property in the UI, so move every option together.
+			if (property->IsEnumOption())
+			{
+				for (const ShaderConfiguration::PropertyDisk& option : gDocument.properties)
+				{
+					if (option.IsEnumOption() && option.enumType == property->enumType)
+						propertyCategories[option.id] = categoryName;
+				}
+			}
+
 			return ApplyCategoryUpdates(propertyCategories, outError);
 		}
 
@@ -753,6 +875,139 @@ namespace DatabaseShaderConfigurations
 		if (!SaveCatalog(outError))
 		{
 			gDocument = previousDocument;
+			return false;
+		}
+
+		return true;
+	}
+
+	bool SetPropertyEnumType(const std::string& propertyID, const std::string& enumType, bool& outValuesChanged, std::string& outError)
+	{
+		EnsureLoaded();
+		std::lock_guard<std::recursive_mutex> configurationLock(gConfigurationMutex);
+		outValuesChanged = false;
+		outError.clear();
+
+		const auto property = std::find_if(gDocument.properties.begin(), gDocument.properties.end(), [&propertyID](const ShaderConfiguration::PropertyDisk& item) { return item.id == propertyID; });
+		if (property == gDocument.properties.end() || !property->CanJoinEnum())
+		{
+			outError = "Select a shader boolean to change its enum type.";
+			return false;
+		}
+
+		const std::string cleanType = StringHelper::TrimWhitespace(enumType);
+
+		if (property->enumType == cleanType)
+			return true;
+
+		if (!cleanType.empty() && gDocument.enumNames.count(cleanType) == 0 &&
+			std::none_of(gDocument.properties.begin(), gDocument.properties.end(), [&cleanType](const ShaderConfiguration::PropertyDisk& option)
+			{
+				return option.IsEnumOption() && option.enumType == cleanType;
+			}))
+		{
+			outError = "The enum type does not exist.";
+			return false;
+		}
+
+		if (!ApplyPropertyMetadataUpdates({{propertyID, cleanType}}, "[CONFIG ENUM]", &ShaderConfiguration::PropertyDisk::enumType, outError))
+			return false;
+
+		if (!cleanType.empty())
+		{
+			//resolve conflicts by source order, the same way preset loads and property reloads do.
+			const auto optionsByType = ShaderConfiguration::CollectEnumOptions(gDocument);
+			const auto& options = optionsByType.at(cleanType);
+			const ShaderConfiguration::PropertyDisk* selectedOption = ShaderConfiguration::GetEnumSelection(options);
+
+			if (selectedOption)
+				outValuesChanged = ShaderConfiguration::SetEnumSelection(options, selectedOption->name);
+		}
+
+		return true;
+	}
+
+	bool SetEnumName(const std::string& enumType, const std::string& variableName, std::string& outError)
+	{
+		EnsureLoaded();
+		const std::string cleanType = StringHelper::TrimWhitespace(enumType);
+		const std::string cleanName = StringHelper::TrimWhitespace(variableName);
+
+		if (cleanType.empty() || cleanName.empty())
+		{
+			outError = "Enter an enum type and a variable name.";
+			return false;
+		}
+
+		std::lock_guard<std::recursive_mutex> configurationLock(gConfigurationMutex);
+		auto previousNames = gDocument.enumNames;
+		gDocument.enumNames[cleanType] = cleanName;
+
+		if (!SaveCatalog(outError))
+		{
+			gDocument.enumNames = std::move(previousNames);
+			return false;
+		}
+
+		return true;
+	}
+
+	bool RenameEnumType(const std::string& oldType, const std::string& newType, std::string& outError)
+	{
+		EnsureLoaded();
+		std::lock_guard<std::recursive_mutex> configurationLock(gConfigurationMutex);
+		const std::string cleanType = StringHelper::TrimWhitespace(newType);
+
+		if (cleanType.empty() || cleanType.find_first_of("\r\n") != std::string::npos || cleanType.find('\0') != std::string::npos)
+		{
+			outError = "Enter an enum type name on a single line.";
+			return false;
+		}
+
+		const auto enumTypes = ShaderConfiguration::CollectEnumTypes(gDocument);
+
+		if (enumTypes.count(oldType) == 0)
+		{
+			outError = "The enum type does not exist.";
+			return false;
+		}
+
+		if (oldType == cleanType)
+		{
+			outError.clear();
+			return true;
+		}
+
+		if (enumTypes.count(cleanType) != 0)
+		{
+			outError = "An enum type with that name already exists.";
+			return false;
+		}
+
+		std::map<std::string, std::string> memberUpdates;
+
+		for (const ShaderConfiguration::PropertyDisk& property : gDocument.properties)
+		{
+			if (property.IsEnumOption() && property.enumType == oldType)
+				memberUpdates[property.id] = cleanType;
+		}
+
+		//move any custom dropdown label along with the type. Preset values stay keyed by define ID.
+		auto previousNames = gDocument.enumNames;
+		auto namedEnum = gDocument.enumNames.extract(oldType);
+
+		if (!namedEnum.empty())
+		{
+			if (namedEnum.mapped() == oldType)
+				namedEnum.mapped() = cleanType;
+
+			namedEnum.key() = cleanType;
+			gDocument.enumNames.insert(std::move(namedEnum));
+		}
+
+		if (!ApplyPropertyMetadataUpdates(memberUpdates, "[CONFIG ENUM]", &ShaderConfiguration::PropertyDisk::enumType, outError))
+		{
+			gDocument.enumNames = std::move(previousNames);
 			return false;
 		}
 

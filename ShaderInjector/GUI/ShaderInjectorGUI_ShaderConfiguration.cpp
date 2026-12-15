@@ -5,8 +5,10 @@
 #include <cstdio>
 #include <cstdint>
 #include <cstdlib>
+#include <map>
 #include <string>
 #include <mutex>
+#include <set>
 #include <vector>
 
 //3RD Party
@@ -27,6 +29,7 @@
 #include "RenderDoc/RenderDocIntegration.h"
 #include "RenderPass/RenderPassRuntime.h"
 #include "RenderPass/RenderPassConfigurationProperties.h"
+#include "ShaderResource/ShaderResource.h"
 #include "ShaderDiscovery/ShaderAutomaticDiscovery.h"
 #include "StringHelper.h"
 #include "GUI/ShaderInjectorGUITooltips.h"
@@ -44,6 +47,8 @@ namespace ShaderInjectorGUI
 	static char gConfigurationManagementMessage[512]{};
 	static char gSelectedPropertyName[128]{};
 	static char gSelectedPropertyDescription[256]{};
+	static char gConfigurationEnumType[128]{};
+	static char gConfigurationEnumName[128]{};
 	static bool gShaderConfigurationDirty = false;
 	static bool gShaderConfigurationNeedsApply = false;
 	static bool gDeletePresetConfirmationOpen = false;
@@ -239,9 +244,18 @@ namespace ShaderInjectorGUI
 			property.sourceFile + "\n" +
 			property.sourcePath + "\n" +
 			property.description + "\n" +
-			property.category);
+			property.category + "\n" +
+			property.enumType);
 
-		return searchableText.find(lowercaseSearch) != std::string::npos;
+		if (searchableText.find(lowercaseSearch) != std::string::npos)
+			return true;
+
+		if (!property.IsEnumOption())
+			return false;
+
+		std::string optionWords = StringHelper::LowercaseAscii(property.name);
+		std::replace(optionWords.begin(), optionWords.end(), '_', ' ');
+		return optionWords.find(lowercaseSearch) != std::string::npos;
 	}
 
 	std::vector<std::string> ShaderConfigurationCategoryNames(const ShaderConfiguration::DocumentDisk& document)
@@ -300,6 +314,9 @@ namespace ShaderInjectorGUI
 					}
 					else
 						SetConfigurationManagementMessage(error);
+
+					//a failed metadata save can replace the property storage during rollback.
+					break;
 				}
 
 				if (selected)
@@ -360,12 +377,21 @@ namespace ShaderInjectorGUI
 		return ApplyShaderConfigurationPropertyChanges();
 	}
 
+	//marks the preset the injector starts with when ShaderInjector.ini has no other choice.
+	std::string GetPresetDisplayName(const ShaderConfiguration::PresetDisk& preset, const std::string& injectorDefaultPresetID)
+	{
+		if (preset.id == injectorDefaultPresetID)
+			return preset.name + " (Injector default)";
+		return preset.name;
+	}
+
 	std::string GetShaderConfigurationPresetName(const ShaderConfiguration::DocumentDisk& document)
 	{
+		const std::string injectorDefaultPresetID = DatabaseShaderConfigurations::GetInjectorDefaultPresetID();
 		for (const ShaderConfiguration::PresetDisk& preset : DatabaseShaderConfigurations::GetPresets())
 		{
 			if (preset.id == document.presetID)
-				return preset.name;
+				return GetPresetDisplayName(preset, injectorDefaultPresetID);
 		}
 
 		return "Unknown preset";
@@ -409,6 +435,7 @@ namespace ShaderInjectorGUI
 		const bool operationRunning = ShaderConfigurationOperationIsRunning();
 		const std::vector<ShaderConfiguration::PresetDisk>& presets = DatabaseShaderConfigurations::GetPresets();
 		const std::string activePresetName = GetShaderConfigurationPresetName(document);
+		const std::string injectorDefaultPresetID = DatabaseShaderConfigurations::GetInjectorDefaultPresetID();
 		const auto getActiveDescription = [&document, &presets]() -> std::string
 		{
 			for (const ShaderConfiguration::PresetDisk& preset : presets)
@@ -431,7 +458,9 @@ namespace ShaderInjectorGUI
 			{
 				const bool selected = preset.id == document.presetID;
 
-				if (ImGui::Selectable(preset.name.c_str(), selected) && !selected)
+				//the id suffix keeps the item stable when the default marker moves between presets.
+				const std::string presetLabel = GetPresetDisplayName(preset, injectorDefaultPresetID) + "##" + preset.id;
+				if (ImGui::Selectable(presetLabel.c_str(), selected) && !selected)
 					SelectShaderConfigurationPreset(preset.id);
 
 				DrawShaderConfigurationDescriptionTooltip(preset.description);
@@ -541,6 +570,19 @@ namespace ShaderInjectorGUI
 				gDeletePresetConfirmationOpen = true;
 			}
 			ImGui::EndDisabled();
+
+			ImGui::BeginDisabled(document.presetID == injectorDefaultPresetID);
+			if (ImGui::Button("Set as Injector Default##ShaderConfigurationPreset"))
+			{
+				std::string error;
+				if (DatabaseShaderConfigurations::SetInjectorDefaultPreset(document.presetID, error))
+					SetConfigurationManagementMessage("Injector default preset set to " + activePresetName + ".");
+				else
+					SetConfigurationManagementMessage(error);
+			}
+			ImGui::EndDisabled();
+			if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+				ImGui::SetTooltip("Used when ShaderInjector.ini is missing or its [ShaderConfiguration] SelectedPreset is Default. Saved in the configuration catalog.");
 			ImGui::TreePop();
 		}
 
@@ -701,6 +743,173 @@ namespace ShaderInjectorGUI
 		ImGui::EndDisabled();
 	}
 
+	void DrawShaderConfigurationEnumSetup(const ShaderConfiguration::DocumentDisk& document)
+	{
+		ImGui::SeparatorText("Shader Enums");
+		static std::string selectedType;
+		const auto enumTypes = ShaderConfiguration::CollectEnumTypes(document);
+		const auto selectType = [&document](const std::string& enumType)
+		{
+			selectedType = enumType;
+			std::snprintf(gConfigurationEnumType, sizeof(gConfigurationEnumType), "%s", enumType.c_str());
+			std::snprintf(gConfigurationEnumName, sizeof(gConfigurationEnumName), "%s", ShaderConfiguration::GetEnumName(document, enumType).c_str());
+		};
+
+		if (!selectedType.empty() && enumTypes.count(selectedType) == 0)
+			selectType({});
+
+		const char* preview = "New Enum Type";
+
+		if (!selectedType.empty())
+			preview = selectedType.c_str();
+
+		if (PropertyWidgets::BeginCombo("Recognized Enum Type", "ManageConfigurationEnum", preview))
+		{
+			if (ImGui::Selectable("New Enum Type##Create", selectedType.empty()))
+				selectType({});
+
+			for (const std::string& enumType : enumTypes)
+			{
+				if (ImGui::Selectable(enumType.c_str(), enumType == selectedType))
+					selectType(enumType);
+			}
+
+			ImGui::EndCombo();
+		}
+
+		PropertyWidgets::PrepareRow("Enum Type");
+		ImGui::InputTextWithHint("##ConfigurationEnumType", "Type from [CONFIG ENUM]", gConfigurationEnumType, sizeof(gConfigurationEnumType));
+		PropertyWidgets::PrepareRow("Variable Name");
+		ImGui::InputTextWithHint("##ConfigurationEnumName", "Dropdown label", gConfigurationEnumName, sizeof(gConfigurationEnumName));
+
+		const std::string enumType = StringHelper::TrimWhitespace(gConfigurationEnumType);
+		const std::string variableName = StringHelper::TrimWhitespace(gConfigurationEnumName);
+
+		if (selectedType.empty())
+		{
+			ImGui::BeginDisabled(enumType.empty() || enumTypes.count(enumType) != 0);
+
+			if (ImGui::Button("Add Enum Type"))
+			{
+				std::string label = variableName;
+
+				if (label.empty())
+					label = enumType;
+
+				std::string error;
+
+				if (DatabaseShaderConfigurations::SetEnumName(enumType, label, error))
+					selectType(enumType);
+
+				SetConfigurationManagementMessage(error);
+			}
+
+			ImGui::EndDisabled();
+			return;
+		}
+
+		const std::string savedName = ShaderConfiguration::GetEnumName(document, selectedType);
+		ImGui::BeginDisabled(enumType.empty() || enumType == selectedType);
+
+		if (ImGui::Button("Rename Enum Type"))
+		{
+			std::string error;
+
+			if (DatabaseShaderConfigurations::RenameEnumType(selectedType, enumType, error))
+			{
+				selectType(enumType);
+
+				//keep a separately edited label in the field until the user saves it.
+				if (variableName != savedName)
+					std::snprintf(gConfigurationEnumName, sizeof(gConfigurationEnumName), "%s", variableName.c_str());
+			}
+
+			SetConfigurationManagementMessage(error);
+		}
+
+		ImGui::EndDisabled();
+		ImGui::SameLine();
+		ImGui::BeginDisabled(variableName.empty() || variableName == savedName);
+
+		if (ImGui::Button("Save Variable Name"))
+		{
+			std::string error;
+
+			DatabaseShaderConfigurations::SetEnumName(selectedType, variableName, error);
+
+			SetConfigurationManagementMessage(error);
+		}
+
+		ImGui::EndDisabled();
+	}
+
+	bool DrawShaderConfigurationEnum(const ShaderConfiguration::EnumOptions& options, const std::string& variableName, bool operationRunning)
+	{
+		const ShaderConfiguration::PropertyDisk& firstOption = *options.front();
+		const ShaderConfiguration::PropertyDisk* selectedOption = ShaderConfiguration::GetEnumSelection(options);
+
+		const char* allOptionsOff = "All options off";
+		const char* preview = allOptionsOff;
+
+		if (selectedOption)
+			preview = selectedOption->name.c_str();
+
+		ImGui::PushID(firstOption.id.c_str());
+		const std::string helpText = "Enum Type: " + firstOption.enumType;
+		const bool groupSelected = std::any_of(options.begin(), options.end(), [](const ShaderConfiguration::PropertyDisk* option)
+		{
+			return option->id == gSelectedShaderConfigurationPropertyID;
+		});
+
+		if (PropertyWidgets::PrepareSelectableRow(variableName.c_str(), helpText.c_str(), groupSelected) && !groupSelected)
+			gSelectedShaderConfigurationPropertyID = firstOption.id;
+
+		bool changed = false;
+		ImGui::BeginDisabled(operationRunning);
+
+		if (ImGui::BeginCombo("##EnumValue", preview))
+		{
+			if (ImGui::Selectable(allOptionsOff, selectedOption == nullptr) && selectedOption)
+			{
+				ShaderConfiguration::SetEnumSelection(options, {});
+				changed = true;
+			}
+
+			if (!selectedOption)
+				ImGui::SetItemDefaultFocus();
+
+			std::set<std::string> displayedNames;
+
+			for (const ShaderConfiguration::PropertyDisk* option : options)
+			{
+				if (!displayedNames.insert(option->name).second)
+					continue;
+
+				const bool selected = selectedOption && selectedOption->name == option->name;
+				if (ImGui::Selectable(option->name.c_str(), selected) && !selected)
+				{
+					ShaderConfiguration::SetEnumSelection(options, option->name);
+					changed = true;
+				}
+
+				if (selected)
+					ImGui::SetItemDefaultFocus();
+
+				std::string optionHelp = option->name;
+				if (!option->description.empty())
+					optionHelp += "\n\n" + option->description;
+
+				DrawShaderConfigurationDescriptionTooltip(optionHelp);
+			}
+
+			ImGui::EndCombo();
+		}
+
+		ImGui::EndDisabled();
+		ImGui::PopID();
+		return changed;
+	}
+
 	bool DrawShaderConfigurationProperty(ShaderConfiguration::PropertyDisk& property, bool operationRunning)
 	{
 		bool changed = false;
@@ -844,10 +1053,24 @@ namespace ShaderInjectorGUI
 	{
 		const auto& renderPasses = DatabaseRenderPasses::GetRenderPasses();
 
-		//a grouped setting offers only factors supported by every selected pass.
+		if (targetIDs.empty())
+			return false;
+
+		const auto findPass = [&](const std::string& targetID)
+		{
+			return std::find_if(renderPasses.begin(), renderPasses.end(), [&](const auto& candidate) { return candidate.id == targetID; });
+		};
+
+		const auto referencePass = findPass(targetIDs.front());
+		if (referencePass == renderPasses.end())
+			return false;
+
+		const uint32_t referenceFactor = RenderPass::CurrentDownscaleFactor(referencePass->resolution);
+
+		//a grouped setting offers only factors supported by every selected pass, after each keeps its ratio to the first.
 		for (const std::string& targetID : targetIDs)
 		{
-			const auto renderPass = std::find_if(renderPasses.begin(), renderPasses.end(), [&](const auto& candidate) { return candidate.id == targetID; });
+			const auto renderPass = findPass(targetID);
 
 			if (renderPass == renderPasses.end())
 				return false;
@@ -856,8 +1079,12 @@ namespace ShaderInjectorGUI
 			{
 				if (factor < 2 || factor > 1024)
 					return false;
+
+				continue;
 			}
-			else if (factor > 16)
+
+			uint32_t scaledFactor = 0;
+			if (!RenderPass::ScaleGroupedDownscaleFactor(static_cast<uint32_t>(factor), referenceFactor, RenderPass::CurrentDownscaleFactor(renderPass->resolution), scaledFactor))
 				return false;
 		}
 
@@ -1126,6 +1353,90 @@ namespace ShaderInjectorGUI
 		return nullptr;
 	}
 
+	ShaderConfiguration::PropertyDisk* GetEnumCategoryProperty(const ShaderConfiguration::EnumOptions& options)
+	{
+		//an uncategorized switch can join an existing dropdown without moving it to Uncategorized.
+		const auto categorizedOption = std::find_if(options.begin(), options.end(), [](const ShaderConfiguration::PropertyDisk* option)
+		{
+			return option->category != "Uncategorized";
+		});
+
+		if (categorizedOption != options.end())
+			return *categorizedOption;
+
+		return options.front();
+	}
+
+	void DrawShaderConfigurationEnumMemberSelector(const ShaderConfiguration::EnumOptions& options, const ShaderConfiguration::PropertyDisk& selectedProperty)
+	{
+		if (options.size() < 2)
+			return;
+
+		if (!PropertyWidgets::BeginCombo("Enum Member", "SelectedShaderPropertyEnumMember", selectedProperty.name.c_str()))
+			return;
+
+		for (const ShaderConfiguration::PropertyDisk* option : options)
+		{
+			const bool selected = option == &selectedProperty;
+			const std::string label = option->name + " (" + option->sourceFile + ")##" + option->id;
+
+			if (ImGui::Selectable(label.c_str(), selected))
+				gSelectedShaderConfigurationPropertyID = option->id;
+
+			if (selected)
+				ImGui::SetItemDefaultFocus();
+		}
+
+		ImGui::EndCombo();
+	}
+
+	void DrawShaderConfigurationEnumTypeSelector(const ShaderConfiguration::DocumentDisk& document, const ShaderConfiguration::PropertyDisk& property)
+	{
+		const char* noEnumType = "(NO ENUM TYPE)";
+		const char* preview = noEnumType;
+
+		if (!property.enumType.empty())
+			preview = property.enumType.c_str();
+
+		if (!PropertyWidgets::BeginCombo("Enum Type", "SelectedShaderPropertyEnumType", preview))
+			return;
+
+		std::string selectedType = property.enumType;
+
+		if (ImGui::Selectable("(NO ENUM TYPE)##Ungroup", property.enumType.empty()))
+			selectedType.clear();
+
+		if (property.enumType.empty())
+			ImGui::SetItemDefaultFocus();
+
+		for (const std::string& enumType : ShaderConfiguration::CollectEnumTypes(document))
+		{
+			const bool selected = enumType == property.enumType;
+			ImGui::PushID(enumType.c_str());
+
+			if (ImGui::Selectable(enumType.c_str(), selected))
+				selectedType = enumType;
+
+			if (selected)
+				ImGui::SetItemDefaultFocus();
+
+			ImGui::PopID();
+		}
+
+		ImGui::EndCombo();
+
+		if (selectedType == property.enumType)
+			return;
+
+		std::string error;
+		bool valuesChanged = false;
+
+		if (DatabaseShaderConfigurations::SetPropertyEnumType(property.id, selectedType, valuesChanged, error))
+			MarkShaderConfigurationEdited(valuesChanged, valuesChanged);
+
+		SetConfigurationManagementMessage(error);
+	}
+
 	void DrawSelectedShaderConfigurationProperty(ShaderConfiguration::DocumentDisk& document, const std::vector<std::string>& categories, bool operationRunning)
 	{
 		ShaderConfiguration::PropertyDisk* selectedProperty = FindShaderConfigurationPropertyByID(document, gSelectedShaderConfigurationPropertyID);
@@ -1139,7 +1450,14 @@ namespace ShaderInjectorGUI
 		std::string selectedPropertyHeader = "Selected Property###SelectedShaderConfigurationProperty";
 
 		if (selectedProperty)
-			selectedPropertyHeader = "Selected Property: " + selectedProperty->name + "###SelectedShaderConfigurationProperty";
+		{
+			std::string propertyName = selectedProperty->name;
+
+			if (selectedProperty->IsEnumOption())
+				propertyName = ShaderConfiguration::GetEnumName(document, selectedProperty->enumType);
+
+			selectedPropertyHeader = "Selected Property: " + propertyName + "###SelectedShaderConfigurationProperty";
+		}
 
 		if (!ImGui::CollapsingHeader(selectedPropertyHeader.c_str()))
 			return;
@@ -1151,10 +1469,26 @@ namespace ShaderInjectorGUI
 		}
 
 		ImGui::BeginDisabled(operationRunning);
-		DrawShaderConfigurationCategorySelector(*selectedProperty, categories);
+		ShaderConfiguration::PropertyDisk* categoryProperty = selectedProperty;
+
+		if (selectedProperty->IsEnumOption())
+		{
+			const auto optionsByType = ShaderConfiguration::CollectEnumOptions(document);
+			const auto& options = optionsByType.at(selectedProperty->enumType);
+			categoryProperty = GetEnumCategoryProperty(options);
+			DrawShaderConfigurationEnumMemberSelector(options, *selectedProperty);
+		}
+
+		DrawShaderConfigurationCategorySelector(*categoryProperty, categories);
 
 		//failed metadata writes can restore the document and replace its property storage.
 		selectedProperty = FindShaderConfigurationPropertyByID(document, gSelectedShaderConfigurationPropertyID);
+
+		if (selectedProperty->CanJoinEnum())
+		{
+			DrawShaderConfigurationEnumTypeSelector(document, *selectedProperty);
+			selectedProperty = FindShaderConfigurationPropertyByID(document, gSelectedShaderConfigurationPropertyID);
+		}
 
 		if (selectedProperty->propertyType == ShaderConfiguration::PropertyType::Shader)
 		{
@@ -1278,7 +1612,13 @@ namespace ShaderInjectorGUI
 		ImGui::Spacing();
 		DrawShaderConfigurationManagement(configurationDocument, categories);
 		ImGui::Spacing();
-		const std::string propertiesTitle = "Properties: " + std::to_string(configurationDocument.properties.size());
+		const auto enumOptionsByType = ShaderConfiguration::CollectEnumOptions(configurationDocument);
+		size_t propertyCount = configurationDocument.properties.size();
+
+		for (const auto& [enumType, options] : enumOptionsByType)
+			propertyCount -= options.size() - 1;
+
+		const std::string propertiesTitle = "Properties: " + std::to_string(propertyCount) + " | Categories: " + std::to_string(categories.size());
 		ImGui::SeparatorText(propertiesTitle.c_str());
 
 		if (gShaderConfigurationDirty)
@@ -1299,15 +1639,48 @@ namespace ShaderInjectorGUI
 		const bool operationRunning = ShaderConfigurationOperationIsRunning();
 		size_t visiblePropertyCount = 0;
 
+		//count each enum once, but let a match on any option reveal the full dropdown.
+		std::map<std::string, size_t> propertyCountsByCategory;
+		std::map<std::string, std::vector<ShaderConfiguration::PropertyDisk*>> matchesByCategory;
+
+		for (ShaderConfiguration::PropertyDisk& property : configurationDocument.properties)
+		{
+			bool matches = false;
+			const std::string* category = &property.category;
+
+			if (property.IsEnumOption())
+			{
+				const auto& options = enumOptionsByType.at(property.enumType);
+
+				if (options.front() != &property)
+					continue;
+
+				category = &GetEnumCategoryProperty(options)->category;
+				const std::string& variableName = ShaderConfiguration::GetEnumName(configurationDocument, property.enumType);
+				matches = StringHelper::LowercaseAscii(variableName).find(lowercaseSearch) != std::string::npos ||
+					std::any_of(options.begin(), options.end(), [&lowercaseSearch](const ShaderConfiguration::PropertyDisk* option)
+					{
+						return ShaderConfigurationPropertyMatchesSearch(*option, lowercaseSearch);
+					});
+			}
+			else
+				matches = ShaderConfigurationPropertyMatchesSearch(property, lowercaseSearch);
+
+			++propertyCountsByCategory[*category];
+
+			if (matches)
+				matchesByCategory[*category].push_back(&property);
+		}
+
 		if (ImGui::BeginChild("ShaderConfiguration##PropertyList", ImVec2(0, 260), ImGuiChildFlags_Borders | ImGuiChildFlags_ResizeY))
 		{
-			//update the tree state even for categories hidden by the current search.
+			//update the header state even for categories hidden by the current search.
 			if (expandCategories || collapseCategories)
 			{
 				for (const std::string& categoryName : categories)
 				{
 					ImGui::PushID(categoryName.c_str());
-					ImGui::GetStateStorage()->SetBool(ImGui::GetID("##ShaderConfigurationCategory"), expandCategories);
+					ImGui::GetStateStorage()->SetBool(ImGui::GetID("###ShaderConfigurationCategory"), expandCategories);
 					ImGui::PopID();
 				}
 			}
@@ -1319,18 +1692,9 @@ namespace ShaderInjectorGUI
 
 			while (sourceGroupStart < categories.size())
 			{
-				size_t matchingPropertyCount = 0;
-				size_t totalPropertyCount = 0;
-
-				for (const ShaderConfiguration::PropertyDisk& property : configurationDocument.properties)
-				{
-					if (property.category == categories[sourceGroupStart])
-					{
-						++totalPropertyCount;
-						if (ShaderConfigurationPropertyMatchesSearch(property, lowercaseSearch))
-							++matchingPropertyCount;
-					}
-				}
+				const auto& matchingProperties = matchesByCategory[categories[sourceGroupStart]];
+				const size_t matchingPropertyCount = matchingProperties.size();
+				const size_t totalPropertyCount = propertyCountsByCategory[categories[sourceGroupStart]];
 
 				if (matchingPropertyCount > 0)
 				{
@@ -1346,23 +1710,25 @@ namespace ShaderInjectorGUI
 					if (revealSearchMatches)
 						ImGui::SetNextItemOpen(true, ImGuiCond_Always);
 
-					const bool sourceGroupOpen = ImGui::TreeNodeEx("##ShaderConfigurationCategory", ImGuiTreeNodeFlags_SpanAvailWidth, "%s", groupLabel.c_str());
+					//keep the header ID stable when property counts or search matches change.
+					groupLabel += "###ShaderConfigurationCategory";
+					const bool sourceGroupOpen = ImGui::CollapsingHeader(groupLabel.c_str());
 					DrawShaderConfigurationDescriptionTooltip(GetShaderConfigurationCategoryDescription(configurationDocument, categories[sourceGroupStart]));
 
 					if (sourceGroupOpen)
 					{
-						for (ShaderConfiguration::PropertyDisk& property : configurationDocument.properties)
-						{
-							if (property.category != categories[sourceGroupStart] || !ShaderConfigurationPropertyMatchesSearch(property, lowercaseSearch))
-							{
-								continue;
-							}
+						ImGui::Indent();
 
+						for (ShaderConfiguration::PropertyDisk* matchingProperty : matchingProperties)
+						{
+							ShaderConfiguration::PropertyDisk& property = *matchingProperty;
 							++visiblePropertyCount;
 
 							bool propertyChanged = false;
 
-							if (property.propertyType == ShaderConfiguration::PropertyType::Shader)
+							if (property.IsEnumOption())
+								propertyChanged = DrawShaderConfigurationEnum(enumOptionsByType.at(property.enumType), ShaderConfiguration::GetEnumName(configurationDocument, property.enumType), operationRunning);
+							else if (property.propertyType == ShaderConfiguration::PropertyType::Shader)
 								propertyChanged = DrawShaderConfigurationProperty(property, operationRunning);
 							else if (property.propertyType == ShaderConfiguration::PropertyType::RenderPass)
 								propertyChanged = DrawRenderPassConfigurationProperty(property, operationRunning);
@@ -1384,7 +1750,7 @@ namespace ShaderInjectorGUI
 
 						}
 
-						ImGui::TreePop();
+						ImGui::Unindent();
 					}
 					else
 					{
@@ -1449,6 +1815,7 @@ namespace ShaderInjectorGUI
 				DrawShaderConfigurationCategories(configurationDocument, currentCategories);
 				const std::vector<std::string> updatedCategories = ShaderConfigurationCategoryNames(configurationDocument);
 				ImGui::BeginDisabled(ShaderConfigurationOperationIsRunning());
+				DrawShaderConfigurationEnumSetup(configurationDocument);
 				DrawAddRenderPassProperty(updatedCategories);
 				ImGui::EndDisabled();
 			}

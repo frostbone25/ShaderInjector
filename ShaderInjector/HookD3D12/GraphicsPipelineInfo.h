@@ -49,6 +49,8 @@ namespace HookD3D12
 		uint64_t activeBlobGeneration = 0;
 		uint8_t shaderTargetApplyFailureCount = 0;
 		bool shaderTargetApplyRetryQueued = false;
+		//listed in the override-candidate index RebuildPipelineStateOverrideMap walks instead of every capture.
+		bool overrideCandidateListed = false;
 
 		std::vector<D3D12_INPUT_ELEMENT_DESC> inputElements;
 		std::vector<std::string> inputElementSemanticNames;

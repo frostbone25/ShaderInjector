@@ -24,5 +24,13 @@ namespace RenderPassMipChain
 		bool allSubresourcesShaderReadable = false;
 		bool computePipeline = false;
 		std::wstring eventName;
+		//the shader-visible source heap holds descriptorRegionCount copies of the per-level views; each
+		//recording writes its source SRV into its own region, so a recording never rewrites a descriptor
+		//that GPU work recorded earlier (possibly with another history version as source) still reads.
+		UINT descriptorRegionCount = 1;
+		UINT descriptorRegionSize = 0;
+		UINT nextDescriptorRegion = 0;
+		//VRAM of the texture, for the video-memory gauges.
+		UINT64 allocationBytes = 0;
 	};
 } //namespace RenderPassMipChain

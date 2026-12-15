@@ -72,6 +72,9 @@ namespace ShaderPatchRuntime
 		std::deque<ID3D12PipelineState*> gBoundJobs;
 		std::unordered_set<ID3D12PipelineState*> gBoundQueued;
 		std::unordered_set<ID3D12PipelineState*> gProcessed;
+		//the job the worker is patching; HookD3D12 keeps a released original alive until the worker is past it.
+		ID3D12PipelineState* gCurrentJob = nullptr;
+		bool gCurrentJobForgotten = false;
 		//lock-free filter in front of gQueued so repeated binds do not take the runtime mutex.
 		constexpr size_t boundFilterSize = 1u << 16;
 		std::array<std::atomic<ID3D12PipelineState*>, boundFilterSize> gBoundFilter{};
@@ -83,6 +86,12 @@ namespace ShaderPatchRuntime
 		};
 
 		std::vector<RetiredResult> gRetiredResults;
+		//removed from gResults, still reachable through the published maps until a rebuild leaves them out.
+		std::vector<std::shared_ptr<const Result>> gUnpublishedResults;
+		//left out of the rebuild in progress; retirement starts once that rebuild has published.
+		std::vector<std::shared_ptr<const Result>> gPublishingResults;
+		//set with each publish request; a rebuild that collected its results earlier cannot include the change.
+		bool gRepublishRequired = false;
 		std::unordered_map<std::string, PatchedShaderInfo> gReports;
 		std::deque<std::string> gReportOrder;
 		std::string gLastError;
@@ -214,8 +223,9 @@ namespace ShaderPatchRuntime
 			static std::once_flag loaded;
 			std::call_once(loaded, []
 						   {
+				ShaderInjectorIO::EnsureDXILSigningLibraryLoaded();
 				const std::string tools = ShaderInjectorIO::GetToolsDirectory();
-				for (const char* name : {"dxil.dll", "dxcompiler.dll"})
+				for (const char* name : {"dxcompiler.dll"})
 				{
 					const std::wstring wideName = ShaderInjectorIO::PathFromUTF8(name).wstring();
 					if (GetModuleHandleW(wideName.c_str()))
@@ -337,19 +347,14 @@ namespace ShaderPatchRuntime
 
 		void RetireResultLocked(std::shared_ptr<const Result> result)
 		{
+			//the published maps can still hand this pipeline out, so its release proof cannot start yet.
 			if (!result)
 				return;
+			gUnpublishedResults.push_back(std::move(result));
 
-			RetiredResult retired{};
-			retired.trackedPipelineState = result->pipeline.Get();
-
-			if (retired.trackedPipelineState)
-			{
-				HookD3D12::TrackRetiredPipelineStateReference(retired.trackedPipelineState);
-			}
-
-			retired.result = std::move(result);
-			gRetiredResults.push_back(std::move(retired));
+			//republish at the next present to leave it out, instead of waiting for the throttled publish.
+			gRepublishRequired = true;
+			HookD3D12::gPipelineStateOverridesDirty.store(true, std::memory_order_release);
 		}
 
 		//a pipeline the current recipes no longer patch stops using the previous generation's result.
@@ -504,6 +509,10 @@ namespace ShaderPatchRuntime
 				if (!gRecipes || gRecipes->generation != recipes->generation || gStopping)
 					return;
 
+				//the game released this pipeline while it was being patched; its address may be reused.
+				if (original == gCurrentJob && gCurrentJobForgotten)
+					return;
+
 				//recorded command lists may still use the result this one replaces.
 				std::shared_ptr<const Result>& current = gResults[original];
 				if (current)
@@ -548,6 +557,7 @@ namespace ShaderPatchRuntime
 				if (!gPublishPending || ((!gJobs.empty() || !gBoundJobs.empty()) && now - gLastPublishTick < publishIntervalMilliseconds))
 					return;
 				gPublishPending = false;
+				gRepublishRequired = true;
 				gLastPublishTick = now;
 
 				if (now - gLastPublishLogTick >= publishLogIntervalMilliseconds || (gJobs.empty() && gBoundJobs.empty()))
@@ -601,6 +611,7 @@ namespace ShaderPatchRuntime
 			}
 
 			gHasRecipes.store(!snapshot->entries.empty(), std::memory_order_release);
+			gRepublishRequired = true;
 
 			ShaderInjectorIO::WriteToLogFile("ShaderPatchRuntime->Reload: recipes=" + std::to_string(snapshot->entries.size()) + " patched=" + std::to_string(gResults.size()));
 			lock.unlock();
@@ -621,6 +632,7 @@ namespace ShaderPatchRuntime
 				{
 					std::unique_lock<std::mutex> lock(gMutex);
 					gProcessing = false;
+					gCurrentJob = nullptr;
 					gWake.wait(lock, []
 							   { return gStopping || gReloadRequested || !gJobs.empty() || !gBoundJobs.empty(); });
 
@@ -636,6 +648,8 @@ namespace ShaderPatchRuntime
 						std::deque<ID3D12PipelineState*>& queue = gBoundJobs.empty() ? gJobs : gBoundJobs;
 						job = queue.front();
 						queue.pop_front();
+						gCurrentJob = job;
+						gCurrentJobForgotten = false;
 						if (gProcessed.insert(job).second)
 							recipes = gRecipes;
 					}
@@ -709,7 +723,6 @@ namespace ShaderPatchRuntime
 		{
 			std::lock_guard<std::mutex> lock(gMutex);
 			results.swap(gResults);
-			retiredResults.swap(gRetiredResults);
 		}
 		{
 			std::lock_guard<std::mutex> pipelineLock(HookD3D12::gPipelineMutex);
@@ -717,6 +730,7 @@ namespace ShaderPatchRuntime
 		}
 
 		std::lock_guard<std::mutex> lock(gMutex);
+		retiredResults.swap(gRetiredResults);
 		gHasRecipes.store(false, std::memory_order_release);
 		gJobs.clear();
 		gBoundJobs.clear();
@@ -779,12 +793,48 @@ namespace ShaderPatchRuntime
 		gWake.notify_one();
 	}
 
-	void AppendPipelineOverrides(std::unordered_map<ID3D12PipelineState*, ID3D12PipelineState*>& overrides)
+	void ForgetPipeline(ID3D12PipelineState* pipelineState)
 	{
-		if (!Globals::gShaderPatchesEnabled.load(std::memory_order_acquire))
+		if (!pipelineState)
 			return;
 
 		std::lock_guard<std::mutex> lock(gMutex);
+		gProcessed.erase(pipelineState);
+		gBoundQueued.erase(pipelineState);
+		gJobs.erase(std::remove(gJobs.begin(), gJobs.end(), pipelineState), gJobs.end());
+		gBoundJobs.erase(std::remove(gBoundJobs.begin(), gBoundJobs.end(), pipelineState), gBoundJobs.end());
+
+		std::atomic<ID3D12PipelineState*>& filter = gBoundFilter[(reinterpret_cast<uintptr_t>(pipelineState) >> 4) % boundFilterSize];
+		ID3D12PipelineState* expected = pipelineState;
+		filter.compare_exchange_strong(expected, nullptr, std::memory_order_relaxed);
+
+		if (gCurrentJob == pipelineState)
+			gCurrentJobForgotten = true;
+
+		const auto existing = gResults.find(pipelineState);
+		if (existing != gResults.end())
+		{
+			RetireResultLocked(std::move(existing->second));
+			gResults.erase(existing);
+		}
+	}
+
+	bool IsProcessingPipeline(ID3D12PipelineState* pipelineState)
+	{
+		std::lock_guard<std::mutex> lock(gMutex);
+		return pipelineState && gCurrentJob == pipelineState;
+	}
+
+	void AppendPipelineOverrides(std::unordered_map<ID3D12PipelineState*, ID3D12PipelineState*>& overrides)
+	{
+		std::lock_guard<std::mutex> lock(gMutex);
+		gPublishingResults.insert(gPublishingResults.end(), std::make_move_iterator(gUnpublishedResults.begin()), std::make_move_iterator(gUnpublishedResults.end()));
+		gUnpublishedResults.clear();
+		gRepublishRequired = false;
+
+		if (!Globals::gShaderPatchesEnabled.load(std::memory_order_acquire))
+			return;
+
 		for (const auto& result : gResults)
 		{
 			//Shader Target replacements and disabled-stage markers take priority over patches.
@@ -796,6 +846,24 @@ namespace ShaderPatchRuntime
 			else
 				overrides.emplace(result.first, result.second->pipeline.Get());
 		}
+	}
+
+	void NotifyPipelineOverridesPublished()
+	{
+		std::lock_guard<std::mutex> lock(gMutex);
+		for (std::shared_ptr<const Result>& result : gPublishingResults)
+		{
+			RetiredResult retired{};
+			retired.trackedPipelineState = result->pipeline.Get();
+			HookD3D12::TrackRetiredPipelineStateReference(retired.trackedPipelineState);
+			retired.result = std::move(result);
+			gRetiredResults.push_back(std::move(retired));
+		}
+		gPublishingResults.clear();
+
+		//the rebuild just cleared the dirty flag, including a request made after it collected its results.
+		if (gRepublishRequired)
+			HookD3D12::gPipelineStateOverridesDirty.store(true, std::memory_order_release);
 	}
 
 	bool HasResourceRecipes()

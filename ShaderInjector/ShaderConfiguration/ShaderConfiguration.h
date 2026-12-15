@@ -6,6 +6,7 @@
 #include "ShaderConfiguration/ShaderConfigurationCategories.h"
 
 #include <cstddef>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -39,4 +40,12 @@ namespace ShaderConfiguration
 	void SetInteger(PropertyDisk& property, int value);
 	void SetFloatComponents(PropertyDisk& property, const float* values, size_t componentCount);
 	size_t ComponentCount(const PropertyDisk& property);
+
+	using EnumOptions = std::vector<PropertyDisk*>;
+	std::set<std::string> CollectEnumTypes(const DocumentDisk& document);
+	std::map<std::string, EnumOptions> CollectEnumOptions(DocumentDisk& document);
+	const PropertyDisk* GetEnumSelection(const EnumOptions& options);
+	bool SetEnumSelection(const EnumOptions& options, const std::string& optionName);
+	void NormalizeEnumSelections(DocumentDisk& document);
+	const std::string& GetEnumName(const DocumentDisk& document, const std::string& enumType);
 } //namespace ShaderConfiguration

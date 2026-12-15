@@ -19,4 +19,12 @@ namespace ShaderAnalyzer
 		size_t bytecodeLength,
 		ShaderAnalysis::ShaderAnalysisDisk& outAnalysis,
 		const std::unordered_set<std::string>* acceptablePortableReflectionHashes = nullptr);
+
+	//reflection only (no disassembly): does the DXIL shader declare a UAV covering bindPoint in registerSpace?
+	//returns false for unreadable bytecode as well.
+	bool HasUnorderedAccessBinding(
+		const void* bytecode,
+		size_t bytecodeLength,
+		uint32_t bindPoint,
+		uint32_t registerSpace);
 } //namespace ShaderAnalyzer

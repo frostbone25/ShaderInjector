@@ -33,12 +33,32 @@ namespace ShaderInjectorGUI
 {
 	static std::mutex gRuntimeLogMutex;
 
+	//the overlay copies and draws this text every frame while the Runtime Log header is open, and it
+	//used to grow for the whole session. Keep only the newest part so memory and draw cost stay flat.
+	static constexpr size_t runtimeLogMaximumBytes = 192 * 1024;
+	static constexpr size_t runtimeLogTrimTargetBytes = 128 * 1024;
+
+	static void TrimRuntimeLogLocked()
+	{
+		if (runtimeLogText.size() <= runtimeLogMaximumBytes)
+			return;
+
+		size_t cut = runtimeLogText.size() - runtimeLogTrimTargetBytes;
+		const size_t lineBreak = runtimeLogText.find('\n', cut);
+
+		if (lineBreak != std::string::npos)
+			cut = lineBreak;
+
+		runtimeLogText.erase(0, cut);
+	}
+
 	void WriteToRuntimeLog(std::string text)
 	{
 		{
 			std::lock_guard<std::mutex> lock(gRuntimeLogMutex);
 			runtimeLogText += "\n";
 			runtimeLogText += text;
+			TrimRuntimeLogLocked();
 		}
 
 		ShaderInjectorIO::WriteToLogFile(text);
@@ -50,6 +70,7 @@ namespace ShaderInjectorGUI
 			std::lock_guard<std::mutex> lock(gRuntimeLogMutex);
 			runtimeLogText += "\n[ERROR] ";
 			runtimeLogText += text;
+			TrimRuntimeLogLocked();
 		}
 
 		ShaderInjectorIO::WriteToLogFileError(text);
@@ -61,6 +82,7 @@ namespace ShaderInjectorGUI
 			std::lock_guard<std::mutex> lock(gRuntimeLogMutex);
 			runtimeLogText += "\n[SUCCESS] ";
 			runtimeLogText += text;
+			TrimRuntimeLogLocked();
 		}
 
 		ShaderInjectorIO::WriteToLogFileSuccess(text);
@@ -72,6 +94,7 @@ namespace ShaderInjectorGUI
 			std::lock_guard<std::mutex> lock(gRuntimeLogMutex);
 			runtimeLogText += "\n[WARNING] ";
 			runtimeLogText += text;
+			TrimRuntimeLogLocked();
 		}
 
 		ShaderInjectorIO::WriteToLogFileWarning(text);

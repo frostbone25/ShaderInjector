@@ -9,7 +9,12 @@
 #include "Input/HookInput.h"
 #include "IO/ShaderInjectorIO.h"
 #include "Performance/PerformanceMetrics.h"
+#include "Performance/SessionDiagnostics.h"
+#include "Performance/VideoMemoryMonitor.h"
+#include "DebugBridge/DebugBridge.h"
+#include "DebugView/DebugTextureCapture.h"
 #include "RenderDoc/RenderDocIntegration.h"
+#include "RenderPass/RenderPassResourceRegistry.h"
 #include "RenderPass/RenderPassRuntime.h"
 #include "StringHelper.h"
 
@@ -22,9 +27,11 @@ namespace HookD3D12
 {
 	namespace
 	{
-		constexpr UINT overlayDescriptorCapacity = 64;
+		//ImGui's font atlas pages plus the Debug section's preview descriptor ring.
+		constexpr UINT overlayDescriptorCapacity = 80;
 		std::vector<UINT> overlayFreeDescriptors;
 		HWND overlayWindow = nullptr;
+		uint64_t overlayDescriptorHeapGeneration = 0;
 
 		void AllocateOverlayDescriptor(ImGui_ImplDX12_InitInfo* info, D3D12_CPU_DESCRIPTOR_HANDLE* cpu, D3D12_GPU_DESCRIPTOR_HANDLE* gpu)
 		{
@@ -53,6 +60,27 @@ namespace HookD3D12
 		}
 	} //namespace
 
+	bool AllocateOverlayShaderResourceDescriptor(D3D12_CPU_DESCRIPTOR_HANDLE& outCpu, D3D12_GPU_DESCRIPTOR_HANDLE& outGpu)
+	{
+		//Present thread only, like ImGui's own allocations from the same free list.
+		if (!gHeapSRV || !gDevice || overlayFreeDescriptors.empty())
+			return false;
+
+		const UINT index = overlayFreeDescriptors.back();
+		overlayFreeDescriptors.pop_back();
+		const UINT stride = gDevice->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+		outCpu = gHeapSRV->GetCPUDescriptorHandleForHeapStart();
+		outGpu = gHeapSRV->GetGPUDescriptorHandleForHeapStart();
+		outCpu.ptr += SIZE_T(index) * stride;
+		outGpu.ptr += UINT64(index) * stride;
+		return true;
+	}
+
+	uint64_t GetOverlayDescriptorHeapGeneration()
+	{
+		return overlayDescriptorHeapGeneration;
+	}
+
 	static HRESULT HandlePresentD3D12(
 		IDXGISwapChain3* pSwapChain,
 		UINT SyncInterval,
@@ -62,10 +90,17 @@ namespace HookD3D12
 		FunctionPresentD3D12 presentOverride = nullptr,
 		FunctionPresent1D3D12 present1Override = nullptr)
 	{
+		PerformanceMetrics::ScopedTimer presentTimer(PerformanceMetrics::Timing::PresentHookTotal);
 		FPSCounter::UpdateFPSCounter();
 
+		if ((Flags & DXGI_PRESENT_TEST) == 0)
+			SessionDiagnostics::RecordPresent();
+
 		if (PerformanceMetrics::RecordPresentAndMaybeLog())
+		{
 			RenderPassRuntime::LogPerformanceSnapshot();
+			SessionDiagnostics::LogReport();
+		}
 
 		if (usePresent1)
 		{
@@ -120,6 +155,7 @@ namespace HookD3D12
 
 		PollDeviceRemovals();
 		RenderPassRuntime::AdvanceFrame();
+		DebugTextureCapture::AdvanceFrame();
 
 		//ExecuteCommandLists records the most recently submitted direct queue. The queue
 		//immediately preceding Present is the safest fallback when the swap chain was
@@ -157,9 +193,57 @@ namespace HookD3D12
 
 		{
 			PerformanceMetrics::ScopedTimer maintenanceTimer(PerformanceMetrics::Timing::PresentShaderMaintenance, 16);
-			ProcessPendingRebuilds(); //<-- add here, before gInitialized check and before ImGui
-			ApplyShaderTargetPSOs();
+
+			//publish before ProcessPendingRebuilds: it can release retired PSOs whose fences completed, and a
+			//PSO retired since the last present must be gone from the map hooks read before that can happen.
+			PublishPipelineStateOverridesIfDirty();
+
+			{
+				PerformanceMetrics::ScopedTimer rebuildTimer(PerformanceMetrics::Timing::ProcessPendingRebuilds);
+				ProcessPendingRebuilds();
+			}
+
+			{
+				PerformanceMetrics::ScopedTimer applyTimer(PerformanceMetrics::Timing::ApplyShaderTargetPSOs);
+				ApplyShaderTargetPSOs();
+			}
+
+			//captured PSOs the game released: marked here, then published out of the override map below.
+			ReclaimReleasedCapturedPipelines();
+
+			//publish what ApplyShaderTargetPSOs built this frame (it can return early without rebuilding).
+			PublishPipelineStateOverridesIfDirty();
+
+			//starts the background descriptor-metadata collector on first call; no per-frame work.
+			RenderPassResourceRegistry::CollectDescriptorMetadata();
+
+			//with the injector off, the per-draw descriptor copies into the game's shader-visible heaps cost the
+			//render threads several ms per frame for nothing; resuming invalidates what went untracked.
+			{
+				const bool pauseDescriptorTracking = gRuntimeReady.load(std::memory_order_acquire) &&
+													 !Globals::gShaderInjectorEnabled.load(std::memory_order_acquire);
+				const bool wasPaused = RenderPassResourceRegistry::IsShaderVisibleDescriptorTrackingPaused();
+				const ULONGLONG resumeStartTick = GetTickCount64();
+				const size_t invalidatedHeapCount = RenderPassResourceRegistry::SetShaderVisibleDescriptorTrackingPaused(pauseDescriptorTracking);
+
+				if (pauseDescriptorTracking && !wasPaused)
+					ShaderInjectorIO::WriteToLogFile("HookD3D12->Present: shader-visible descriptor tracking paused (injector disabled)");
+				else if (!pauseDescriptorTracking && (wasPaused || invalidatedHeapCount))
+				{
+					ShaderInjectorIO::WriteToLogFile(StringHelper::Format(
+						"HookD3D12->Present: shader-visible descriptor tracking resumed, invalidated %llu heap(s) in %llu ms",
+						static_cast<unsigned long long>(invalidatedHeapCount),
+						static_cast<unsigned long long>(GetTickCount64() - resumeStartTick)));
+				}
+			}
+
+			//VRAM budget vs usage (twice per second): over budget is the main cause of order-of-magnitude
+			//frame-time regressions late in a session.
+			VideoMemoryMonitor::Update(gDevice);
 		}
+
+		//debug-bridge requests that must run on the present thread (state the hooks also touch).
+		DebugBridge::ProcessPresentThreadTasks();
 
 		if (gOverlayRenderingDisabled)
 			return CallOriginalPresent();
@@ -209,6 +293,7 @@ namespace HookD3D12
 				ShaderInjectorGUI::WriteToRuntimeLogError("HookD3D12->HandlePresentD3D12: CreateDescriptorHeap SRV fail");
 				return CallOriginalPresent();
 			}
+			++overlayDescriptorHeapGeneration;
 
 			//Allocate frame contexts
 			gFrameContexts = new FrameContext[gBufferCount];
@@ -318,7 +403,10 @@ namespace HookD3D12
 		InstallDeferredRenderPassHooks(gDevice);
 		RenderDocIntegration::PollCaptureStatus();
 
-		if (!Globals::gShowShaderInjectorGUI || gOverlayRenderingDisabled)
+		//a fullscreen debug preview keeps the overlay drawing while the menu itself is hidden.
+		const bool fullscreenDebugPreview = DebugTextureCapture::IsFullscreen();
+
+		if ((!Globals::gShowShaderInjectorGUI && !fullscreenDebugPreview) || gOverlayRenderingDisabled)
 			return CallOriginalPresent();
 
 		if (gOverlayInitializedTick && GetTickCount64() - gOverlayInitializedTick < 5000)
@@ -379,6 +467,8 @@ namespace HookD3D12
 				gOverlayDeviceObjectsCreated = true;
 			}
 
+			PerformanceMetrics::ScopedTimer overlayTimer(PerformanceMetrics::Timing::OverlayRender);
+
 			//Render ImGui
 			//Apply MenuScale before NewFrame so font and layout metrics update together on the
 			//frame after the user edits the live scale control.
@@ -388,7 +478,7 @@ namespace HookD3D12
 
 			ImGuiContext* imguiContext = ImGui::GetCurrentContext();
 			ImGuiIO& io = ImGui::GetIO();
-			io.MouseDrawCursor = true;
+			io.MouseDrawCursor = Globals::gShowShaderInjectorGUI;
 			io.IniFilename = ShaderInjectorIO::imguiSettingsName;
 
 			//NOTE: we did a test earlier, checking if the imgui context we created during initalization is the same as the one now by checking the address, they are infact the same
@@ -416,6 +506,7 @@ namespace HookD3D12
 			guiContext.frameTimeMilliseconds = FPSCounter::gCurrentFrameTimeMilliseconds;
 			guiContext.runtimeLogText = &ShaderInjectorGUI::runtimeLogText;
 			guiContext.drawMenu = &ShaderInjectorGUI::DrawShaderInjectorMenu;
+			ShaderInjectorGUI::DrawDebugFullscreenPreview();
 			ShaderInjectorGUI::DrawMainWindow(guiContext);
 
 			//=========================================== IMGUI END ===========================================

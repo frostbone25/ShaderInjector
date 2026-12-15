@@ -14,7 +14,11 @@ namespace HookD3D12
 		ULONGLONG oldestPendingAgeMilliseconds = 0;
 	};
 
+	struct CommandListPipelineState;
+
 	void RecordReplacementBinding(ID3D12PipelineState* pipelineState, ID3D12GraphicsCommandList* commandList);
+	//hot-path variant for callers that already hold the list's state; deduplicates per recording.
+	void RecordReplacementBinding(ID3D12PipelineState* pipelineState, ID3D12GraphicsCommandList* commandList, CommandListPipelineState& listState);
 
 	void TrackRetiredPipelineState(ID3D12PipelineState*& pipelineState);
 

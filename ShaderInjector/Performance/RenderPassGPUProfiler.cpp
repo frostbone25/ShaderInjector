@@ -28,6 +28,14 @@ namespace RenderPassGPUProfiler
 	std::unordered_map<ID3D12CommandQueue*, GPUTimingQueue> gQueues;
 	std::unordered_map<std::string, std::array<uint64_t, 2>> gExecutionCounts;
 	std::unordered_map<std::string, GPUTimingStatistics> gStatistics;
+	struct StandaloneTargetCounter
+	{
+		uint64_t executions = 0;
+		//draws since the last report: with the presents in the same window this turns a per-draw average into a
+		//per-frame cost for targets drawn many times a frame (one draw per light, per water body, ...).
+		uint64_t windowExecutions = 0;
+	};
+	std::unordered_map<std::string, StandaloneTargetCounter> gStandaloneTargetCounters;
 	PerformanceSnapshot gPerformanceSnapshot;
 	std::atomic<uint32_t> gRecordedCommandListCount = 0;
 	thread_local ID3D12GraphicsCommandList* gSampledCommandList = nullptr;
@@ -204,6 +212,15 @@ namespace RenderPassGPUProfiler
 		const UINT sampleIndex = static_cast<UINT>(page->samples.size());
 		const UINT queryIndex = sampleIndex * 2;
 		page->samples.push_back({name, queryIndex, static_cast<UINT64>(startCounter.QuadPart), 0, false});
+
+		//without this, earlier dispatches still in flight finish inside this pass's first barrier, so a cheap
+		//pass (a copy right after a mip chain) was charged for its predecessor's work. A global UAV barrier on
+		//sampled frames only (one in sampleInterval) makes each pair measure its own pass.
+		D3D12_RESOURCE_BARRIER drainBarrier{};
+		drainBarrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+		drainBarrier.UAV.pResource = nullptr;
+		commandList->ResourceBarrier(1, &drainBarrier);
+
 		commandList->EndQuery(page->queryHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, queryIndex);
 
 		return {page, sampleIndex};
@@ -251,11 +268,30 @@ namespace RenderPassGPUProfiler
 
 		//timestamps are bottom-of-pipe operations, so sample chains instead of serializing every frame.
 		if (executionCount++ % executionSampleInterval == 0)
+		{
 			gSampledCommandList = commandList;
+			sampledCommandList = commandList;
+		}
+	}
+
+	void ScopedExecutionSample::BeginBoundary(const std::string& modifiedShaderID, bool afterBoundary)
+	{
+		if (!sampledCommandList)
+			return;
+
+		const char* suffix = ":Before";
+
+		if (afterBoundary)
+			suffix = ":After";
+
+		boundaryToken = BeginTiming(sampledCommandList, "Boundary:" + modifiedShaderID + suffix);
 	}
 
 	ScopedExecutionSample::~ScopedExecutionSample()
 	{
+		if (sampledCommandList)
+			EndTiming(sampledCommandList, boundaryToken);
+
 		gSampledCommandList = previousCommandList;
 	}
 
@@ -275,6 +311,35 @@ namespace RenderPassGPUProfiler
 			return;
 
 		const GPUTimingToken token = BeginTiming(commandList, "OriginalDraw:" + modifiedShaderID);
+
+		if (!token.page)
+			return;
+
+		std::lock_guard<std::mutex> lock(gProfilerMutex);
+		gCommandLists.at(commandList).originalDraw = token;
+	}
+
+	void BeginStandaloneTargetDraw(ID3D12GraphicsCommandList* commandList, const std::string& shaderTargetName)
+	{
+		if (!Globals::gPerformanceTelemetryEnabled || !commandList)
+			return;
+
+		bool sample = false;
+		{
+			std::lock_guard<std::mutex> lock(gProfilerMutex);
+			StandaloneTargetCounter& counter = gStandaloneTargetCounters[shaderTargetName];
+			counter.windowExecutions++;
+			sample = counter.executions++ % executionSampleInterval == 0;
+		}
+
+		if (!sample)
+			return;
+
+		//BeginTiming only records on the thread's sampled list; open a one-draw sampling scope for it.
+		ID3D12GraphicsCommandList* previousCommandList = gSampledCommandList;
+		gSampledCommandList = commandList;
+		const GPUTimingToken token = BeginTiming(commandList, "TargetDraw:" + shaderTargetName);
+		gSampledCommandList = previousCommandList;
 
 		if (!token.page)
 			return;
@@ -406,6 +471,7 @@ namespace RenderPassGPUProfiler
 	void LogPerformanceStatistics()
 	{
 		std::vector<std::pair<std::string, GPUTimingStatistics>> report;
+		std::unordered_map<std::string, uint64_t> windowExecutions;
 		{
 			std::lock_guard<std::mutex> lock(gProfilerMutex);
 
@@ -418,6 +484,12 @@ namespace RenderPassGPUProfiler
 					report.push_back(statistics);
 
 			gStatistics.clear();
+
+			for (auto& counter : gStandaloneTargetCounters)
+			{
+				windowExecutions["TargetDraw:" + counter.first] = counter.second.windowExecutions;
+				counter.second.windowExecutions = 0;
+			}
 		}
 
 		std::sort(report.begin(), report.end(), [](const auto& left, const auto& right) { return left.second.totalMilliseconds > right.second.totalMilliseconds; });
@@ -435,7 +507,11 @@ namespace RenderPassGPUProfiler
 		for (const auto& entry : report)
 		{
 			const GPUTimingStatistics& statistics = entry.second;
-			ShaderInjectorIO::WriteToLogFile(StringHelper::Format("RenderPassGPUProfiler->Performance: pass=%s gpuSamples=%llu sampledTotalMs=%.3f averageMs=%.3f maximumMs=%.3f averageCPURecordMs=%.3f maximumCPURecordMs=%.3f sampleInterval=%llu", entry.first.c_str(), static_cast<unsigned long long>(statistics.samples), statistics.totalMilliseconds, statistics.totalMilliseconds / static_cast<double>(statistics.samples), statistics.maximumMilliseconds, statistics.totalCPUMilliseconds / static_cast<double>(statistics.samples), statistics.maximumCPUMilliseconds, static_cast<unsigned long long>(executionSampleInterval)));
+			std::string executions;
+			const auto executionIt = windowExecutions.find(entry.first);
+			if (executionIt != windowExecutions.end())
+				executions = StringHelper::Format(" executions=%llu", static_cast<unsigned long long>(executionIt->second));
+			ShaderInjectorIO::WriteToLogFile(StringHelper::Format("RenderPassGPUProfiler->Performance: pass=%s gpuSamples=%llu sampledTotalMs=%.3f averageMs=%.3f maximumMs=%.3f averageCPURecordMs=%.3f maximumCPURecordMs=%.3f sampleInterval=%llu%s", entry.first.c_str(), static_cast<unsigned long long>(statistics.samples), statistics.totalMilliseconds, statistics.totalMilliseconds / static_cast<double>(statistics.samples), statistics.maximumMilliseconds, statistics.totalCPUMilliseconds / static_cast<double>(statistics.samples), statistics.maximumCPUMilliseconds, static_cast<unsigned long long>(executionSampleInterval), executions.c_str()));
 		}
 	}
 
@@ -451,6 +527,7 @@ namespace RenderPassGPUProfiler
 		gCommandLists.clear();
 		gQueues.clear();
 		gExecutionCounts.clear();
+		gStandaloneTargetCounters.clear();
 		gStatistics.clear();
 		gPerformanceSnapshot = {};
 		gRecordedCommandListCount.store(0, std::memory_order_release);

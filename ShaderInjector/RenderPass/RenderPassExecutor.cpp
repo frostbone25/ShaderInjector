@@ -299,7 +299,8 @@ namespace RenderPassExecutor
 		const std::vector<RenderPass::ResourceBindingDiagnostic>& outputBindings,
 		const RenderPassTexturePool::TextureView* runtimeOutput,
 		const RenderPassMipChain::GraphicsStateSnapshot* gameStateToRestore,
-		std::string& outError)
+		std::string& outError,
+		const RenderPass::ActiveViewRegion& activeRegion)
 	{
 		outError.clear();
 
@@ -413,6 +414,13 @@ namespace RenderPassExecutor
 				barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
 				commandList->ResourceBarrier(1, &barrier);
 				commandList->OMSetRenderTargets(1, &runtimeOutput->renderTargetView, FALSE, nullptr);
+				//the output keeps its full reference size under dynamic resolution; shade only the active view.
+				//the viewport stays full-size so SV_Position and the fullscreen triangle's UVs (and their
+				//derivatives) are unchanged; only the scissor skips the part outside the view.
+				const uint32_t activeWidth = RenderPass::ScaleExtentToActiveRegion(
+					runtimeOutput->description.width, activeRegion.fractionX);
+				const uint32_t activeHeight = RenderPass::ScaleExtentToActiveRegion(
+					runtimeOutput->description.height, activeRegion.fractionY);
 				const D3D12_VIEWPORT viewport{
 					0.0f,
 					0.0f,
@@ -423,8 +431,8 @@ namespace RenderPassExecutor
 				const D3D12_RECT scissor{
 					0,
 					0,
-					static_cast<LONG>(runtimeOutput->description.width),
-					static_cast<LONG>(runtimeOutput->description.height)};
+					static_cast<LONG>(activeWidth),
+					static_cast<LONG>(activeHeight)};
 				commandList->RSSetViewports(1, &viewport);
 				commandList->RSSetScissorRects(1, &scissor);
 			}
@@ -461,7 +469,12 @@ namespace RenderPassExecutor
 		std::string& outError)
 	{
 		outPipelineState = nullptr;
-		const std::string cacheKey = renderPass.id + ":compute:" + StringHelper::PointerToString(graphicsState.rootSignature);
+		//the blob hash is part of the key (as in BuildPipelineCacheKey): without it a recompiled graphics-anchored
+		//compute pass kept running the pipeline built from the first blob seen this session, so shader and
+		//configuration changes to it only took effect after a game restart. Superseded entries stay cached
+		//(recorded command lists may still reference them) and are released with the rest of the cache.
+		const std::string cacheKey = renderPass.id + ":compute:" + StringHelper::PointerToString(graphicsState.rootSignature) +
+									 ':' + std::to_string(renderPass.fragmentShaderBlobHash);
 		std::lock_guard<std::mutex> cacheLock(gPipelineCacheMutex);
 		auto pipelineIterator = gGraphicsComputePipelines.find(cacheKey);
 

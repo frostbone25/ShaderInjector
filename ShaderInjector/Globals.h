@@ -4,6 +4,7 @@
 
 #include <windows.h>
 #include <atomic>
+#include <string>
 #include <vector>
 
 namespace Globals
@@ -26,6 +27,12 @@ namespace Globals
 	//basic mode keeps the menu focused on shader configuration; advanced mode exposes every control.
 	extern bool gShaderInjectorAdvancedMode;
 
+	//[ShaderConfiguration] SelectedPreset: the name of the preset the user last selected, or
+	//selectedPresetInjectorDefault for the preset the catalog marks as the injector default. Empty means an
+	//older ShaderInjector.ini without the key: startup keeps the catalog's active preset, then fills this in.
+	inline constexpr const char* selectedPresetInjectorDefault = "Default";
+	extern std::string gSelectedPreset;
+
 	extern std::atomic<bool> gShaderInjectorEnabled;
 	extern std::atomic<bool> gShaderPatchesEnabled;
 	extern bool gRenderDocIntegrationEnabled;
@@ -34,6 +41,17 @@ namespace Globals
 	//High-frequency counters and five-second performance reports. Disabled by
 	//default unless explicitly requested for profiling.
 	extern bool gPerformanceTelemetryEnabled;
+
+	//Local named-pipe debug bridge used by the MCP server in Tools/mcp. Off by default.
+	extern bool gDebugBridgeEnabled;
+
+	//[DebugViews] Enabled: shows the Debug Views texture preview and registers every RTV it may need to resolve.
+	//Off by default; read by CreateRenderTargetView hooks on game threads, hence atomic.
+	extern std::atomic<bool> gDebugViewsEnabled;
+
+	//diagnostic experiment (debug bridge only, never saved): force a full GPU drain at the start of every
+	//render-pass injection boundary to test whether boundaries already serialize the GPU.
+	extern std::atomic<bool> gDebugBoundaryDrain;
 
 	//Logging controls. Informational messages can be disabled independently
 	//from errors, warnings, and successful operation messages.
@@ -73,6 +91,8 @@ namespace Globals
 	extern int gShaderDiscoveryQueuedShaderLimit;
 	extern double gShaderDiscoveryMinimumSimilarityScore;
 	extern double gShaderDiscoverySimilarityAmbiguityMargin;
+	//imported DDS textures larger than this (largest extent, pixels) load without their leading mips; 0 = no cap.
+	extern uint32_t gShaderResourceMaximumTextureDimension;
 
 	extern std::vector<uint8_t> nullPixelShaderBlob;
 	extern std::vector<uint8_t> markerPixelShaderBlob;

@@ -16,6 +16,7 @@
 #include "RenderPass/RenderPassShaders.h"
 #include "StringHelper.h"
 #include "ShaderConfiguration/DatabaseShaderConfigurations.h"
+#include "ShaderConfiguration/ConfigurationProgress.h"
 #include "ShaderConfiguration/ConfigurationProgressTask.h"
 
 namespace DatabaseRenderPasses
@@ -58,6 +59,8 @@ namespace DatabaseRenderPasses
 		RenderPassCompileProgress gRenderPassCompileProgress;
 		std::atomic<uint64_t> gNextRenderPassCompileSerial = 1;
 		uint64_t gRenderPassRefreshGeneration = 0;
+		//0 never matches: InvalidateRenderPassCompiles runs before the first load.
+		uint64_t gMissingBlobScanGeneration = 0;
 
 		std::string ConfigurationFingerprint(const RenderPass::RenderPassDisk& renderPass)
 		{
@@ -424,6 +427,50 @@ namespace DatabaseRenderPasses
 			}
 		}
 		return result;
+	}
+
+	void QueueMissingRenderPassShaderCompiles()
+	{
+		if (gMissingBlobScanGeneration == gRenderPassRefreshGeneration)
+			return;
+
+		//blob names carry the applied configuration's fingerprint, so wait until one exists.
+		if (!DatabaseShaderConfigurations::GetAppliedConfiguration())
+			return;
+
+		//a configuration apply queues its own compiles; scan after it so both agree on the fingerprint.
+		const auto operationProgress = DatabaseShaderConfigurations::GetOperationProgressTracker();
+		if (operationProgress && operationProgress->GetSnapshot().blocksEditing)
+			return;
+
+		gMissingBlobScanGeneration = gRenderPassRefreshGeneration;
+
+		std::vector<std::string> missingPassIds;
+		for (const RenderPass::RenderPassDisk& renderPass : GetRenderPasses())
+		{
+			if (!RenderPass::HasCompiledShaders(renderPass) && RenderPass::HasShaderTemplate(renderPass))
+				missingPassIds.push_back(renderPass.id);
+		}
+
+		if (missingPassIds.empty())
+			return;
+
+		int queuedCount = 0;
+		int failedCount = 0;
+		for (const std::string& renderPassId : missingPassIds)
+		{
+			std::string error;
+			if (QueueRenderPassShaderCompile(renderPassId, error))
+				++queuedCount;
+			else if (error != "Render Pass shader compilation is already queued.")
+			{
+				++failedCount;
+				ShaderInjectorIO::WriteToLogFileWarning("DatabaseRenderPasses->QueueMissingRenderPassShaderCompiles: could not queue " + renderPassId + ": " + error);
+			}
+		}
+
+		ShaderInjectorIO::WriteToLogFile("DatabaseRenderPasses->QueueMissingRenderPassShaderCompiles: passes without compiled shaders=" +
+			std::to_string(missingPassIds.size()) + " queued=" + std::to_string(queuedCount) + " failed=" + std::to_string(failedCount));
 	}
 
 	RenderPassCompileProgress GetRenderPassCompileProgress()

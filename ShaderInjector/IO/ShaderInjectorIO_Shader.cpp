@@ -4,6 +4,10 @@
 #include <filesystem>
 #include <fstream>
 #include <algorithm>
+#include <chrono>
+#include <cstring>
+#include <iterator>
+#include <unordered_set>
 #include <atomic>
 #include <cctype>
 #include <limits>
@@ -368,6 +372,7 @@ namespace ShaderInjectorIO
 
 			DXCModule()
 			{
+				EnsureDXILSigningLibraryLoaded();
 				compilerModule = LoadLibraryW(PathFromUTF8(GetToolPathDXCompiler()).wstring().c_str());
 
 				if (compilerModule)
@@ -681,6 +686,15 @@ namespace ShaderInjectorIO
 				return false;
 			}
 
+			//never cache unsigned DXIL: D3D12 rejects it at PSO creation, so it would only fail silently later.
+			if (IsUnsignedDXILContainer(shaderBlob->GetBufferPointer(), shaderBlob->GetBufferSize()))
+			{
+				shaderBlob->Release();
+				compilerErrorOutput = "DXC produced unsigned DXIL because dxil.dll was not loaded; D3D12 would reject it. Expected: " +
+					JoinPath(GetToolsDirectory(), "dxil.dll");
+				return false;
+			}
+
 			const bool wroteBlob = WriteBinaryFile(compiledBlobFilePath, shaderBlob->GetBufferPointer(), shaderBlob->GetBufferSize());
 			shaderBlob->Release();
 
@@ -873,6 +887,244 @@ namespace ShaderInjectorIO
 		return true;
 	}
 
+	//Compiled shader blobs are a cache that only ever grew: every render-pass compile writes a new durably named
+	//blob (<time>_<serial>_<stage>.blob) and every configuration/source change writes new variant blobs
+	//(<base>[.<defines>].cfg-<fingerprint>.blob). Nothing deleted the old ones (45k files / 1.4 GB after a few
+	//weeks). Pruning only removes what the next load cannot use or has not used for a long time:
+	//  - a render-pass durable blob (and its variants) whose token the pass JSON no longer names, once a day old;
+	//  - any .cfg- variant blob not loaded for compiledBlobCacheMaximumAgeDays (loads refresh its write time);
+	//  - compile staging leftovers older than a day.
+	namespace
+	{
+		constexpr auto prunedDurableBlobMinimumAge = std::chrono::hours(24);
+		constexpr auto compiledBlobCacheMaximumAge = std::chrono::hours(24 * 30);
+		//a loaded cache blob older than this gets its write time refreshed, so it never ages out while in use.
+		constexpr auto compiledBlobTouchAge = std::chrono::hours(24 * 7);
+
+		bool IsVariantCacheBlobName(const std::string& fileName)
+		{
+			return fileName.find(".cfg-") != std::string::npos && fileName.size() > 5 && fileName.compare(fileName.size() - 5, 5, ".blob") == 0;
+		}
+
+		//"<digits>_<digits>_<stage>" at the start of a render-pass blob name; returns the "<digits>_<digits>" token.
+		std::string DurableRenderPassBlobToken(const std::string& fileName)
+		{
+			static const char* const stageSuffixes[] = {"_fragment", "_vertex", "_upsample"};
+
+			size_t position = 0;
+
+			for (int part = 0; part < 2; ++part)
+			{
+				const size_t digitsStart = position;
+
+				while (position < fileName.size() && std::isdigit(static_cast<unsigned char>(fileName[position])))
+					++position;
+
+				if (position == digitsStart)
+					return {};
+
+				if (part == 0)
+				{
+					if (position >= fileName.size() || fileName[position] != '_')
+						return {};
+
+					++position;
+				}
+			}
+
+			const std::string token = fileName.substr(0, position);
+
+			for (const char* stageSuffix : stageSuffixes)
+			{
+				const size_t suffixLength = std::strlen(stageSuffix);
+
+				if (fileName.compare(position, suffixLength, stageSuffix) == 0 &&
+					(fileName.size() == position + suffixLength + 5 || fileName[position + suffixLength] == '.'))
+					return token;
+			}
+
+			return {};
+		}
+
+		//tokens of the durable blobs a pass JSON names (its *CompiledBlobFile fields).
+		bool CollectReferencedDurableTokens(const std::filesystem::path& passDirectory, std::unordered_set<std::string>& outTokens)
+		{
+			std::error_code error;
+			bool readAnyJson = false;
+
+			for (const auto& entry : std::filesystem::directory_iterator(passDirectory, error))
+			{
+				if (!entry.is_regular_file(error) || entry.path().extension() != ".json")
+					continue;
+
+				std::ifstream file(entry.path(), std::ios::binary);
+				if (!file.is_open())
+					return false;
+
+				const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+				readAnyJson = true;
+
+				//every quoted string that is itself a durable blob name.
+				for (size_t quote = text.find('"'); quote != std::string::npos;)
+				{
+					const size_t end = text.find('"', quote + 1);
+					if (end == std::string::npos)
+						break;
+
+					const std::string value = text.substr(quote + 1, end - quote - 1);
+					const size_t separator = value.find_last_of("/\\");
+					const std::string token = DurableRenderPassBlobToken(separator == std::string::npos ? value : value.substr(separator + 1));
+
+					if (!token.empty())
+						outTokens.insert(token);
+
+					quote = text.find('"', end + 1);
+				}
+			}
+
+			return readAnyJson && !error;
+		}
+
+		struct PruneTotals
+		{
+			size_t files = 0;
+			uintmax_t bytes = 0;
+		};
+
+		void PruneFile(const std::filesystem::directory_entry& entry, PruneTotals& totals)
+		{
+			std::error_code error;
+			const uintmax_t size = entry.file_size(error);
+
+			if (std::filesystem::remove(entry.path(), error) && !error)
+			{
+				++totals.files;
+				totals.bytes += size;
+			}
+		}
+
+		bool OlderThan(const std::filesystem::directory_entry& entry, std::filesystem::file_time_type now, std::filesystem::file_time_type::duration age)
+		{
+			std::error_code error;
+			const auto writeTime = entry.last_write_time(error);
+			return !error && now - writeTime > age;
+		}
+
+		void PruneRenderPassBlobs(const std::filesystem::path& renderPassesDirectory, std::filesystem::file_time_type now, PruneTotals& totals)
+		{
+			std::error_code error;
+
+			for (const auto& passEntry : std::filesystem::directory_iterator(renderPassesDirectory, error))
+			{
+				if (!passEntry.is_directory(error))
+					continue;
+
+				std::unordered_set<std::string> referencedTokens;
+				//without a readable JSON we cannot tell which durable blobs are current: keep them all.
+				const bool tokensKnown = CollectReferencedDurableTokens(passEntry.path(), referencedTokens) && !referencedTokens.empty();
+				std::error_code passError;
+
+				for (const auto& fileEntry : std::filesystem::directory_iterator(passEntry.path(), passError))
+				{
+					if (fileEntry.is_directory(passError))
+					{
+						if (fileEntry.path().filename() != ".shader-compile-staging")
+							continue;
+
+						std::error_code stagingError;
+						for (const auto& stagedEntry : std::filesystem::directory_iterator(fileEntry.path(), stagingError))
+						{
+							if (stagedEntry.is_regular_file(stagingError) && OlderThan(stagedEntry, now, prunedDurableBlobMinimumAge))
+								PruneFile(stagedEntry, totals);
+						}
+
+						continue;
+					}
+
+					if (!fileEntry.is_regular_file(passError) || fileEntry.path().extension() != ".blob")
+						continue;
+
+					const std::string fileName = fileEntry.path().filename().string();
+					const std::string token = DurableRenderPassBlobToken(fileName);
+
+					if (!token.empty())
+					{
+						if (tokensKnown && !referencedTokens.count(token) && OlderThan(fileEntry, now, prunedDurableBlobMinimumAge))
+							PruneFile(fileEntry, totals);
+
+						continue;
+					}
+
+					if (IsVariantCacheBlobName(fileName) && OlderThan(fileEntry, now, compiledBlobCacheMaximumAge))
+						PruneFile(fileEntry, totals);
+				}
+			}
+		}
+
+		void PruneVariantCacheBlobs(const std::filesystem::path& directory, std::filesystem::file_time_type now, PruneTotals& totals)
+		{
+			std::error_code error;
+
+			for (auto entry = std::filesystem::recursive_directory_iterator(directory, std::filesystem::directory_options::skip_permission_denied, error);
+				 !error && entry != std::filesystem::recursive_directory_iterator();
+				 entry.increment(error))
+			{
+				std::error_code entryError;
+
+				if (entry->is_regular_file(entryError) && IsVariantCacheBlobName(entry->path().filename().string()) &&
+					OlderThan(*entry, now, compiledBlobCacheMaximumAge))
+					PruneFile(*entry, totals);
+			}
+		}
+
+		DWORD WINAPI PruneStaleCompiledBlobsThread(LPVOID)
+		{
+			SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+
+			try
+			{
+				const auto now = std::filesystem::file_time_type::clock::now();
+				PruneTotals totals{};
+				PruneRenderPassBlobs(PathFromUTF8(GetRenderPassesDirectory()), now, totals);
+				PruneVariantCacheBlobs(PathFromUTF8(GetModifiedShadersDirectory()), now, totals);
+
+				WriteToLogFile("ShaderInjectorIO->PruneStaleCompiledBlobs: removed files=" + std::to_string(totals.files) +
+							   " MB=" + std::to_string(totals.bytes / (1024 * 1024)));
+			}
+			catch (const std::exception& exception)
+			{
+				WriteToLogFileWarning(std::string("ShaderInjectorIO->PruneStaleCompiledBlobs: ") + exception.what());
+			}
+
+			return 0;
+		}
+
+		void RefreshVariantCacheBlobWriteTime(const std::string& shaderBlobFilePath)
+		{
+			const size_t separator = shaderBlobFilePath.find_last_of("/\\");
+			const std::string fileName = separator == std::string::npos ? shaderBlobFilePath : shaderBlobFilePath.substr(separator + 1);
+
+			if (!IsVariantCacheBlobName(fileName))
+				return;
+
+			std::error_code error;
+			const std::filesystem::path path = PathFromUTF8(shaderBlobFilePath);
+			const auto now = std::filesystem::file_time_type::clock::now();
+			const auto writeTime = std::filesystem::last_write_time(path, error);
+
+			if (!error && now - writeTime > compiledBlobTouchAge)
+				std::filesystem::last_write_time(path, now, error);
+		}
+	} //namespace
+
+	void PruneStaleCompiledBlobsAsync()
+	{
+		HANDLE thread = CreateThread(nullptr, 0, PruneStaleCompiledBlobsThread, nullptr, 0, nullptr);
+
+		if (thread)
+			CloseHandle(thread);
+	}
+
 	//load a compiled blob into memory for pipeline creation.
 	bool LoadDXILBlobFromDisk(const std::string& shaderBlobFilePath, std::vector<uint8_t>& shaderBlobBytes)
 	{
@@ -897,6 +1149,95 @@ namespace ShaderInjectorIO
 
 		shaderBlobBytes.resize(static_cast<size_t>(shaderBlobFileSize));
 		shaderBlobFile.seekg(0, std::ios::beg);
-		return static_cast<bool>(shaderBlobFile.read(reinterpret_cast<char*>(shaderBlobBytes.data()), shaderBlobFileSize));
+
+		if (!shaderBlobFile.read(reinterpret_cast<char*>(shaderBlobBytes.data()), shaderBlobFileSize))
+		{
+			shaderBlobBytes.clear();
+			return false;
+		}
+
+		//a cached blob compiled without dxil.dll can never create a PSO; report it missing so callers recompile.
+		if (IsUnsignedDXILContainer(shaderBlobBytes.data(), shaderBlobBytes.size()))
+		{
+			WriteToLogFileWarning("ShaderInjectorIO->LoadDXILBlobFromDisk: discarding unsigned DXIL blob (compiled without dxil.dll): " + shaderBlobFilePath);
+			shaderBlobBytes.clear();
+			return false;
+		}
+
+		//a cache blob that is still loaded must not age out of PruneStaleCompiledBlobsAsync.
+		RefreshVariantCacheBlobWriteTime(shaderBlobFilePath);
+
+		return true;
+	}
+
+	bool IsUnsignedDXILContainer(const void* containerBytes, size_t containerSize)
+	{
+		//DXBC container: 'DXBC', 16-byte digest, u16 major, u16 minor, u32 size, u32 partCount, u32 partOffsets[].
+		constexpr size_t headerSize = 32;
+
+		if (!containerBytes || containerSize < headerSize)
+			return false;
+
+		const uint8_t* bytes = static_cast<const uint8_t*>(containerBytes);
+		const auto readU32 = [bytes](size_t offset)
+		{
+			return static_cast<uint32_t>(bytes[offset]) | (static_cast<uint32_t>(bytes[offset + 1]) << 8) |
+				(static_cast<uint32_t>(bytes[offset + 2]) << 16) | (static_cast<uint32_t>(bytes[offset + 3]) << 24);
+		};
+
+		if (bytes[0] != 'D' || bytes[1] != 'X' || bytes[2] != 'B' || bytes[3] != 'C')
+			return false;
+
+		if (std::any_of(bytes + 4, bytes + 20, [](uint8_t value) { return value != 0; }))
+			return false;
+
+		const uint32_t partCount = readU32(28);
+
+		if (partCount > (containerSize - headerSize) / sizeof(uint32_t))
+			return false;
+
+		for (uint32_t partIndex = 0; partIndex < partCount; ++partIndex)
+		{
+			const uint32_t partOffset = readU32(headerSize + partIndex * sizeof(uint32_t));
+
+			if (partOffset > containerSize - 4)
+				continue;
+
+			if (bytes[partOffset] == 'D' && bytes[partOffset + 1] == 'X' && bytes[partOffset + 2] == 'I' && bytes[partOffset + 3] == 'L')
+				return true;
+		}
+
+		return false;
+	}
+
+	bool EnsureDXILSigningLibraryLoaded()
+	{
+		#if defined(_WIN32)
+			static std::once_flag loadOnce;
+			static bool loaded = false;
+
+			std::call_once(loadOnce, []
+			{
+				//a dxil.dll already in the process (game, SDK on PATH) is the one dxcompiler.dll will bind to.
+				if (GetModuleHandleW(L"dxil.dll"))
+				{
+					loaded = true;
+					return;
+				}
+
+				const std::string dxilPath = JoinPath(GetToolsDirectory(), "dxil.dll");
+				loaded = LoadLibraryExW(PathFromUTF8(dxilPath).wstring().c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH) != nullptr;
+
+				if (!loaded)
+					WriteToLogFileError("ShaderInjectorIO->EnsureDXILSigningLibraryLoaded: could not load " + dxilPath +
+						" (error " + std::to_string(GetLastError()) + "); compiled shaders will be unsigned and rejected by D3D12.");
+				else if (GetModuleHandleW(L"dxcompiler.dll"))
+					WriteToLogFileWarning("ShaderInjectorIO->EnsureDXILSigningLibraryLoaded: dxcompiler.dll was loaded before dxil.dll; shader signing may be unavailable.");
+			});
+
+			return loaded;
+		#else
+			return true;
+		#endif
 	}
 } //namespace ShaderInjectorIO

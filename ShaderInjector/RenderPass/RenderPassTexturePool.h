@@ -63,11 +63,15 @@ namespace RenderPassTexturePool
 		bool computePipeline,
 		std::vector<TextureView>& outStageTargets,
 		std::string& outError);
-	void AdvanceFrame();
+	//Called on every Present. Advances the history/frame index only when render-pass work ran since the last
+	//advance, so frame-generation Presents do not flip history pairs. Returns whether the index advanced.
+	bool AdvanceFrame();
 	bool HasRecordedCommandListWork();
 	void ResetCommandListRecording(ID3D12GraphicsCommandList* commandList);
 	void NotifyCommandListsSubmitted(ID3D12CommandQueue* commandQueue, UINT commandListCount, ID3D12CommandList* const* commandLists);
 	void LogPerformanceStatistics();
 	PerformanceStatistics GetLastPerformanceStatistics();
+	//VRAM of live pool textures (all versions). Never blocks: returns the previous value when the pool is busy.
+	uint64_t GetLiveTextureBytes();
 	void ReleaseResources();
 } //namespace RenderPassTexturePool

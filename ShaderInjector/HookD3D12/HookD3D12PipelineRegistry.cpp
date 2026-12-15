@@ -17,7 +17,7 @@ namespace HookD3D12
 	std::shared_mutex gPipelineStateRegistryMutex;
 	std::atomic<uint64_t> gPipelineStateRegistryGeneration = 1;
 
-	thread_local std::array<KnownPipelineCacheEntry, 256> gKnownPipelineCache;
+	thread_local std::array<KnownPipelineCacheEntry, 1024> gKnownPipelineCache;
 
 	void RegisterKnownPipelineStateLocked(ID3D12PipelineState* pipelineStateObject)
 	{
@@ -56,6 +56,30 @@ namespace HookD3D12
 		const bool isKnown = gKnownPipelineStates.find(pipelineStateObject) != gKnownPipelineStates.end();
 		cacheEntry = {pipelineStateObject, generation, isKnown};
 		return isKnown;
+	}
+
+	size_t GetKnownPipelineStateCount()
+	{
+		std::shared_lock<std::shared_mutex> lock(gPipelineStateRegistryMutex);
+		return gKnownPipelineStates.size();
+	}
+
+	size_t GetUntrackedBoundPipelineStateCount()
+	{
+		std::shared_lock<std::shared_mutex> lock(gPipelineStateRegistryMutex);
+		return gUntrackedBoundPipelineStates.size();
+	}
+
+	void ForgetUntrackedBoundPipelineStateLocked(ID3D12PipelineState* pipelineStateObject)
+	{
+		if (!pipelineStateObject)
+			return;
+
+		std::unique_lock<std::shared_mutex> lock(gPipelineStateRegistryMutex);
+
+		//a new PSO that reuses this address must be able to be recorded again.
+		if (gUntrackedBoundPipelineStates.erase(pipelineStateObject) != 0)
+			gPipelineStateRegistryGeneration.fetch_add(1, std::memory_order_release);
 	}
 
 	bool MarkUntrackedBoundPipelineStateLocked(ID3D12PipelineState* pipelineStateObject)

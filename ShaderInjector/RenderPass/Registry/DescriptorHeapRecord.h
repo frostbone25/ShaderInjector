@@ -20,6 +20,9 @@ namespace RenderPassResourceRegistry
 		SIZE_T end = 0;
 		UINT descriptorCount = 0;
 		UINT descriptorIncrementSize = 0;
+		//log2 of descriptorIncrementSize when it is a power of two (every shipping driver), else UINT32_MAX:
+		//descriptor-copy hooks turn handles into slot indices thousands of times per frame.
+		uint32_t descriptorIncrementShift = UINT32_MAX;
 		uint64_t heapGeneration = 0;
 		std::atomic<uint64_t> contentRevision{0};
 		D3D12_DESCRIPTOR_HEAP_TYPE type = D3D12_DESCRIPTOR_HEAP_TYPE_NUM_TYPES;
@@ -33,6 +36,11 @@ namespace RenderPassResourceRegistry
 		size_t pageCount = 0;
 		std::atomic<size_t> trackedDescriptorCount{0};
 		std::atomic<bool> active{true};
+		//a copy into this shader-visible heap was skipped while the injector was disabled: its mirror and
+		//metadata are untrusted (readers refuse the heap) until the present thread invalidates every slot.
+		std::atomic<bool> untrackedWritesPending{false};
+		//sticky once any write went unobserved: pages created later cannot assume empty-from-creation slots.
+		std::atomic<bool> untrackedWritesObserved{false};
 
 		~DescriptorHeapRecord()
 		{

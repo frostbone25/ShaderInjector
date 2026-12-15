@@ -1,6 +1,7 @@
 #include "RenderPass/DatabaseRenderPasses.h"
 
 #include <chrono>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -21,6 +22,7 @@ namespace DatabaseRenderPasses
 		bool gRuntimeShaderPublicationUrgent = false;
 		std::chrono::steady_clock::time_point gRuntimeShaderPublicationRequestedAt;
 		std::vector<std::shared_ptr<ShaderConfiguration::ConfigurationProgressTask>> gRuntimeShaderPublicationTasks;
+		std::unordered_set<std::string> gRuntimeDisabledRenderPassIds;
 
 		bool TryPublishRuntimeConfiguration(bool invalidateHistory)
 		{
@@ -32,6 +34,16 @@ namespace DatabaseRenderPasses
 			{
 				ShaderInjectorIO::WriteToLogFileError("DatabaseRenderPasses->PublishRuntimeConfiguration: " + error);
 				return false;
+			}
+
+			//applied after the configuration so an experiment override wins over a configuration-driven enable.
+			if (!gRuntimeDisabledRenderPassIds.empty())
+			{
+				for (RenderPass::RenderPassDisk& renderPass : effectivePasses)
+				{
+					if (gRuntimeDisabledRenderPassIds.count(renderPass.id))
+						renderPass.enabled = false;
+				}
 			}
 
 			RenderPassRuntime::PublishRenderPassConfigurations(std::move(effectivePasses));
@@ -46,6 +58,19 @@ namespace DatabaseRenderPasses
 	void PublishRuntimeConfiguration(bool invalidateHistory)
 	{
 		TryPublishRuntimeConfiguration(invalidateHistory);
+	}
+
+	void SetRuntimeRenderPassDisabled(const std::string& renderPassId, bool disabled)
+	{
+		if (disabled)
+			gRuntimeDisabledRenderPassIds.insert(renderPassId);
+		else
+			gRuntimeDisabledRenderPassIds.erase(renderPassId);
+	}
+
+	bool IsRuntimeRenderPassDisabled(const std::string& renderPassId)
+	{
+		return gRuntimeDisabledRenderPassIds.count(renderPassId) != 0;
 	}
 
 	void RequestRuntimeShaderPublication(bool urgent, std::shared_ptr<ShaderConfiguration::ConfigurationProgressTask> progressTask)

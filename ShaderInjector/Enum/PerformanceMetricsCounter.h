@@ -16,6 +16,7 @@ namespace PerformanceMetrics
 		DescriptorCopy,
 		DescriptorCopySimple,
 		DescriptorCopyRegistryHit,
+		DescriptorCopySkippedWhilePaused,
 		MipPassAttempted,
 		MipPassSucceeded,
 		MipPassFailed,
@@ -49,6 +50,13 @@ namespace PerformanceMetrics
 		ShaderResourceTablesReused,
 		ShaderResourceTableDescriptorsReused,
 		ShaderResourceRootTableBindAvoided,
+		SetPipelineStateSlowPath,
+		PipelineOverrideMapRebuild,
+		ReplacementBindingRecorded,
+		ReplacementBindingDeduplicated,
+		FrameHitch,
+		RenderPassFrameAdvanced,
+		PresentWithoutRenderPassWork,
 		Count,
 	};
 } //namespace PerformanceMetrics

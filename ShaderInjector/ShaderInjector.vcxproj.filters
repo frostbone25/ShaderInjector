@@ -79,6 +79,9 @@
     <Filter Include="ShaderResource\Runtime">
       <UniqueIdentifier>{4a4b9c46-f3b6-47af-b8b4-e168c4f0068a}</UniqueIdentifier>
     </Filter>
+    <Filter Include="DebugView">
+      <UniqueIdentifier>{6d1f3a52-8b47-4c2e-9e1a-3f5b7c9d2e41}</UniqueIdentifier>
+    </Filter>
     <Filter Include="Input">
       <UniqueIdentifier>{8f3eaaf5-8f99-4f2e-a44e-1f8254bbaf76}</UniqueIdentifier>
     </Filter>
@@ -376,6 +379,12 @@
     <ClInclude Include="RenderPass\Runtime\RuntimeCounters.h">
       <Filter>RenderPass</Filter>
     </ClInclude>
+    <ClInclude Include="RenderPass\Runtime\AnchorExtentRecord.h">
+      <Filter>RenderPass</Filter>
+    </ClInclude>
+    <ClInclude Include="RenderPass\ActiveViewRegion.h">
+      <Filter>RenderPass</Filter>
+    </ClInclude>
     <ClInclude Include="RenderPass\Runtime\RenderPassConfigurationSnapshot.h">
       <Filter>RenderPass</Filter>
     </ClInclude>
@@ -614,6 +623,33 @@
       <Filter>ShaderResource\Runtime</Filter>
     </ClInclude>
     <ClInclude Include="Performance\PerformanceMetrics.h">
+      <Filter>Performance</Filter>
+    </ClInclude>
+    <ClInclude Include="Performance\SessionDiagnostics.h">
+      <Filter>Performance</Filter>
+    </ClInclude>
+    <ClInclude Include="Performance\VideoMemoryMonitor.h">
+      <Filter>Performance</Filter>
+    </ClInclude>
+    <ClInclude Include="DebugView\DebugTextureCapture.h">
+      <Filter>DebugView</Filter>
+    </ClInclude>
+    <ClInclude Include="DebugView\DebugTextureSelection.h">
+      <Filter>DebugView</Filter>
+    </ClInclude>
+    <ClInclude Include="DebugView\DebugTexturePreviewInfo.h">
+      <Filter>DebugView</Filter>
+    </ClInclude>
+    <ClInclude Include="DebugView\DebugTextureOutputOption.h">
+      <Filter>DebugView</Filter>
+    </ClInclude>
+    <ClInclude Include="Enum\DebugTextureSourceKind.h">
+      <Filter>Enum</Filter>
+    </ClInclude>
+    <ClInclude Include="Enum\DebugTextureChannelView.h">
+      <Filter>Enum</Filter>
+    </ClInclude>
+    <ClInclude Include="DebugBridge\DebugBridge.h">
       <Filter>Performance</Filter>
     </ClInclude>
     <ClInclude Include="Performance\PerformanceSnapshot.h"><Filter>Performance</Filter></ClInclude>
@@ -864,6 +900,9 @@
       <Filter>Enum</Filter>
     </ClInclude>
     <ClInclude Include="Enum\RenderPassViewportMode.h">
+      <Filter>Enum</Filter>
+    </ClInclude>
+    <ClInclude Include="Enum\RenderPassTextureLayout.h">
       <Filter>Enum</Filter>
     </ClInclude>
     <ClInclude Include="Enum\RenderPassResourceAccess.h">
@@ -1273,6 +1312,21 @@
       <Filter>ShaderResource</Filter>
     </ClCompile>
     <ClCompile Include="Performance\PerformanceMetrics.cpp">
+      <Filter>Performance</Filter>
+    </ClCompile>
+    <ClCompile Include="Performance\SessionDiagnostics.cpp">
+      <Filter>Performance</Filter>
+    </ClCompile>
+    <ClCompile Include="Performance\VideoMemoryMonitor.cpp">
+      <Filter>Performance</Filter>
+    </ClCompile>
+    <ClCompile Include="DebugView\DebugTextureCapture.cpp">
+      <Filter>DebugView</Filter>
+    </ClCompile>
+    <ClCompile Include="GUI\ShaderInjectorGUI_Debug.cpp">
+      <Filter>GUI</Filter>
+    </ClCompile>
+    <ClCompile Include="DebugBridge\DebugBridge.cpp">
       <Filter>Performance</Filter>
     </ClCompile>
     <ClCompile Include="GUI\ShaderInjectorGUI_PerformanceMetrics.cpp"><Filter>Source Files</Filter></ClCompile>

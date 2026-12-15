@@ -16,7 +16,11 @@ namespace RenderPassMipChain
 	{
 		Microsoft::WRL::ComPtr<ID3D12Device> device;
 		Microsoft::WRL::ComPtr<ID3D12RootSignature> rootSignature;
+		//compute generators that declare u1 write up to five levels per dispatch: eight constants, u0-u4 each in
+		//its own one-descriptor table (resource arrays would have to sit in one range).
+		Microsoft::WRL::ComPtr<ID3D12RootSignature> multiLevelRootSignature;
 		std::unordered_map<std::string, Microsoft::WRL::ComPtr<ID3D12PipelineState>> pipelines;
+		std::unordered_map<std::string, bool> pipelineMultiLevel;
 		std::unordered_map<std::string, std::string> pipelineErrors;
 		std::array<std::atomic<int8_t>, 256> graphicsMipGeneratorFormatSupport;
 		std::array<std::atomic<int8_t>, 256> computeMipGeneratorFormatSupport;

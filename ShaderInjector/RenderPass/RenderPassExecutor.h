@@ -6,6 +6,7 @@
 #include <d3d12.h>
 
 #include "RenderPass.h"
+#include "RenderPass/ActiveViewRegion.h"
 #include "RenderPass/RenderPassMipChain.h"
 #include "RenderPass/RenderPassTexturePool.h"
 
@@ -28,7 +29,8 @@ namespace RenderPassExecutor
 		const std::vector<RenderPass::ResourceBindingDiagnostic>& outputBindings,
 		const RenderPassTexturePool::TextureView* runtimeOutput,
 		const RenderPassMipChain::GraphicsStateSnapshot* gameStateToRestore,
-		std::string& outError);
+		std::string& outError,
+		const RenderPass::ActiveViewRegion& activeRegion = {});
 	bool ExecuteCompute(
 		const RenderPass::RenderPassDisk& renderPass,
 		ID3D12GraphicsCommandList* commandList,

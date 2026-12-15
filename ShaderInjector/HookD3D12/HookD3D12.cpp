@@ -22,6 +22,7 @@
 #include <atomic>
 #include <memory>
 #include <deque>
+#include <chrono>
 #include <dxgi.h>
 #include <dxgi1_4.h>
 #include <dxgi1_6.h>
@@ -45,6 +46,7 @@
 #include "dsound_proxy.h"
 #include "HookD3D12.h"
 #include "HookD3D12/AsyncPipelineCreation.h"
+#include "DebugView/DebugTextureCapture.h"
 #include "HookD3D12DeviceLifecycle.h"
 #include "ModifiedShader/DatabaseModifiedShaders.h"
 #include "ShaderConfiguration/DatabaseShaderConfigurations.h"
@@ -60,6 +62,7 @@
 #include "RenderPass/RenderPassRuntime.h"
 #include "RenderPass/RenderPassShaderCompileQueue.h"
 #include "RenderPass/RenderPassExecutor.h"
+#include "RenderPass/RenderPassReplacement.h"
 #include "RenderPass/RenderPassResourceRegistry.h"
 #include "Performance/PerformanceMetrics.h"
 #include "RenderDoc/RenderDocIntegration.h"
@@ -217,7 +220,7 @@ namespace HookD3D12
 
 	//games rotate through hundreds of PSOs while recording a frame. A larger direct
 	//cache prevents ordinary binds from repeatedly reaching the shared PSO registry.
-	static thread_local std::array<PipelineBindingCacheEntry, 256> gPipelineBindingCache;
+	static thread_local std::array<PipelineBindingCacheEntry, 1024> gPipelineBindingCache;
 
 	static std::atomic<bool> gShaderTargetApplyDirty = true;
 	std::atomic<bool> gPipelineStateOverridesDirty = true;
@@ -234,6 +237,84 @@ namespace HookD3D12
 	static size_t gUncapturedCandidateAttemptCount = 0;
 	static size_t gReportedUncapturedCandidateAttemptCount = 0;
 	static constexpr uint8_t gMaximumShaderTargetApplyFailureCount = 4;
+
+	//indices of captured pipelines that own a replacement or marker PSO (gPipelineMutex). The override map is
+	//rebuilt from these instead of from every capture: a cold shader cache made the game precache 660k PSOs
+	//and the full walk cost 10-20 ms per publish. Entries are added where those PSOs are created and dropped
+	//by the rebuild once they own none, so code that only clears them needs no bookkeeping.
+	static std::vector<size_t> gGraphicsOverrideCandidates;
+	static std::vector<size_t> gStreamOverrideCandidates;
+
+	template <typename PipelineInfo>
+	static void NoteOverrideCandidateLocked(PipelineInfo& pipeline, std::vector<PipelineInfo>& pipelines, std::vector<size_t>& candidates)
+	{
+		if (pipeline.overrideCandidateListed || pipelines.empty())
+			return;
+
+		//rebuild templates for uncaptured PSOs are standalone copies, not capture entries.
+		const auto address = reinterpret_cast<uintptr_t>(&pipeline);
+		const auto first = reinterpret_cast<uintptr_t>(pipelines.data());
+		const auto end = reinterpret_cast<uintptr_t>(pipelines.data() + pipelines.size());
+
+		if (address < first || address >= end)
+			return;
+
+		pipeline.overrideCandidateListed = true;
+		candidates.push_back(static_cast<size_t>(&pipeline - pipelines.data()));
+	}
+
+	static void NoteOverrideCandidateLocked(GraphicsPipelineInfo& pipeline)
+	{
+		NoteOverrideCandidateLocked(pipeline, gGraphicsPipelines, gGraphicsOverrideCandidates);
+	}
+
+	static void NoteOverrideCandidateLocked(PipelineStateInfo& pipeline)
+	{
+		NoteOverrideCandidateLocked(pipeline, gPipelineStates, gStreamOverrideCandidates);
+	}
+
+	static bool OwnsOverridePipelineState(const GraphicsPipelineInfo& pipeline)
+	{
+		return pipeline.pipelineState && (pipeline.pipelineStateWithReplacement || pipeline.pipelineStateWithoutPixelShader);
+	}
+
+	static bool OwnsOverridePipelineState(const PipelineStateInfo& pipeline)
+	{
+		return pipeline.pipelineState &&
+			   (pipeline.pipelineStateWithReplacement ||
+				pipeline.pipelineStateWithoutVertexShader ||
+				pipeline.pipelineStateWithoutPixelShader ||
+				pipeline.pipelineStateWithoutComputeShader ||
+				pipeline.pipelineStateWithoutGeometryShader ||
+				pipeline.pipelineStateWithoutHullShader ||
+				pipeline.pipelineStateWithoutDomainShader);
+	}
+
+	//sorted (the full walk's order, so a repeated original keeps the same winner) and compacted.
+	template <typename PipelineInfo>
+	static void CompactOverrideCandidatesLocked(std::vector<PipelineInfo>& pipelines, std::vector<size_t>& candidates)
+	{
+		std::sort(candidates.begin(), candidates.end());
+
+		candidates.erase(
+			std::remove_if(
+				candidates.begin(),
+				candidates.end(),
+				[&pipelines](size_t pipelineIndex)
+				{
+					if (pipelineIndex >= pipelines.size())
+						return true;
+
+					PipelineInfo& pipeline = pipelines[pipelineIndex];
+
+					if (OwnsOverridePipelineState(pipeline))
+						return false;
+
+					pipeline.overrideCandidateListed = false;
+					return true;
+				}),
+			candidates.end());
+	}
 
 	PixelShaderSelectionStyle gShaderSelectionStyle = PixelShaderSelectionStyle::BluePixelShader;
 	std::atomic<ID3D12PipelineState*> gHiddenMeshPipelineState = nullptr;
@@ -495,12 +576,12 @@ namespace HookD3D12
 
 	OverrideSnapshotReadScope::OverrideSnapshotReadScope()
 	{
-		gPipelineStateOverrideReaderCount.fetch_add(1, std::memory_order_acq_rel);
+		gPipelineStateOverrideReaderCount.fetch_add(1, std::memory_order_seq_cst);
 	}
 
 	OverrideSnapshotReadScope::~OverrideSnapshotReadScope()
 	{
-		gPipelineStateOverrideReaderCount.fetch_sub(1, std::memory_order_acq_rel);
+		gPipelineStateOverrideReaderCount.fetch_sub(1, std::memory_order_release);
 	}
 
 	void ResetUncapturedReplacementAttempts()
@@ -737,8 +818,13 @@ namespace HookD3D12
 		gPipelineStateOverrides.clear();
 		RenderPassRuntime::BeginShaderTargetBindingUpdate();
 
-		for (auto& pipeline : gGraphicsPipelines)
+		CompactOverrideCandidatesLocked(gGraphicsPipelines, gGraphicsOverrideCandidates);
+		CompactOverrideCandidatesLocked(gPipelineStates, gStreamOverrideCandidates);
+
+		for (const size_t pipelineIndex : gGraphicsOverrideCandidates)
 		{
+			auto& pipeline = gGraphicsPipelines[pipelineIndex];
+
 			if (!pipeline.pipelineState)
 				continue;
 
@@ -785,8 +871,10 @@ namespace HookD3D12
 			}
 		}
 
-		for (auto& pipeline : gPipelineStates)
+		for (const size_t pipelineIndex : gStreamOverrideCandidates)
 		{
+			auto& pipeline = gPipelineStates[pipelineIndex];
+
 			if (!pipeline.pipelineState)
 				continue;
 
@@ -872,8 +960,11 @@ namespace HookD3D12
 
 		auto publishedOverrides = std::make_unique<const PipelineStateOverrideMap>(gPipelineStateOverrides);
 		const PipelineStateOverrideMap* publishedOverridePointer = publishedOverrides.get();
-		gPublishedPipelineStateOverrides.store(publishedOverridePointer, std::memory_order_release);
-		gPipelineStateOverrideGeneration.fetch_add(1, std::memory_order_acq_rel);
+
+		//seq_cst pairs with the reader's seq_cst count increment: a release store followed by an acquire
+		//load may reorder on x86, letting this thread see zero readers while one still holds the old map.
+		gPublishedPipelineStateOverrides.store(publishedOverridePointer, std::memory_order_seq_cst);
+		gPipelineStateOverrideGeneration.fetch_add(1, std::memory_order_seq_cst);
 
 		if (gOwnedPublishedPipelineStateOverrides)
 		{
@@ -882,22 +973,91 @@ namespace HookD3D12
 
 		gOwnedPublishedPipelineStateOverrides = std::move(publishedOverrides);
 
-		if (gPipelineStateOverrideReaderCount.load(std::memory_order_acquire) == 0)
+		if (gPipelineStateOverrideReaderCount.load(std::memory_order_seq_cst) == 0)
 			gRetiredPipelineStateOverrideSnapshots.clear();
 
 		gPipelineStateOverridesDirty.store(false, std::memory_order_release);
+		ShaderPatchRuntime::NotifyPipelineOverridesPublished();
+		PerformanceMetrics::Increment(PerformanceMetrics::Counter::PipelineOverrideMapRebuild);
+	}
+
+	void PublishPipelineStateOverridesIfDirty()
+	{
+		//rebuilds happen here on the present thread, never from a game recording thread: the walk is
+		//proportional to every PSO captured this session, so doing it inside SetPipelineState made binds
+		//slower the longer the game ran. Hooks keep using the previous snapshot until this publishes;
+		//replacements it still names are retired through the fenced tracker, so they stay valid.
+		const bool dirty = gPipelineStateOverridesDirty.load(std::memory_order_acquire);
+
+		if (!dirty && gRetiredPipelineStateOverrideSnapshots.empty())
+			return;
+
+		std::lock_guard<std::mutex> lock(gPipelineMutex);
+
+		if (gPipelineStateOverridesDirty.load(std::memory_order_acquire))
+		{
+			PerformanceMetrics::ScopedTimer rebuildTimer(PerformanceMetrics::Timing::RebuildPipelineOverrideMap);
+			RebuildPipelineStateOverrideMap();
+		}
+		else if (gPipelineStateOverrideReaderCount.load(std::memory_order_seq_cst) == 0)
+		{
+			//snapshots retired while a reader was active would otherwise wait for the next rebuild.
+			gRetiredPipelineStateOverrideSnapshots.clear();
+		}
+	}
+
+	size_t GetPipelineStateOverrideCount()
+	{
+		return gPublishedPipelineStateOverrides.load(std::memory_order_acquire)->size();
+	}
+
+	bool GetHookRuntimeCounts(HookRuntimeCounts& outCounts)
+	{
+		outCounts = {};
+
+		{
+			std::lock_guard<std::mutex> registryLock(gCommandListStateRegistryMutex);
+			outCounts.commandListStates = gCommandListStates.size();
+		}
+
+		outCounts.knownPipelineStates = GetKnownPipelineStateCount();
+		outCounts.untrackedBoundPipelineStates = GetUntrackedBoundPipelineStateCount();
+		outCounts.publishedOverrides = GetPipelineStateOverrideCount();
+		outCounts.overridesDirty = gPipelineStateOverridesDirty.load(std::memory_order_acquire);
+		outCounts.shaderTargetApplyPending = gShaderTargetApplyDirty.load(std::memory_order_acquire);
+
+		std::unique_lock<std::mutex> pipelineLock(gPipelineMutex, std::try_to_lock);
+
+		if (!pipelineLock.owns_lock())
+			return false;
+
+		outCounts.pipelineCountsAvailable = true;
+		outCounts.graphicsPipelines = gGraphicsPipelines.size();
+		outCounts.streamPipelines = gPipelineStates.size();
+		outCounts.computePipelines = gComputePipelines.size();
+		outCounts.uncapturedPipelines = gUncapturedPipelineStates.size();
+		outCounts.pendingRebuilds = gPendingRebuilds.size();
+		outCounts.loadedShaderTargets = gLoadedShaderTargets.size();
+		outCounts.retiredOverrideSnapshots = gRetiredPipelineStateOverrideSnapshots.size();
+
+		for (const GraphicsPipelineInfo& pipeline : gGraphicsPipelines)
+			outCounts.activeReplacementPipelines += pipeline.pipelineStateWithReplacement != nullptr;
+
+		for (const PipelineStateInfo& pipeline : gPipelineStates)
+			outCounts.activeReplacementPipelines += pipeline.pipelineStateWithReplacement != nullptr;
+
+		for (const UncapturedPipelineStateInfo& pipeline : gUncapturedPipelineStates)
+			outCounts.activeReplacementPipelines += pipeline.replacementPipelineState != nullptr;
+
+		return true;
 	}
 
 	bool TryResolvePublishedPipelineState(
 		ID3D12PipelineState* requestedPipelineState,
 		ID3D12PipelineState*& resolvedPipelineState)
 	{
-		//a dirty map may be missing a newly built replacement or may still contain
-		//an invalidated one. The first bind after a real state change takes the
-		//synchronized path and republishes it immediately.
-		if (gPipelineStateOverridesDirty.load(std::memory_order_acquire))
-			return false;
-
+		//a dirty flag only means a newer map is waiting for the next present. The published snapshot is
+		//still a consistent map, so binds keep using it instead of serializing on gPipelineMutex.
 		const uint64_t publishedGeneration = gPipelineStateOverrideGeneration.load(std::memory_order_acquire);
 		const size_t bindingCacheIndex = (reinterpret_cast<uintptr_t>(requestedPipelineState) >> 4) % gPipelineBindingCache.size();
 
@@ -911,16 +1071,12 @@ namespace HookD3D12
 
 		OverrideSnapshotReadScope readScope;
 
-		if (gPipelineStateOverridesDirty.load(std::memory_order_acquire))
-			return false;
-
-		const PipelineStateOverrideMap* publishedOverrides = gPublishedPipelineStateOverrides.load(std::memory_order_acquire);
-		const uint64_t stablePublishedGeneration = gPipelineStateOverrideGeneration.load(std::memory_order_acquire);
+		const PipelineStateOverrideMap* publishedOverrides = gPublishedPipelineStateOverrides.load(std::memory_order_seq_cst);
+		const uint64_t stablePublishedGeneration = gPipelineStateOverrideGeneration.load(std::memory_order_seq_cst);
 
 		//do not cache an old snapshot under the generation of a newly published
 		//one. Otherwise this thread can keep binding the original PSO indefinitely.
-		if (stablePublishedGeneration != publishedGeneration ||
-			gPipelineStateOverridesDirty.load(std::memory_order_acquire))
+		if (stablePublishedGeneration != publishedGeneration)
 			return false;
 
 		//a bound pipeline is patched, or re-patched after a reload, ahead of the creation backlog.
@@ -1116,9 +1272,24 @@ namespace HookD3D12
 		}
 	}
 
+	//these devices often come from ID3D12DeviceChild::GetDevice, which returns the native device when another
+	//layer wraps it. the hook originals can belong to that wrapper, so dispatch through the device's own vtable.
 	HRESULT CreatePipelineStateInternal(ID3D12Device2* device, const D3D12_PIPELINE_STATE_STREAM_DESC* streamDescription, REFIID interfaceId, void** outputPipelineState)
 	{
-		return Original_CreatePipelineState(device, streamDescription, interfaceId, outputPipelineState);
+		ScopedRenderPassInjection injectionScope;
+		return device->CreatePipelineState(streamDescription, interfaceId, outputPipelineState);
+	}
+
+	HRESULT CreateGraphicsPipelineStateInternal(ID3D12Device* device, const D3D12_GRAPHICS_PIPELINE_STATE_DESC* description, REFIID interfaceId, void** outputPipelineState)
+	{
+		ScopedRenderPassInjection injectionScope;
+		return device->CreateGraphicsPipelineState(description, interfaceId, outputPipelineState);
+	}
+
+	HRESULT CreateComputePipelineStateInternal(ID3D12Device* device, const D3D12_COMPUTE_PIPELINE_STATE_DESC* description, REFIID interfaceId, void** outputPipelineState)
+	{
+		ScopedRenderPassInjection injectionScope;
+		return device->CreateComputePipelineState(description, interfaceId, outputPipelineState);
 	}
 
 	void RebuildStreamPSOWithoutStage(PipelineStateInfo& pipeline, D3D12_PIPELINE_STATE_SUBOBJECT_TYPE targetType, ID3D12PipelineState*& outputPipelineState, ID3D12Device* device)
@@ -1534,7 +1705,6 @@ namespace HookD3D12
 			if (!ownedDescription->Initialize(pipeline.pipelineState, desc))
 				return ShaderTargetApplyResult::RetryableFailure;
 
-			const auto createGraphicsPipelineState = Original_CreateGraphicsPipelineState;
 			const std::shared_ptr<const ShaderConfiguration::CompileConfiguration> appliedConfiguration = DatabaseShaderConfigurations::GetAppliedConfiguration();
 			std::shared_ptr<ShaderConfiguration::ConfigurationProgress> appliedProgress;
 			if (appliedConfiguration)
@@ -1543,15 +1713,15 @@ namespace HookD3D12
 			const bool isRecentlyUsed = DatabaseModifiedShaders::GetVariantUseStamp(shaderHash) != 0;
 			const bool requestAccepted = AsyncPipelineCreation::Request(
 				requestKey,
-				[ownedDescription, createGraphicsPipelineState, appliedProgress](ID3D12PipelineState** outputPipelineState)
+				[ownedDescription, appliedProgress](ID3D12PipelineState** outputPipelineState)
 				{
 					if (appliedProgress && appliedProgress->IsCancellationRequested())
 						return E_ABORT;
 
-					if (!createGraphicsPipelineState || !ownedDescription->device)
+					if (!ownedDescription->device)
 						return E_NOINTERFACE;
 					ScopedRenderPassInjection injectionScope;
-					return createGraphicsPipelineState(ownedDescription->device.Get(), &ownedDescription->description, IID_PPV_ARGS(outputPipelineState));
+					return CreateGraphicsPipelineStateInternal(ownedDescription->device.Get(), &ownedDescription->description, IID_PPV_ARGS(outputPipelineState));
 				},
 				isRecentlyUsed,
 				&requestQueued,
@@ -1585,6 +1755,7 @@ namespace HookD3D12
 		RetirePipelineState(pipeline.pipelineStateWithReplacement);
 
 		pipeline.pipelineStateWithReplacement = rebuiltPipelineState;
+		NoteOverrideCandidateLocked(pipeline);
 		pipeline.activeShaderTargetName = replacement.name;
 		pipeline.activeShaderTargetType = shaderType;
 		pipeline.activeShaderTargetHash = shaderHash;
@@ -1651,6 +1822,7 @@ namespace HookD3D12
 		{
 			RetirePipelineState(pipeline.pipelineStateWithReplacement);
 			pipeline.pipelineStateWithReplacement = rebuiltPipelineState;
+			NoteOverrideCandidateLocked(pipeline);
 			pipeline.activeShaderTargetName = replacement.name;
 			pipeline.activeShaderTargetType = shaderType;
 			pipeline.activeShaderTargetHash = shaderHash;
@@ -1916,6 +2088,10 @@ namespace HookD3D12
 
 	ShaderTargetApplyResult TryApplyGraphicsReplacement(GraphicsPipelineInfo& pipeline)
 	{
+		//released by the game (ReclaimReleasedCapturedPipelines); the entry stays only to keep indices stable.
+		if (!pipeline.pipelineState)
+			return ShaderTargetApplyResult::NoMatch;
+
 		const ShaderCandidate candidates[] =
 		{
 			{pipeline.vertexShaderHash, ShaderTarget::VertexShader},
@@ -1938,6 +2114,9 @@ namespace HookD3D12
 
 	ShaderTargetApplyResult TryApplyStreamReplacement(PipelineStateInfo& pipeline)
 	{
+		if (!pipeline.pipelineState)
+			return ShaderTargetApplyResult::NoMatch;
+
 		const ShaderCandidate candidates[] =
 		{
 			{pipeline.vertexShaderHash, ShaderTarget::VertexShader},
@@ -2496,12 +2675,68 @@ namespace HookD3D12
 		MarkShaderTargetApplyDirty();
 	}
 
+	//every hash a loaded shader target can match by (original + aliases), sorted. In hash-lookup discovery a
+	//captured PSO with none of these stage hashes cannot match, so the scan rejects it without the per-target
+	//lookups. Disabled targets are included: a false positive only falls through to the full check.
+	static void CollectShaderTargetHashesLocked(std::vector<uint64_t>& outHashes)
+	{
+		outHashes.clear();
+
+		for (const ShaderTarget::ShaderTargetDisk& target : gLoadedShaderTargets)
+		{
+			if (const uint64_t hash = Hash::ParseHashText(target.originalShaderBytecodeHash))
+				outHashes.push_back(hash);
+
+			for (const std::string& aliasHash : target.shaderBytecodeHashAliases)
+			{
+				if (const uint64_t hash = Hash::ParseHashText(aliasHash))
+					outHashes.push_back(hash);
+			}
+		}
+
+		std::sort(outHashes.begin(), outHashes.end());
+		outHashes.erase(std::unique(outHashes.begin(), outHashes.end()), outHashes.end());
+	}
+
+	static bool ContainsShaderTargetHash(const std::vector<uint64_t>& sortedHashes, uint64_t shaderHash)
+	{
+		return shaderHash && std::binary_search(sortedHashes.begin(), sortedHashes.end(), shaderHash);
+	}
+
+	static bool PipelineMayMatchShaderTarget(const GraphicsPipelineInfo& pipeline, const std::vector<uint64_t>& sortedHashes)
+	{
+		return pipeline.pipelineState &&
+			   (ContainsShaderTargetHash(sortedHashes, pipeline.vertexShaderHash) ||
+				ContainsShaderTargetHash(sortedHashes, pipeline.pixelShaderHash) ||
+				ContainsShaderTargetHash(sortedHashes, pipeline.geometryShaderHash) ||
+				ContainsShaderTargetHash(sortedHashes, pipeline.hullShaderHash) ||
+				ContainsShaderTargetHash(sortedHashes, pipeline.domainShaderHash));
+	}
+
+	static bool PipelineMayMatchShaderTarget(const PipelineStateInfo& pipeline, const std::vector<uint64_t>& sortedHashes)
+	{
+		return pipeline.pipelineState &&
+			   (ContainsShaderTargetHash(sortedHashes, pipeline.vertexShaderHash) ||
+				ContainsShaderTargetHash(sortedHashes, pipeline.pixelShaderHash) ||
+				ContainsShaderTargetHash(sortedHashes, pipeline.computeShaderHash) ||
+				ContainsShaderTargetHash(sortedHashes, pipeline.geometryShaderHash) ||
+				ContainsShaderTargetHash(sortedHashes, pipeline.hullShaderHash) ||
+				ContainsShaderTargetHash(sortedHashes, pipeline.domainShaderHash) ||
+				ContainsShaderTargetHash(sortedHashes, pipeline.amplificationShaderHash) ||
+				ContainsShaderTargetHash(sortedHashes, pipeline.meshShaderHash));
+	}
+
 	void ApplyShaderTargetPSOs()
 	{
 		//finish configuration work even when the overlay menu is closed.
 		ShaderInjectorGUI::ProcessShaderConfigurationOperation();
 		DatabaseModifiedShaders::ProcessCompletedCompiles();
 		DatabaseRenderPasses::ProcessCompletedRenderPassCompiles();
+
+		//the startup worker loads render passes; only scan them once it has finished.
+		if (gRuntimeReady.load(std::memory_order_acquire))
+			DatabaseRenderPasses::QueueMissingRenderPassShaderCompiles();
+
 		DatabaseRenderPasses::FlushPendingRuntimeShaderPublication();
 
 		if (!IsPipelineCreationIdle())
@@ -2592,14 +2827,50 @@ namespace HookD3D12
 				QueueShaderTargetRetry(pipeline, gStreamShaderTargetRetryQueue, pipelineIndex, "stream");
 		}
 
+		//a cold shader cache makes the game precache hundreds of thousands of PSOs, and a scan restarts whenever
+		//a target is published or a variant finishes compiling. At 32 full checks per frame one pass took ~20k
+		//frames, so replacements never landed. PSOs whose stage hashes no target names are skipped here for
+		//the cost of a few binary searches; those skips are bounded by time, not by the rebuild budget.
+		static std::vector<uint64_t> shaderTargetHashes;
+		const bool hashOnlyMatching = Globals::gShaderDiscoveryMode == Globals::ShaderDiscoveryMode::HashLookup;
+
+		if (hashOnlyMatching)
+			CollectShaderTargetHashesLocked(shaderTargetHashes);
+
+		constexpr size_t skipsPerClockCheck = 1024;
+		const auto skipDeadline = std::chrono::steady_clock::now() + std::chrono::microseconds(1000);
+		size_t skippedThisFrame = 0;
+		bool skipBudgetExhausted = false;
+
+		auto SkipNonMatchingPipeline = [&](const auto& pipeline) -> bool
+		{
+			if (!hashOnlyMatching || PipelineMayMatchShaderTarget(pipeline, shaderTargetHashes))
+				return false;
+
+			++skippedThisFrame;
+
+			if (skippedThisFrame % skipsPerClockCheck == 0 && std::chrono::steady_clock::now() >= skipDeadline)
+				skipBudgetExhausted = true;
+
+			return true;
+		};
+
 		size_t graphicsAttemptsThisFrame = 0;
 
 		while (gGraphicsShaderTargetApplyCursor < gGraphicsPipelines.size() &&
 			   graphicsAttemptsThisFrame < gMaximumCapturedReplacementAttemptsPerListPerFrame &&
-			   !capturedReplacementAttempted)
+			   !capturedReplacementAttempted && !skipBudgetExhausted)
 		{
 			const size_t pipelineIndex = gGraphicsShaderTargetApplyCursor;
 			GraphicsPipelineInfo& pipeline = gGraphicsPipelines[pipelineIndex];
+
+			//TryApplyGraphicsReplacement would return NoMatch, which changes no state.
+			if (SkipNonMatchingPipeline(pipeline))
+			{
+				++gGraphicsShaderTargetApplyCursor;
+				continue;
+			}
+
 			const ShaderTargetApplyResult result = TryApplyGraphicsReplacement(pipeline);
 			++gGraphicsShaderTargetApplyCursor;
 			++graphicsAttemptsThisFrame;
@@ -2617,10 +2888,18 @@ namespace HookD3D12
 
 		while (gStreamShaderTargetApplyCursor < gPipelineStates.size() &&
 			   streamAttemptsThisFrame < gMaximumCapturedReplacementAttemptsPerListPerFrame &&
-			   !capturedReplacementAttempted)
+			   !capturedReplacementAttempted && !skipBudgetExhausted)
 		{
 			const size_t pipelineIndex = gStreamShaderTargetApplyCursor;
 			PipelineStateInfo& pipeline = gPipelineStates[pipelineIndex];
+
+			//TryApplyStreamReplacement would return NoMatch, which changes no state.
+			if (SkipNonMatchingPipeline(pipeline))
+			{
+				++gStreamShaderTargetApplyCursor;
+				continue;
+			}
+
 			const ShaderTargetApplyResult result = TryApplyStreamReplacement(pipeline);
 			++gStreamShaderTargetApplyCursor;
 			++streamAttemptsThisFrame;
@@ -3098,9 +3377,271 @@ namespace HookD3D12
 			" deviceRemovedReason=" + StringHelper::FormatHRESULT(removedReason));
 	}
 
+	//Captured PSOs used to hold a reference to every game PSO for the whole session (capturedPipelineLifetime),
+	//so the driver could never free a pipeline the game released, and the database kept a full bytecode copy of
+	//each. The Present thread now walks the capture vectors incrementally; an entry whose only remaining
+	//reference is ours was released by the game. Release happens in two phases because many caches are keyed by
+	//the PSO address and a new PSO can reuse it once the object is destroyed:
+	//  1. mark: the entry stops naming the PSO (pipelineState = nullptr, hashes zeroed so nothing matches it), its
+	//     replacement and marker PSOs are retired, and every address-keyed cache forgets it. We still hold the
+	//     reference, so the address cannot be reused yet.
+	//  2. release: once an override map without it has been published, the shader-patch worker is not using it
+	//     and a short grace period has passed, our reference is dropped.
+	//Vector entries are never erased (indices are stored in retry queues, templates and the GUI).
+	namespace
+	{
+		struct ReclaimingPipeline
+		{
+			Microsoft::WRL::ComPtr<ID3D12PipelineState> reference;
+			uint64_t markedOverrideGeneration = 0;
+			ULONGLONG markedTick = 0;
+		};
+
+		//Present thread only.
+		std::vector<ReclaimingPipeline> gReclaimingPipelines;
+		size_t gReclaimGraphicsCursor = 0;
+		size_t gReclaimStreamCursor = 0;
+		size_t gReclaimComputeCursor = 0;
+		ULONGLONG gLastReclaimScanTick = 0;
+		std::atomic<uint64_t> gReclaimedPipelineCount{0};
+		std::atomic<size_t> gReclaimingPipelineCount{0};
+
+		constexpr ULONGLONG reclaimScanIntervalMilliseconds = 250;
+		constexpr size_t reclaimInspectionsPerScan = 256;
+		constexpr ULONGLONG reclaimReleaseGraceMilliseconds = 2000;
+
+		//true when the database's reference is the only one left (AddRef returns the new count).
+		bool OnlyCaptureHoldsPipeline(ID3D12PipelineState* pipelineState)
+		{
+			const ULONG referenceCount = pipelineState->AddRef();
+			pipelineState->Release();
+			return referenceCount == 2;
+		}
+
+		template <typename Vector>
+		void ReleaseVector(Vector& values)
+		{
+			Vector().swap(values);
+		}
+
+		void ClearReleasedGraphicsPipelineLocked(GraphicsPipelineInfo& pipeline)
+		{
+			RetirePipelineState(pipeline.pipelineStateWithReplacement);
+			RetirePipelineState(pipeline.pipelineStateWithoutPixelShader);
+			pipeline.pixelShaderDisabled = false;
+			pipeline.activeShaderTargetName.clear();
+			pipeline.activeShaderTargetType = ShaderTarget::Unknown;
+			pipeline.activeShaderTargetHash = 0;
+			pipeline.activeShaderTargetUsesFallback = false;
+			pipeline.activeBlobGeneration = 0;
+			pipeline.shaderTargetApplyFailureCount = 0;
+			pipeline.vertexShaderHash = pipeline.pixelShaderHash = pipeline.geometryShaderHash = 0;
+			pipeline.hullShaderHash = pipeline.domainShaderHash = 0;
+			pipeline.vertexShaderBytecodeSize = pipeline.pixelShaderBytecodeSize = pipeline.geometryShaderBytecodeSize = 0;
+			pipeline.hullShaderBytecodeSize = pipeline.domainShaderBytecodeSize = 0;
+			ReleaseVector(pipeline.vertexShaderBytecode);
+			ReleaseVector(pipeline.pixelShaderBytecode);
+			ReleaseVector(pipeline.geometryShaderBytecode);
+			ReleaseVector(pipeline.hullShaderBytecode);
+			ReleaseVector(pipeline.domainShaderBytecode);
+			ReleaseVector(pipeline.inputElements);
+			ReleaseVector(pipeline.inputElementSemanticNames);
+			ReleaseVector(pipeline.streamOutputDeclarations);
+			ReleaseVector(pipeline.streamOutputSemanticNames);
+			ReleaseVector(pipeline.streamOutputStrides);
+			//the description pointed into the vectors above; keep only the root signature (still referenced).
+			ID3D12RootSignature* rootSignature = pipeline.originalDescription.pRootSignature;
+			pipeline.originalDescription = {};
+			pipeline.originalDescription.pRootSignature = rootSignature;
+		}
+
+		void ClearReleasedStreamPipelineLocked(PipelineStateInfo& pipeline)
+		{
+			RetirePipelineState(pipeline.pipelineStateWithReplacement);
+			RetirePipelineState(pipeline.pipelineStateWithoutVertexShader);
+			RetirePipelineState(pipeline.pipelineStateWithoutPixelShader);
+			RetirePipelineState(pipeline.pipelineStateWithoutComputeShader);
+			RetirePipelineState(pipeline.pipelineStateWithoutGeometryShader);
+			RetirePipelineState(pipeline.pipelineStateWithoutHullShader);
+			RetirePipelineState(pipeline.pipelineStateWithoutDomainShader);
+			pipeline.vertexShaderDisabled = pipeline.pixelShaderDisabled = pipeline.computeShaderDisabled = false;
+			pipeline.geometryShaderDisabled = pipeline.hullShaderDisabled = pipeline.domainShaderDisabled = false;
+			pipeline.activeShaderTargetName.clear();
+			pipeline.activeShaderTargetType = ShaderTarget::Unknown;
+			pipeline.activeShaderTargetHash = 0;
+			pipeline.activeShaderTargetUsesFallback = false;
+			pipeline.activeBlobGeneration = 0;
+			pipeline.shaderTargetApplyFailureCount = 0;
+			pipeline.vertexShaderHash = pipeline.pixelShaderHash = pipeline.geometryShaderHash = 0;
+			pipeline.hullShaderHash = pipeline.domainShaderHash = pipeline.computeShaderHash = 0;
+			pipeline.amplificationShaderHash = pipeline.meshShaderHash = 0;
+			pipeline.vertexShaderBytecodeSize = pipeline.pixelShaderBytecodeSize = pipeline.geometryShaderBytecodeSize = 0;
+			pipeline.hullShaderBytecodeSize = pipeline.domainShaderBytecodeSize = pipeline.computeShaderBytecodeSize = 0;
+			pipeline.amplificationShaderBytecodeSize = pipeline.meshShaderBytecodeSize = 0;
+			ReleaseVector(pipeline.streamBlob);
+			ReleaseVector(pipeline.vertexShaderBytecode);
+			ReleaseVector(pipeline.pixelShaderBytecode);
+			ReleaseVector(pipeline.geometryShaderBytecode);
+			ReleaseVector(pipeline.hullShaderBytecode);
+			ReleaseVector(pipeline.domainShaderBytecode);
+			ReleaseVector(pipeline.computeShaderBytecode);
+			ReleaseVector(pipeline.amplificationShaderBytecode);
+			ReleaseVector(pipeline.meshShaderBytecode);
+			ReleaseVector(pipeline.inputElements);
+			ReleaseVector(pipeline.inputElementSemanticNames);
+			ReleaseVector(pipeline.streamOutputDeclarations);
+			ReleaseVector(pipeline.streamOutputSemanticNames);
+			ReleaseVector(pipeline.streamOutputStrides);
+			ReleaseVector(pipeline.viewInstanceLocations);
+		}
+
+		void ClearReleasedComputePipelineLocked(ComputePipelineInfo& pipeline)
+		{
+			pipeline.computeShaderHash = 0;
+			pipeline.computeShaderBytecodeSize = 0;
+			ReleaseVector(pipeline.computeShaderBytecode);
+			ID3D12RootSignature* rootSignature = pipeline.originalDescription.pRootSignature;
+			pipeline.originalDescription = {};
+			pipeline.originalDescription.pRootSignature = rootSignature;
+		}
+
+		//phase 1 for one entry; returns false when the entry is not releasable.
+		template <typename PipelineInfo, typename ClearFunction>
+		bool MarkReleasedPipelineLocked(PipelineInfo& pipeline, ClearFunction clear, std::vector<ID3D12PipelineState*>& outMarked)
+		{
+			if (!pipeline.pipelineState || pipeline.capturedPipelineLifetime.Get() != pipeline.pipelineState)
+				return false;
+
+			if (!OnlyCaptureHoldsPipeline(pipeline.pipelineState))
+				return false;
+
+			ID3D12PipelineState* original = pipeline.pipelineState;
+			UnregisterKnownPipelineStateLocked(original);
+			ForgetUntrackedBoundPipelineStateLocked(original);
+			clear(pipeline);
+			pipeline.pipelineState = nullptr;
+
+			ReclaimingPipeline reclaiming{};
+			reclaiming.reference = std::move(pipeline.capturedPipelineLifetime);
+			reclaiming.markedOverrideGeneration = gPipelineStateOverrideGeneration.load(std::memory_order_acquire);
+			reclaiming.markedTick = GetTickCount64();
+			gReclaimingPipelines.push_back(std::move(reclaiming));
+			outMarked.push_back(original);
+			return true;
+		}
+
+		template <typename Vector, typename ClearFunction>
+		void ScanForReleasedPipelinesLocked(Vector& pipelines, size_t& cursor, size_t& budget, ClearFunction clear, std::vector<ID3D12PipelineState*>& outMarked)
+		{
+			if (cursor >= pipelines.size())
+				cursor = 0;
+
+			const size_t inspections = (std::min)(budget, pipelines.size());
+
+			for (size_t inspected = 0; inspected < inspections; ++inspected)
+			{
+				MarkReleasedPipelineLocked(pipelines[cursor], clear, outMarked);
+
+				if (++cursor >= pipelines.size())
+					cursor = 0;
+			}
+
+			budget -= inspections;
+		}
+
+		//phase 2: drop our reference once nothing can still hand out the old address.
+		void ReleaseReclaimedPipelineReferences()
+		{
+			if (gReclaimingPipelines.empty())
+				return;
+
+			const uint64_t publishedGeneration = gPipelineStateOverrideGeneration.load(std::memory_order_acquire);
+			const ULONGLONG now = GetTickCount64();
+			size_t keptCount = 0;
+
+			for (ReclaimingPipeline& reclaiming : gReclaimingPipelines)
+			{
+				//marking happens before this frame's second publish, so any later generation was rebuilt without it
+				//(the override map, render-pass bindings and shader-patch results it forgot in the same frame).
+				const bool republished = publishedGeneration > reclaiming.markedOverrideGeneration;
+				const bool graceElapsed = now - reclaiming.markedTick >= reclaimReleaseGraceMilliseconds;
+
+				if (republished && graceElapsed && !ShaderPatchRuntime::IsProcessingPipeline(reclaiming.reference.Get()))
+				{
+					reclaiming.reference.Reset();
+					gReclaimedPipelineCount.fetch_add(1, std::memory_order_relaxed);
+				}
+				else
+					gReclaimingPipelines[keptCount++] = std::move(reclaiming);
+			}
+
+			gReclaimingPipelines.resize(keptCount);
+		}
+	} //namespace
+
+	void ReclaimReleasedCapturedPipelines()
+	{
+		ReleaseReclaimedPipelineReferences();
+
+		const ULONGLONG now = GetTickCount64();
+
+		if (now - gLastReclaimScanTick < reclaimScanIntervalMilliseconds)
+		{
+			gReclaimingPipelineCount.store(gReclaimingPipelines.size(), std::memory_order_relaxed);
+			return;
+		}
+
+		gLastReclaimScanTick = now;
+		std::vector<ID3D12PipelineState*> marked;
+
+		{
+			std::unique_lock<std::mutex> lock(gPipelineMutex, std::try_to_lock);
+
+			//never stall the frame behind a capture or a GUI walk; try again at the next interval.
+			if (!lock.owns_lock())
+				return;
+
+			size_t budget = reclaimInspectionsPerScan;
+			ScanForReleasedPipelinesLocked(gGraphicsPipelines, gReclaimGraphicsCursor, budget, ClearReleasedGraphicsPipelineLocked, marked);
+			ScanForReleasedPipelinesLocked(gPipelineStates, gReclaimStreamCursor, budget, ClearReleasedStreamPipelineLocked, marked);
+			ScanForReleasedPipelinesLocked(gComputePipelines, gReclaimComputeCursor, budget, ClearReleasedComputePipelineLocked, marked);
+
+			if (!marked.empty())
+			{
+				//the captured-shader index may name a cleared entry; it rebuilds lazily on the next miss.
+				InvalidateCapturedShaderLocationIndex();
+				gPipelineStateOverridesDirty.store(true, std::memory_order_release);
+			}
+		}
+
+		//outside gPipelineMutex: these take their own locks (and ShaderPatchRuntime's worker takes gPipelineMutex).
+		for (ID3D12PipelineState* original : marked)
+		{
+			ShaderPatchRuntime::ForgetPipeline(original);
+			RenderPassReplacement::ForgetOriginalPipeline(original);
+			AsyncPipelineCreation::DiscardCompletedRequestsForOriginal(original);
+		}
+
+		gReclaimingPipelineCount.store(gReclaimingPipelines.size(), std::memory_order_relaxed);
+	}
+
+	uint64_t GetReclaimedCapturedPipelineCount()
+	{
+		return gReclaimedPipelineCount.load(std::memory_order_relaxed);
+	}
+
+	size_t GetReclaimingCapturedPipelineCount()
+	{
+		return gReclaimingPipelineCount.load(std::memory_order_relaxed);
+	}
+
 	void ProcessPendingRebuilds()
 	{
-		ProcessRetiredPSOReleases();
+		{
+			PerformanceMetrics::ScopedTimer retiredTimer(PerformanceMetrics::Timing::ProcessRetiredPSOReleases);
+			ProcessRetiredPSOReleases();
+		}
+
 		ShaderPatchRuntime::ReleaseRetiredResults();
 
 		if (gPendingRebuilds.empty())
@@ -3117,7 +3658,7 @@ namespace HookD3D12
 
 				auto& graphicsPipeline = gGraphicsPipelines[rebuildRequest.pipelineIndex];
 
-				if (!graphicsPipeline.pipelineStateWithoutPixelShader && gDevice)
+				if (graphicsPipeline.pipelineState && !graphicsPipeline.pipelineStateWithoutPixelShader && gDevice)
 				{
 					D3D12_GRAPHICS_PIPELINE_STATE_DESC desc = graphicsPipeline.originalDescription;
 					desc.VS = MakeShaderBytecode(graphicsPipeline.vertexShaderBytecode);
@@ -3138,10 +3679,13 @@ namespace HookD3D12
 					desc.StreamOutput.NumStrides = static_cast<UINT>(graphicsPipeline.streamOutputStrides.size());
 					desc.CachedPSO = {nullptr, 0};
 
-					HRESULT result = Original_CreateGraphicsPipelineState(gDevice, &desc, IID_PPV_ARGS(&graphicsPipeline.pipelineStateWithoutPixelShader));
+					HRESULT result = CreateGraphicsPipelineStateInternal(gDevice, &desc, IID_PPV_ARGS(&graphicsPipeline.pipelineStateWithoutPixelShader));
 
 					if (SUCCEEDED(result))
+					{
 						RegisterKnownPipelineStateLocked(graphicsPipeline.pipelineStateWithoutPixelShader);
+						NoteOverrideCandidateLocked(graphicsPipeline);
+					}
 
 					if (FAILED(result))
 					{
@@ -3188,6 +3732,9 @@ namespace HookD3D12
 
 				auto& pipeline = gPipelineStates[rebuildRequest.pipelineIndex];
 
+				if (!pipeline.pipelineState)
+					continue;
+
 				ID3D12PipelineState** outputPipelineState = nullptr;
 
 				switch (rebuildRequest.targetSubobjectType)
@@ -3215,7 +3762,12 @@ namespace HookD3D12
 				}
 
 				if (outputPipelineState && !*outputPipelineState)
+				{
 					RebuildStreamPSOWithoutStage(pipeline, rebuildRequest.targetSubobjectType, *outputPipelineState, gDevice);
+
+					if (*outputPipelineState)
+						NoteOverrideCandidateLocked(pipeline);
+				}
 			}
 		}
 
@@ -3397,6 +3949,7 @@ namespace HookD3D12
 		}
 
 		RenderPassExecutor::ReleaseResources();
+		DebugTextureCapture::ReleaseResources();
 		ReleaseRootSignatureCache();
 
 		for (UncapturedPipelineStateInfo& uncaptured : gUncapturedPipelineStates)

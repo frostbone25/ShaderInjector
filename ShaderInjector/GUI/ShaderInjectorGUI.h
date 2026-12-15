@@ -62,6 +62,11 @@ namespace ShaderInjectorGUI
 	void DrawRenderPasses();
 	void DrawShaderResources();
 
+	//===================== debug texture preview =====================
+	void DrawDebug();
+	//full-screen copy of the Debug preview on the background draw list; drawn even while the menu is closed.
+	void DrawDebugFullscreenPreview();
+
 	//===================== developer settings =====================
 	void DrawShaderInspector();
 	void DrawShaderCompilerSettings();

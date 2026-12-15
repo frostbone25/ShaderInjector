@@ -94,7 +94,20 @@ namespace ShaderInjectorIO
 	std::string GetInjectorSettingsPath();
 
 	//log writers serialize entries and apply the configured verbosity rules.
+	struct LogStatistics
+	{
+		uint64_t linesWritten = 0;
+		uint64_t errors = 0;
+		uint64_t warnings = 0;
+		size_t bufferedLines = 0;
+	};
+
 	void RotateLogFiles();
+	//close the persistent log handle (shutdown); the next entry reopens it.
+	void FlushLogFile();
+	//most recent log lines (oldest first), optionally only those containing filter.
+	std::vector<std::string> GetRecentLogLines(size_t maximumLines, const std::string& filter = {});
+	LogStatistics GetLogStatistics();
 	void WriteToLogFile(const std::string& logText);
 	void WriteToLogFileStatus(const std::string& logText);
 	void WriteToLogFileError(const std::string& logText);
@@ -114,6 +127,14 @@ namespace ShaderInjectorIO
 		const std::vector<std::string>& extraCompilerArguments = {},
 		std::shared_ptr<const ShaderConfiguration::CompileConfiguration> configuration = {});
 	bool LoadDXILBlobFromDisk(const std::string& shaderBlobFilePath, std::vector<uint8_t>& shaderBlobBytes);
+	//background (lowest priority) removal of compiled blobs the next load cannot use or has not used for 30 days.
+	void PruneStaleCompiledBlobsAsync();
+
+	//dxcompiler.dll binds dxil.dll by bare name once, when it is first loaded, and D3D12 rejects the unsigned
+	//DXIL it produces without it (E_INVALIDARG at PSO creation). Call before loading dxcompiler.dll anywhere.
+	bool EnsureDXILSigningLibraryLoaded();
+	//true for a DXBC container holding a DXIL part whose digest was never written (compiled without dxil.dll).
+	bool IsUnsignedDXILContainer(const void* containerBytes, size_t containerSize);
 
 	//recreate built-in shader source files from the embedded templates.
 	static const std::string internalMarkerPixelShaderName = "InternalMarkerPixelShader";
@@ -136,6 +157,7 @@ namespace ShaderInjectorIO
 	bool WriteInjectorSettings();
 	bool WriteInjectorMenuMode(bool advancedMode);
 	bool WriteInjectorMenuScale(float menuScale);
+	bool WriteInjectorSelectedPreset(const std::string& selectedPreset);
 
 	//prepare the directories and settings the rest of the injector relies on.
 	bool Initialize();

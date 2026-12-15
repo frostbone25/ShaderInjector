@@ -15,6 +15,7 @@
 
 #include <wrl/client.h>
 
+#include "Globals.h"
 #include "HookD3D12/HookD3D12.h"
 #include "IO/ShaderInjectorIO.h"
 #include "Performance/PerformanceMetrics.h"
@@ -49,8 +50,24 @@ namespace ShaderResourceRuntime
 
 		std::mutex gTextureMutex;
 		std::unordered_map<ID3D12Device*, std::unordered_map<std::string, std::unique_ptr<TextureGPU>>> gTextures;
-		//replaced textures stay alive: recorded command lists and descriptor copies may still reference them.
-		std::vector<std::unique_ptr<TextureGPU>> gRetiredTextures;
+		//replaced textures stay alive for a while: recorded command lists and descriptor copies may still
+		//reference them. They used to stay until shutdown, leaking a full texture per changed DDS reload.
+		struct RetiredTexture
+		{
+			ULONGLONG retiredTick = 0;
+			std::unique_ptr<TextureGPU> texture;
+		};
+		constexpr ULONGLONG retiredTextureGraceMilliseconds = 10000;
+		std::vector<RetiredTexture> gRetiredTextures;
+
+		void ReleaseExpiredRetiredTexturesLocked()
+		{
+			const ULONGLONG now = GetTickCount64();
+			gRetiredTextures.erase(std::remove_if(gRetiredTextures.begin(), gRetiredTextures.end(), [now](const RetiredTexture& retired)
+			{
+				return now - retired.retiredTick >= retiredTextureGraceMilliseconds;
+			}), gRetiredTextures.end());
+		}
 		std::atomic<uint64_t> gTextureGeneration = 0;
 		std::mutex gCommandListSlotMutex;
 		std::mutex gPerformanceStatisticsMutex;
@@ -496,6 +513,37 @@ namespace ShaderResourceRuntime
 			return true;
 		}
 
+		bool IsBlockCompressed(DXGI_FORMAT format)
+		{
+			return (format >= DXGI_FORMAT_BC1_TYPELESS && format <= DXGI_FORMAT_BC5_SNORM) ||
+				   (format >= DXGI_FORMAT_BC6H_TYPELESS && format <= DXGI_FORMAT_BC7_UNORM_SRGB);
+		}
+
+		//leading mips to drop so the largest extent fits the cap; 0 keeps the file as authored. Only whole
+		//mips are dropped, at least one level is kept, and block-compressed tops stay 4-aligned.
+		uint32_t MipsToSkipForDimensionCap(const D3D12_RESOURCE_DESC& description, uint32_t maximumDimension)
+		{
+			if (!maximumDimension || description.MipLevels <= 1)
+				return 0;
+
+			uint64_t largest = (std::max)(description.Width, static_cast<uint64_t>(description.Height));
+			if (description.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D)
+				largest = (std::max)(largest, static_cast<uint64_t>(description.DepthOrArraySize));
+
+			uint32_t skipped = 0;
+			while (largest > maximumDimension && skipped + 1u < description.MipLevels)
+			{
+				const uint32_t next = skipped + 1u;
+				const uint64_t width = (std::max)(1ull, description.Width >> next);
+				const uint32_t height = (std::max)(1u, description.Height >> next);
+				if (IsBlockCompressed(description.Format) && ((width & 3u) || (height & 3u)))
+					break;
+				skipped = next;
+				largest >>= 1;
+			}
+			return skipped;
+		}
+
 		TextureGPU* GetOrCreateTexture(
 			ID3D12Device* device,
 			ID3D12GraphicsCommandList* commandList,
@@ -541,19 +589,35 @@ namespace ShaderResourceRuntime
 				return nullptr;
 			}
 
-			D3D12_RESOURCE_DESC description{};
-			description.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+			//the file's own layout; the upload walks it to find each subresource's bytes.
+			D3D12_RESOURCE_DESC fileDescription{};
+			fileDescription.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
 			if (texture3D)
-				description.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
-			description.Width = metadata.width;
-			description.Height = metadata.height;
-			description.DepthOrArraySize = static_cast<UINT16>(metadata.arraySize);
+				fileDescription.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
+			fileDescription.Width = metadata.width;
+			fileDescription.Height = metadata.height;
+			fileDescription.DepthOrArraySize = static_cast<UINT16>(metadata.arraySize);
 			if (texture3D)
-				description.DepthOrArraySize = static_cast<UINT16>(metadata.depth);
-			description.MipLevels = static_cast<UINT16>(metadata.mipLevels);
-			description.Format = metadata.format;
-			description.SampleDesc.Count = 1;
-			description.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+				fileDescription.DepthOrArraySize = static_cast<UINT16>(metadata.depth);
+			fileDescription.MipLevels = static_cast<UINT16>(metadata.mipLevels);
+			fileDescription.Format = metadata.format;
+			fileDescription.SampleDesc.Count = 1;
+			fileDescription.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+
+			//drop leading mips above the configured dimension cap: a 16k sky panorama is 179 MB of VRAM
+			//and cannot show more detail than an 8k one on a 1080p-1440p screen. Shaders read sizes with
+			//GetDimensions, so a smaller top level is transparent to them.
+			const uint32_t mipsSkipped = MipsToSkipForDimensionCap(fileDescription, Globals::gShaderResourceMaximumTextureDimension);
+			D3D12_RESOURCE_DESC description = fileDescription;
+			if (mipsSkipped)
+			{
+				description.Width = (std::max)(1ull, fileDescription.Width >> mipsSkipped);
+				description.Height = (std::max)(1u, fileDescription.Height >> mipsSkipped);
+				if (texture3D)
+					description.DepthOrArraySize = static_cast<UINT16>((std::max)(1u, static_cast<uint32_t>(fileDescription.DepthOrArraySize) >> mipsSkipped));
+				description.MipLevels = static_cast<UINT16>(fileDescription.MipLevels - mipsSkipped);
+			}
+			const uint32_t textureMipLevels = description.MipLevels;
 
 			D3D12_HEAP_PROPERTIES defaultHeap{D3D12_HEAP_TYPE_DEFAULT};
 			HRESULT result = device->CreateCommittedResource(
@@ -569,19 +633,22 @@ namespace ShaderResourceRuntime
 				outError = "DDS texture creation failed with " + StringHelper::FormatHRESULT(result);
 				return nullptr;
 			}
+			cached.allocationBytes = device->GetResourceAllocationInfo(0, 1, &description).SizeInBytes;
 
 			uint64_t layerCount = metadata.arraySize;
 			if (texture3D)
 				layerCount = 1;
-			const uint64_t subresourceCount64 = static_cast<uint64_t>(metadata.mipLevels) * layerCount;
+			const uint64_t fileSubresourceCount64 = static_cast<uint64_t>(metadata.mipLevels) * layerCount;
+			const uint64_t subresourceCount64 = static_cast<uint64_t>(textureMipLevels) * layerCount;
 
-			if (!subresourceCount64 || subresourceCount64 > (std::numeric_limits<UINT>::max)())
+			if (!subresourceCount64 || fileSubresourceCount64 > (std::numeric_limits<UINT>::max)())
 			{
 				outError = "DDS subresource count is invalid.";
 				cached = {};
 				return nullptr;
 			}
 
+			const UINT fileSubresourceCount = static_cast<UINT>(fileSubresourceCount64);
 			const UINT subresourceCount = static_cast<UINT>(subresourceCount64);
 			std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> layouts(subresourceCount);
 			std::vector<UINT> rowCounts(subresourceCount);
@@ -602,6 +669,30 @@ namespace ShaderResourceRuntime
 				outError = "D3D12 could not calculate DDS upload footprints.";
 				cached = {};
 				return nullptr;
+			}
+
+			//file subresource sizes, so skipped leading mips can be stepped over in the pixel data.
+			std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> fileLayouts(fileSubresourceCount);
+			std::vector<UINT> fileRowCounts(fileSubresourceCount);
+			std::vector<UINT64> fileRowSizes(fileSubresourceCount);
+			if (mipsSkipped)
+			{
+				UINT64 fileUploadSize = 0;
+				device->GetCopyableFootprints(
+					&fileDescription,
+					0,
+					fileSubresourceCount,
+					0,
+					fileLayouts.data(),
+					fileRowCounts.data(),
+					fileRowSizes.data(),
+					&fileUploadSize);
+				if (!fileUploadSize || fileUploadSize == (std::numeric_limits<UINT64>::max)())
+				{
+					outError = "D3D12 could not calculate DDS file footprints.";
+					cached = {};
+					return nullptr;
+				}
 			}
 
 			D3D12_RESOURCE_DESC uploadDescription{};
@@ -640,8 +731,30 @@ namespace ShaderResourceRuntime
 
 			size_t sourceOffset = 0;
 
-			for (UINT subresource = 0; subresource < subresourceCount; ++subresource)
+			//DDS data is layer-major (every mip of layer 0, then layer 1, ...), the same order as D3D12
+			//subresource indices.
+			for (UINT fileSubresource = 0; fileSubresource < fileSubresourceCount; ++fileSubresource)
 			{
+				const UINT fileMip = fileSubresource % metadata.mipLevels;
+				const UINT layer = fileSubresource / metadata.mipLevels;
+				if (fileMip < mipsSkipped)
+				{
+					const size_t skippedBytes = static_cast<size_t>(fileRowSizes[fileSubresource]) *
+												fileRowCounts[fileSubresource] *
+												fileLayouts[fileSubresource].Footprint.Depth;
+					if (sourceOffset > image.pixels.size() || skippedBytes > image.pixels.size() - sourceOffset)
+					{
+						cached.upload->Unmap(0, nullptr);
+						outError = "DDS subresource data is truncated at subresource " +
+								   std::to_string(fileSubresource) + ".";
+						cached = {};
+						return nullptr;
+					}
+					sourceOffset += skippedBytes;
+					continue;
+				}
+
+				const UINT subresource = (fileMip - mipsSkipped) + layer * textureMipLevels;
 				const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& layout = layouts[subresource];
 				const UINT64 sourceRowBytes64 = rowSizes[subresource];
 				const UINT sourceRows = rowCounts[subresource];
@@ -741,25 +854,25 @@ namespace ShaderResourceRuntime
 			{
 			case ShaderResource::TextureDimension::Texture2DArray:
 				cached.view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
-				cached.view.Texture2DArray.MipLevels = metadata.mipLevels;
+				cached.view.Texture2DArray.MipLevels = textureMipLevels;
 				cached.view.Texture2DArray.ArraySize = metadata.arraySize;
 				break;
 			case ShaderResource::TextureDimension::TextureCube:
 				cached.view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
-				cached.view.TextureCube.MipLevels = metadata.mipLevels;
+				cached.view.TextureCube.MipLevels = textureMipLevels;
 				break;
 			case ShaderResource::TextureDimension::TextureCubeArray:
 				cached.view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBEARRAY;
-				cached.view.TextureCubeArray.MipLevels = metadata.mipLevels;
+				cached.view.TextureCubeArray.MipLevels = textureMipLevels;
 				cached.view.TextureCubeArray.NumCubes = metadata.arraySize / 6u;
 				break;
 			case ShaderResource::TextureDimension::Texture3D:
 				cached.view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE3D;
-				cached.view.Texture3D.MipLevels = metadata.mipLevels;
+				cached.view.Texture3D.MipLevels = textureMipLevels;
 				break;
 			case ShaderResource::TextureDimension::Texture2D:
 				cached.view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-				cached.view.Texture2D.MipLevels = metadata.mipLevels;
+				cached.view.Texture2D.MipLevels = textureMipLevels;
 				break;
 			case ShaderResource::TextureDimension::Unknown:
 			default:
@@ -792,7 +905,9 @@ namespace ShaderResourceRuntime
 				std::to_string(metadata.height) + "x" + std::to_string(metadata.depth) +
 				" arraySize=" + std::to_string(metadata.arraySize) +
 				" mipLevels=" + std::to_string(metadata.mipLevels) +
-				" format=" + std::to_string(static_cast<uint32_t>(metadata.format)));
+				" format=" + std::to_string(static_cast<uint32_t>(metadata.format)) +
+				" mipsSkipped=" + std::to_string(mipsSkipped) +
+				" gpuMB=" + StringHelper::Format("%.1f", static_cast<double>(cached.allocationBytes) / (1024.0 * 1024.0)));
 
 			return &cached;
 		}
@@ -1806,7 +1921,7 @@ namespace ShaderResourceRuntime
 						++texture;
 						continue;
 					}
-					gRetiredTextures.push_back(std::move(texture->second));
+					gRetiredTextures.push_back({GetTickCount64(), std::move(texture->second)});
 					texture = textures.erase(texture);
 				}
 			}
@@ -2054,5 +2169,32 @@ namespace ShaderResourceRuntime
 	{
 		std::lock_guard<std::mutex> lock(gPerformanceStatisticsMutex);
 		return gLastPerformanceStatistics;
+	}
+
+	uint64_t GetTextureVideoMemoryBytes()
+	{
+		static std::atomic<uint64_t> lastBytes{0};
+		std::unique_lock<std::mutex> lock(gTextureMutex, std::try_to_lock);
+		if (!lock.owns_lock())
+			return lastBytes.load(std::memory_order_relaxed);
+
+		uint64_t bytes = 0;
+		for (const auto& device : gTextures)
+		{
+			for (const auto& texture : device.second)
+			{
+				if (texture.second && texture.second->texture)
+					bytes += texture.second->allocationBytes;
+			}
+		}
+		//called twice per second by the video-memory monitor, which makes it the retired textures' clock.
+		ReleaseExpiredRetiredTexturesLocked();
+		for (const auto& retired : gRetiredTextures)
+		{
+			if (retired.texture && retired.texture->texture)
+				bytes += retired.texture->allocationBytes;
+		}
+		lastBytes.store(bytes, std::memory_order_relaxed);
+		return bytes;
 	}
 } //namespace ShaderResourceRuntime

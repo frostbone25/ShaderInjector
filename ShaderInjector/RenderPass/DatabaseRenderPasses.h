@@ -26,6 +26,10 @@ namespace DatabaseRenderPasses
 
 	void RefreshRenderPasses();
 	void PublishRuntimeConfiguration(bool invalidateHistory = false);
+	//debug-bridge experiments: force passes off in the published graph without touching the pass list, its files,
+	//or the configuration (which can itself drive a pass's enabled flag). Present thread only; never saved.
+	void SetRuntimeRenderPassDisabled(const std::string& renderPassId, bool disabled);
+	bool IsRuntimeRenderPassDisabled(const std::string& renderPassId);
 	void RequestRuntimeShaderPublication(bool urgent, std::shared_ptr<ShaderConfiguration::ConfigurationProgressTask> progressTask = {});
 	void FlushPendingRuntimeShaderPublication();
 	void EnsureRenderPassesLoaded();

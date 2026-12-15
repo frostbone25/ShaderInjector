@@ -13,6 +13,7 @@
 #include "Hash/Hash.h"
 #include "HookD3D12/AsyncPipelineCreation.h"
 #include "HookD3D12/HookD3D12.h"
+#include "HookD3D12/HookD3D12RetiredPSOTracker.h"
 #include "ModifiedShader/DatabaseModifiedShaders.h"
 #include "StringHelper.h"
 
@@ -173,14 +174,13 @@ namespace RenderPassReplacement
 				if (outCreateCallback)
 				{
 					auto ownedDescription = std::make_shared<HookD3D12::AsyncPipelineCreation::OwnedGraphicsPipelineDesc>();
-					if (!ownedDescription->Initialize(original, description) || !HookD3D12::Original_CreateGraphicsPipelineState)
+					if (!ownedDescription->Initialize(original, description))
 						return nullptr;
 
-					const auto createGraphicsPipelineState = HookD3D12::Original_CreateGraphicsPipelineState;
-					*outCreateCallback = [ownedDescription, createGraphicsPipelineState](ID3D12PipelineState** outputPipelineState)
+					*outCreateCallback = [ownedDescription](ID3D12PipelineState** outputPipelineState)
 					{
 						HookD3D12::ScopedRenderPassInjection injectionScope;
-						return createGraphicsPipelineState(ownedDescription->device.Get(), &ownedDescription->description, IID_PPV_ARGS(outputPipelineState));
+						return HookD3D12::CreateGraphicsPipelineStateInternal(ownedDescription->device.Get(), &ownedDescription->description, IID_PPV_ARGS(outputPipelineState));
 					};
 					return nullptr;
 				}
@@ -189,8 +189,8 @@ namespace RenderPassReplacement
 				HookD3D12::ScopedRenderPassInjection injectionScope;
 				HRESULT result = E_NOINTERFACE;
 				Microsoft::WRL::ComPtr<ID3D12Device> pipelineDevice;
-				if (SUCCEEDED(original->GetDevice(IID_PPV_ARGS(&pipelineDevice))) && HookD3D12::Original_CreateGraphicsPipelineState)
-					result = HookD3D12::Original_CreateGraphicsPipelineState(pipelineDevice.Get(), &description, IID_PPV_ARGS(&replacement));
+				if (SUCCEEDED(original->GetDevice(IID_PPV_ARGS(&pipelineDevice))))
+					result = HookD3D12::CreateGraphicsPipelineStateInternal(pipelineDevice.Get(), &description, IID_PPV_ARGS(&replacement));
 				if (FAILED(result) || !replacement)
 					outError = "Replacement pixel PSO creation failed with " + StringHelper::FormatHRESULT(result);
 				return replacement;
@@ -417,13 +417,12 @@ namespace RenderPassReplacement
 				if (outCreateCallback)
 				{
 					auto ownedDescription = std::make_shared<HookD3D12::AsyncPipelineCreation::OwnedComputePipelineDesc>();
-					if (!ownedDescription->Initialize(original, description) || !HookD3D12::Original_CreateComputePipelineState)
+					if (!ownedDescription->Initialize(original, description))
 						return nullptr;
-					const auto createComputePipelineState = HookD3D12::Original_CreateComputePipelineState;
-					*outCreateCallback = [ownedDescription, createComputePipelineState](ID3D12PipelineState** outputPipelineState)
+					*outCreateCallback = [ownedDescription](ID3D12PipelineState** outputPipelineState)
 					{
 						HookD3D12::ScopedRenderPassInjection injectionScope;
-						return createComputePipelineState(ownedDescription->device.Get(), &ownedDescription->description, IID_PPV_ARGS(outputPipelineState));
+						return HookD3D12::CreateComputePipelineStateInternal(ownedDescription->device.Get(), &ownedDescription->description, IID_PPV_ARGS(outputPipelineState));
 					};
 					return nullptr;
 				}
@@ -433,8 +432,8 @@ namespace RenderPassReplacement
 				HRESULT result = E_NOINTERFACE;
 				Microsoft::WRL::ComPtr<ID3D12Device> pipelineDevice;
 
-				if (SUCCEEDED(original->GetDevice(IID_PPV_ARGS(&pipelineDevice))) && HookD3D12::Original_CreateComputePipelineState)
-					result = HookD3D12::Original_CreateComputePipelineState(pipelineDevice.Get(), &description, IID_PPV_ARGS(&replacement));
+				if (SUCCEEDED(original->GetDevice(IID_PPV_ARGS(&pipelineDevice))))
+					result = HookD3D12::CreateComputePipelineStateInternal(pipelineDevice.Get(), &description, IID_PPV_ARGS(&replacement));
 
 				if (FAILED(result) || !replacement)
 					outError = "Replacement compute PSO creation failed with " + StringHelper::FormatHRESULT(result);
@@ -585,11 +584,33 @@ namespace RenderPassReplacement
 		{
 			ID3D12PipelineState* pipeline = ticketResult.pipelineState.Detach();
 			Microsoft::WRL::ComPtr<ID3D12PipelineState> duplicatePipeline;
+			std::vector<ID3D12PipelineState*> supersededPipelines;
 			{
 				std::lock_guard<std::mutex> cacheLock(gCacheMutex);
 				const auto insertedPipeline = gPipelineCache.emplace(key, pipeline);
 				if (insertedPipeline.second)
-					gLastGoodPipelines[renderPass.id + ':' + StringHelper::PointerToString(originalPipelineState) + ':' + std::to_string(static_cast<int>(renderPass.type))] = pipeline;
+				{
+					const std::string lastGoodKey = renderPass.id + ':' + StringHelper::PointerToString(originalPipelineState) + ':' + std::to_string(static_cast<int>(renderPass.type));
+					gLastGoodPipelines[lastGoodKey] = pipeline;
+
+					//every shader edit builds one more PSO per pass and game PSO; the builds this one replaces
+					//(older blob hashes of the same pass, original and type) were kept until shutdown.
+					const std::string supersededPrefix = lastGoodKey + ':';
+					for (auto cached = gPipelineCache.begin(); cached != gPipelineCache.end();)
+					{
+						if (cached->first != key && cached->first.compare(0, supersededPrefix.size(), supersededPrefix) == 0)
+						{
+							supersededPipelines.push_back(cached->second);
+							gPipelineFailures.erase(cached->first);
+							cached = gPipelineCache.erase(cached);
+						}
+						else
+							++cached;
+					}
+
+					if (!supersededPipelines.empty())
+						gPipelineAvailabilityGeneration.fetch_add(1, std::memory_order_release);
+				}
 				else
 				{
 					duplicatePipeline.Attach(pipeline);
@@ -600,6 +621,9 @@ namespace RenderPassReplacement
 			}
 			if (duplicatePipeline)
 				HookD3D12::AsyncPipelineCreation::QueueReleaseOnWorker(std::move(duplicatePipeline));
+			//recorded command lists may still use them: release through the fenced tracker.
+			for (ID3D12PipelineState* superseded : supersededPipelines)
+				HookD3D12::TrackRetiredPipelineState(superseded);
 			return pipeline;
 		}
 
@@ -646,6 +670,50 @@ namespace RenderPassReplacement
 
 		std::lock_guard<std::mutex> pipelineLock(HookD3D12::gPipelineMutex);
 		return BuildPipelineLocked(overrides, rootSignature, computePipeline, original, outError);
+	}
+
+	void ForgetOriginalPipeline(ID3D12PipelineState* originalPipelineState)
+	{
+		if (!originalPipelineState)
+			return;
+
+		//every key embeds the original PSO as ":<pointer>:" (CacheKey and the last-good key).
+		const std::string token = ':' + StringHelper::PointerToString(originalPipelineState) + ':';
+		const auto keyNamesOriginal = [&](const std::string& key)
+		{
+			return key.find(token) != std::string::npos;
+		};
+
+		std::vector<ID3D12PipelineState*> released;
+		{
+			std::lock_guard<std::mutex> lock(gCacheMutex);
+
+			for (auto cached = gPipelineCache.begin(); cached != gPipelineCache.end();)
+			{
+				if (keyNamesOriginal(cached->first))
+				{
+					released.push_back(cached->second);
+					cached = gPipelineCache.erase(cached);
+				}
+				else
+					++cached;
+			}
+
+			for (auto lastGood = gLastGoodPipelines.begin(); lastGood != gLastGoodPipelines.end();)
+				lastGood = keyNamesOriginal(lastGood->first) ? gLastGoodPipelines.erase(lastGood) : std::next(lastGood);
+
+			for (auto failure = gPipelineFailures.begin(); failure != gPipelineFailures.end();)
+				failure = keyNamesOriginal(failure->first) ? gPipelineFailures.erase(failure) : std::next(failure);
+
+			//thread-local lookups compare the original pointer, which a new PSO may soon reuse.
+			gPipelineAvailabilityGeneration.fetch_add(1, std::memory_order_release);
+		}
+
+		for (ID3D12PipelineState* pipeline : released)
+			HookD3D12::TrackRetiredPipelineState(pipeline);
+
+		//finished asynchronous builds for this original would otherwise be handed to a PSO reusing its address.
+		HookD3D12::AsyncPipelineCreation::DiscardCompletedRequestsForOriginal(originalPipelineState);
 	}
 
 	void InvalidateFailedPipelines()

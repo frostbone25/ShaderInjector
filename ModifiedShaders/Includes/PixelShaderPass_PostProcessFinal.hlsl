@@ -195,58 +195,75 @@
 #define TONEMAP_PRESERVE_COLOR_GRADE
 
 //raw untonemapped framebuffer to screen with srgb conversion
-//(NOTE: only one tonemap can be active at a time)
+// [CONFIG CATEGORY]: Post Processing | Tonemapping / HDR
+// [CONFIG ENUM]: Tonemap Type
 // #define TONEMAP_NONE
 
 //personal favorite, not 'filmic' but gives a much more natrual tonal and color response (ironically this matches more closely to the tonal response in the pre-rendered cutscenes)
-//(NOTE: only one tonemap can be active at a time)
+// [CONFIG CATEGORY]: Post Processing | Tonemapping / HDR
+// [CONFIG ENUM]: Tonemap Type
 // #define TONEMAP_GRAN_TURISMO_7
 
-//(NOTE: only one tonemap can be active at a time)
+// [CONFIG CATEGORY]: Post Processing | Tonemapping / HDR
+// [CONFIG ENUM]: Tonemap Type
 // #define TONEMAP_AGX
 
-//(NOTE: only one tonemap can be active at a time)
+// [CONFIG CATEGORY]: Post Processing | Tonemapping / HDR
+// [CONFIG ENUM]: Tonemap Type
 // #define TONEMAP_UCHIMURA
 
-//(NOTE: only one tonemap can be active at a time)
+// [CONFIG CATEGORY]: Post Processing | Tonemapping / HDR
+// [CONFIG ENUM]: Tonemap Type
 // #define TONEMAP_REINHARD
 
-//(NOTE: only one tonemap can be active at a time)
+// [CONFIG CATEGORY]: Post Processing | Tonemapping / HDR
+// [CONFIG ENUM]: Tonemap Type
 // #define TONEMAP_REINHARD2
 
-//(NOTE: only one tonemap can be active at a time)
+// [CONFIG CATEGORY]: Post Processing | Tonemapping / HDR
+// [CONFIG ENUM]: Tonemap Type
 // #define TONEMAP_UNCHARTED2
 
-//(NOTE: only one tonemap can be active at a time)
+// [CONFIG CATEGORY]: Post Processing | Tonemapping / HDR
+// [CONFIG ENUM]: Tonemap Type
 // #define TONEMAP_ACES
 
 //this is what the game is definetly using
-//(NOTE: only one tonemap can be active at a time)
+// [CONFIG CATEGORY]: Post Processing | Tonemapping / HDR
+// [CONFIG ENUM]: Tonemap Type
 // #define TONEMAP_ACES_FITTED
 
-//(NOTE: only one tonemap can be active at a time)
+// [CONFIG CATEGORY]: Post Processing | Tonemapping / HDR
+// [CONFIG ENUM]: Tonemap Type
 // #define TONEMAP_FILMIC
 
-//(NOTE: only one tonemap can be active at a time)
+// [CONFIG CATEGORY]: Post Processing | Tonemapping / HDR
+// [CONFIG ENUM]: Tonemap Type
 // #define TONEMAP_UNREAL_3
 
-//(NOTE: only one tonemap can be active at a time)
+// [CONFIG CATEGORY]: Post Processing | Tonemapping / HDR
+// [CONFIG ENUM]: Tonemap Type
 // #define TONEMAP_KHRONOS_NEUTRAL
 
-//(NOTE: only one tonemap can be active at a time)
+// [CONFIG CATEGORY]: Post Processing | Tonemapping / HDR
+// [CONFIG ENUM]: Tonemap Type
 // #define TONEMAP_LOTTES
 
-//(NOTE: only one tonemap can be active at a time)
+// [CONFIG CATEGORY]: Post Processing | Tonemapping / HDR
+// [CONFIG ENUM]: Tonemap Type
 // #define TONEMAP_EXPONENTIAL
 
-//(NOTE: only one tonemap can be active at a time)
+// [CONFIG CATEGORY]: Post Processing | Tonemapping / HDR
+// [CONFIG ENUM]: Tonemap Type
 // #define TONEMAP_EXPONENTIAL_SQUARED
 
 //(metal gear solid v)
-//(NOTE: only one tonemap can be active at a time)
+// [CONFIG CATEGORY]: Post Processing | Tonemapping / HDR
+// [CONFIG ENUM]: Tonemap Type
 // #define TONEMAP_MGSV
 
-//(NOTE: only one tonemap can be active at a time)
+// [CONFIG CATEGORY]: Post Processing | Tonemapping / HDR
+// [CONFIG ENUM]: Tonemap Type
 // #define TONEMAP_TONY_MC_MAP_FACE
 
 //|||||||||||||||||||||||||||||||||| RESOURCES ||||||||||||||||||||||||||||||||||

@@ -8,6 +8,7 @@
 #include "Globals.h"
 #include "Performance/PerformanceMetrics.h"
 #include "Performance/RenderPassGPUProfiler.h"
+#include "Performance/VideoMemoryMonitor.h"
 #include "RenderPass/RenderPassRuntime.h"
 #include "RenderPass/Runtime/PerformanceSnapshot.h"
 
@@ -105,12 +106,54 @@ namespace
 	}
 }
 
+namespace
+{
+	double Megabytes(uint64_t bytes)
+	{
+		return static_cast<double>(bytes) / (1024.0 * 1024.0);
+	}
+
+	//always available (no telemetry needed): being over the VRAM budget explains most large, lasting
+	//frame-rate drops, so it should be visible without digging through logs.
+	void DrawVideoMemory()
+	{
+		if (!ImGui::CollapsingHeader("Video Memory"))
+			return;
+
+		const VideoMemoryMonitor::Snapshot memory = VideoMemoryMonitor::GetSnapshot();
+		ImGui::Indent(ShaderInjectorGUI::indentSpace);
+		if (!memory.available)
+		{
+			ImGui::TextWrapped("The VRAM budget is not available yet.");
+		}
+		else
+		{
+			ImGui::Text("Game VRAM: %.0f / %.0f MB budget", Megabytes(memory.localUsageBytes), Megabytes(memory.localBudgetBytes));
+			if (memory.overBudget)
+			{
+				ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.35f, 0.3f, 1.0f));
+				ImGui::TextWrapped("Over budget by %.0f MB: Windows is moving GPU memory to system RAM and frame rates will collapse. Lower the game's texture quality, close other GPU-heavy programs (overlays, browsers), or disable effects.",
+								   Megabytes(memory.localUsageBytes - memory.localBudgetBytes));
+				ImGui::PopStyleColor();
+			}
+			ImGui::Text("System memory used by the GPU: %.0f MB", Megabytes(memory.nonLocalUsageBytes));
+		}
+		ImGui::Text("Injector textures: %.0f MB", Megabytes(memory.injectorBytes));
+		ImGui::BulletText("Render-pass textures: %.0f MB", Megabytes(memory.texturePoolBytes));
+		ImGui::BulletText("Mip chains: %.0f MB (+%.0f MB per command list, %.0f MB retiring)", Megabytes(memory.mipChainBytes), Megabytes(memory.mipChainSlotBytes), Megabytes(memory.mipChainRetiredBytes));
+		ImGui::BulletText("Imported DDS textures: %.0f MB", Megabytes(memory.shaderResourceTextureBytes));
+		ImGui::Unindent(ShaderInjectorGUI::indentSpace);
+	}
+} //namespace
+
 namespace ShaderInjectorGUI
 {
 	void DrawPerformanceMetrics()
 	{
 		if (!Globals::gShaderInjectorAdvancedMode)
 			return;
+
+		DrawVideoMemory();
 
 		ImGui::BeginDisabled(!Globals::gPerformanceTelemetryEnabled);
 		const bool performanceMetricsOpen = ImGui::CollapsingHeader("Performance Metrics");
