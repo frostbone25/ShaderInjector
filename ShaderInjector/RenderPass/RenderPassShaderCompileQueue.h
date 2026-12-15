@@ -29,6 +29,9 @@ namespace DatabaseRenderPasses
 	bool QueueRenderPassShaderCompile(const std::string& renderPassId, std::string& outError, std::shared_ptr<const ShaderConfiguration::CompileConfiguration> previousConfiguration = {});
 	//passing the previous snapshot limits property applies to passes whose source dependencies changed.
 	RenderPassShaderBatchCompileResult QueueAllRenderPassShaderCompiles(std::shared_ptr<const ShaderConfiguration::CompileConfiguration> previousConfiguration = {});
+	//once per render-pass load: queue passes whose blobs for the applied configuration are missing (fresh install,
+	//another preset, deleted cache). Frame thread only; call after the runtime is ready.
+	void QueueMissingRenderPassShaderCompiles();
 	RenderPassCompileProgress GetRenderPassCompileProgress();
 	void ProcessCompletedRenderPassCompiles();
 	void CancelConfigurationCompiles(std::shared_ptr<ShaderConfiguration::ConfigurationProgress> progress);

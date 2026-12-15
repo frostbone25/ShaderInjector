@@ -18,6 +18,10 @@ namespace HookD3D12
 
 	HRESULT STDMETHODCALLTYPE Handle_CreatePipelineState(ID3D12Device2* device, const D3D12_PIPELINE_STATE_STREAM_DESC* description, REFIID interfaceId, void** pipelineState)
 	{
+		//injector-owned PSOs dispatch through the device vtable and land here; they are never game pipelines.
+		if (IsInsideRenderPassInjection())
+			return Original_CreatePipelineState(device, description, interfaceId, pipelineState);
+
 		ScopedPipelineActivity pipelineActivity;
 		HRESULT result = Original_CreatePipelineState(device, description, interfaceId, pipelineState);
 

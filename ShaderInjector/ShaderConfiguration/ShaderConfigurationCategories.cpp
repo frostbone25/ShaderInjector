@@ -16,16 +16,17 @@ namespace ShaderConfiguration
 		std::atomic<uint64_t> gCategoryWriteSequence = 0;
 	}
 
-	bool UpdatePropertyCategorySource(
+	bool UpdatePropertySourceMetadata(
 		const std::string& sourceText,
 		const PropertyDisk& property,
-		const std::string& category,
+		const std::string& tag,
+		const std::string& value,
 		std::string& outSourceText,
 		std::string& outError)
 	{
-		if (category.find_first_of("\r\n") != std::string::npos || category.find('\0') != std::string::npos)
+		if (value.find_first_of("\r\n") != std::string::npos || value.find('\0') != std::string::npos)
 		{
-			outError = "Category names cannot contain line breaks or null characters.";
+			outError = "Shader metadata cannot contain line breaks or null characters.";
 			return false;
 		}
 
@@ -33,7 +34,8 @@ namespace ShaderConfiguration
 		std::vector<size_t> attachedComments;
 		int definitionIndex = 0;
 		size_t targetLineIndex = lines.size();
-		std::vector<size_t> categoryLines;
+		std::vector<size_t> metadataLines;
+		const std::string lowercaseTag = StringHelper::LowercaseAscii(tag);
 
 		for (size_t lineIndex = 0; lineIndex < lines.size(); ++lineIndex)
 		{
@@ -50,8 +52,8 @@ namespace ShaderConfiguration
 						{
 							std::string comment;
 							Internal::TryParseComment(lines[commentIndex].content, comment);
-							if (StringHelper::LowercaseAscii(comment).find("[config category]") != std::string::npos)
-								categoryLines.push_back(commentIndex);
+							if (StringHelper::LowercaseAscii(comment).find(lowercaseTag) != std::string::npos)
+								metadataLines.push_back(commentIndex);
 						}
 						break;
 					}
@@ -76,43 +78,43 @@ namespace ShaderConfiguration
 			return false;
 		}
 
-		const std::string trimmedCategory = StringHelper::TrimWhitespace(category);
-		if (!categoryLines.empty())
+		const std::string trimmedValue = StringHelper::TrimWhitespace(value);
+		if (!metadataLines.empty())
 		{
-			const size_t firstCategoryLine = categoryLines.front();
-			if (trimmedCategory.empty())
+			const size_t firstMetadataLine = metadataLines.front();
+			if (trimmedValue.empty())
 			{
-				for (auto it = categoryLines.rbegin(); it != categoryLines.rend(); ++it)
+				for (auto it = metadataLines.rbegin(); it != metadataLines.rend(); ++it)
 					lines.erase(lines.begin() + *it);
 			}
 			else
 			{
-				std::string& line = lines[firstCategoryLine].content;
-				const size_t markerPosition = StringHelper::LowercaseAscii(line).find("[config category]");
+				std::string& line = lines[firstMetadataLine].content;
+				const size_t markerPosition = StringHelper::LowercaseAscii(line).find(lowercaseTag);
 				const size_t colonPosition = line.find(':', markerPosition);
 				if (colonPosition == std::string::npos)
 				{
-					outError = "The existing category metadata comment is malformed.";
+					outError = "The existing " + tag + " comment is malformed.";
 					return false;
 				}
-				line = line.substr(0, colonPosition + 1) + " " + trimmedCategory;
-				for (auto it = categoryLines.rbegin(); it != categoryLines.rend(); ++it)
+				line = line.substr(0, colonPosition + 1) + " " + trimmedValue;
+				for (auto it = metadataLines.rbegin(); it != metadataLines.rend(); ++it)
 				{
-					if (*it != firstCategoryLine)
+					if (*it != firstMetadataLine)
 						lines.erase(lines.begin() + *it);
 				}
 			}
 		}
-		else if (!trimmedCategory.empty())
+		else if (!trimmedValue.empty())
 		{
-			Internal::SourceLine categoryLine{};
-			categoryLine.content = "// [CONFIG CATEGORY]: " + trimmedCategory;
-			categoryLine.ending = "\n";
+			Internal::SourceLine metadataLine{};
+			metadataLine.content = "// " + tag + ": " + trimmedValue;
+			metadataLine.ending = "\n";
 			for (const Internal::SourceLine& line : lines)
 			{
 				if (!line.ending.empty())
 				{
-					categoryLine.ending = line.ending;
+					metadataLine.ending = line.ending;
 					break;
 				}
 			}
@@ -122,11 +124,11 @@ namespace ShaderConfiguration
 				static_cast<unsigned char>(lines[targetLineIndex].content[1]) == 0xBB &&
 				static_cast<unsigned char>(lines[targetLineIndex].content[2]) == 0xBF)
 			{
-				categoryLine.content.insert(0, lines[targetLineIndex].content.substr(0, 3));
+				metadataLine.content.insert(0, lines[targetLineIndex].content.substr(0, 3));
 				lines[targetLineIndex].content.erase(0, 3);
 			}
 
-			lines.insert(lines.begin() + targetLineIndex, std::move(categoryLine));
+			lines.insert(lines.begin() + targetLineIndex, std::move(metadataLine));
 		}
 
 		std::string rewritten;
@@ -136,6 +138,11 @@ namespace ShaderConfiguration
 		outSourceText = std::move(rewritten);
 		outError.clear();
 		return true;
+	}
+
+	bool UpdatePropertyCategorySource(const std::string& sourceText, const PropertyDisk& property, const std::string& category, std::string& outSourceText, std::string& outError)
+	{
+		return UpdatePropertySourceMetadata(sourceText, property, "[CONFIG CATEGORY]", category, outSourceText, outError);
 	}
 
 	bool WritePropertyCategory(const PropertyDisk& property, const std::string& category, std::string& outError)

@@ -15,8 +15,8 @@ namespace RenderPassResourceRegistry
 		SIZE_T destinationStart = 0;
 		SIZE_T sourceStart = 0;
 		UINT descriptorCount = 0;
-		std::shared_ptr<DescriptorHeapRecord> destinationHeap;
-		std::shared_ptr<DescriptorHeapRecord> sourceHeap;
+		DescriptorHeapRecord* destinationHeap = nullptr;
+		DescriptorHeapRecord* sourceHeap = nullptr;
 		SIZE_T destinationFirstDescriptor = 0;
 		SIZE_T sourceFirstDescriptor = 0;
 	};

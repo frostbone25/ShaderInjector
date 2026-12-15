@@ -13,6 +13,7 @@
 #include <tuple>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "Performance/PerformanceMetrics.h"
 #include "RenderPass/Registry/DescriptorCopyBatch.h"
@@ -52,6 +53,16 @@ namespace RenderPassResourceRegistry
 	bool IsDescriptorMirroringActive()
 	{
 		return descriptorMirroringActive.load(std::memory_order_relaxed);
+	}
+
+	//written only by the present thread; see SetShaderVisibleDescriptorTrackingPaused.
+	std::atomic<bool> gShaderVisibleDescriptorTrackingPaused{false};
+	//any heap has untrackedWritesPending set; lets the present thread skip the heap walk on normal frames.
+	std::atomic<bool> gUntrackedDescriptorHeapsPending{false};
+
+	bool IsShaderVisibleDescriptorTrackingPaused()
+	{
+		return gShaderVisibleDescriptorTrackingPaused.load(std::memory_order_relaxed);
 	}
 
 	std::shared_mutex gDescriptorMutex;
@@ -159,20 +170,50 @@ namespace RenderPassResourceRegistry
 				   right.rootConstants);
 	}
 
+	//metadata collector state. Writers only read gMetadataEpoch and push new records; everything else
+	//belongs to the present thread (CollectDescriptorMetadata).
+	std::atomic<uint32_t> gMetadataEpoch{2};
+	std::atomic<DescriptorMetadataRecord*> gCreatedMetadataRecords{nullptr};
+	std::vector<DescriptorMetadataRecord*> gOwnedMetadataRecords;
+	std::vector<DescriptorMetadataRecord*> gDoomedMetadataRecords;
+	std::atomic<uint64_t> gReclaimedMetadataRecordCount{0};
+
+	DescriptorMetadataRecord* AsMetadataRecord(const RenderPass::ResourceBindingDiagnostic* metadata)
+	{
+		//every slot pointer originates from CreateDescriptorMetadata, so the downcast is exact.
+		return static_cast<DescriptorMetadataRecord*>(const_cast<RenderPass::ResourceBindingDiagnostic*>(metadata));
+	}
+
+	//a writer storing a record into a slot marks it used in this epoch; a read-only check first keeps the
+	//record's cache line shared when it was already stamped, which is the common case.
+	void TouchDescriptorMetadata(const RenderPass::ResourceBindingDiagnostic* metadata)
+	{
+		if (!metadata)
+			return;
+
+		DescriptorMetadataRecord* record = AsMetadataRecord(metadata);
+		const uint32_t epoch = gMetadataEpoch.load(std::memory_order_relaxed);
+
+		if (record->useEpoch.load(std::memory_order_relaxed) != epoch)
+			record->useEpoch.store(epoch, std::memory_order_relaxed);
+	}
+
 	DescriptorRecord CreateDescriptorMetadata(RenderPass::ResourceBindingDiagnostic binding)
 	{
 		NormalizeDescriptorMetadata(binding);
 
-		const auto* metadata =
-			new RenderPass::ResourceBindingDiagnostic(std::move(binding));
+		auto* record = new DescriptorMetadataRecord(std::move(binding));
+		record->useEpoch.store(gMetadataEpoch.load(std::memory_order_relaxed), std::memory_order_relaxed);
+
+		//lock-free push; the collector drains this list when it sweeps.
+		DescriptorMetadataRecord* head = gCreatedMetadataRecords.load(std::memory_order_relaxed);
+
+		do
+			record->nextCreated = head;
+		while (!gCreatedMetadataRecords.compare_exchange_weak(head, record, std::memory_order_release, std::memory_order_relaxed));
+
 		gLiveDescriptorMetadataCount.fetch_add(1, std::memory_order_relaxed);
-		return DescriptorRecord(
-			metadata,
-			[](const RenderPass::ResourceBindingDiagnostic* metadata)
-			{
-				delete metadata;
-				gLiveDescriptorMetadataCount.fetch_sub(1, std::memory_order_relaxed);
-			});
+		return DescriptorRecord(record);
 	}
 
 	uint64_t MixDescriptorHandle(uint64_t value)
@@ -252,7 +293,181 @@ namespace RenderPassResourceRegistry
 			   descriptorCount <= heap.descriptorCount - firstDescriptor;
 	}
 
-	std::shared_ptr<DescriptorHeapRecord> FindDescriptorHeap(
+	//heap records removed from gDescriptorHeaps stay alive here for a grace period, which lets every lookup
+	//hand out raw pointers: no reference-count traffic on records that every recording thread shares.
+	constexpr ULONGLONG retiredDescriptorHeapGraceMilliseconds = 5000;
+	std::mutex gRetiredDescriptorHeapMutex;
+	std::vector<std::pair<ULONGLONG, std::shared_ptr<DescriptorHeapRecord>>> gRetiredDescriptorHeaps;
+
+	void RetireDescriptorHeapRecord(std::shared_ptr<DescriptorHeapRecord> heap)
+	{
+		if (!heap)
+			return;
+
+		std::lock_guard<std::mutex> lock(gRetiredDescriptorHeapMutex);
+		gRetiredDescriptorHeaps.emplace_back(GetTickCount64(), std::move(heap));
+	}
+
+	void ReleaseExpiredDescriptorHeapRecords()
+	{
+		std::vector<std::shared_ptr<DescriptorHeapRecord>> expired;
+		{
+			std::lock_guard<std::mutex> lock(gRetiredDescriptorHeapMutex);
+			const ULONGLONG now = GetTickCount64();
+			size_t keptCount = 0;
+
+			for (auto& retired : gRetiredDescriptorHeaps)
+			{
+				if (now - retired.first >= retiredDescriptorHeapGraceMilliseconds)
+					expired.push_back(std::move(retired.second));
+				else
+					gRetiredDescriptorHeaps[keptCount++] = std::move(retired);
+			}
+
+			gRetiredDescriptorHeaps.resize(keptCount);
+		}
+		//records (and their pages) are destroyed here, outside the lock.
+	}
+
+	//a heap the game destroys was previously only dropped when a later heap reused its CPU-handle range, so
+	//its record, metadata pages and full-size mirror heap stayed allocated for the rest of the session. A
+	//finalizer stored as private data fires inside the heap's destruction and queues the heap for removal.
+	struct DestroyedDescriptorHeap
+	{
+		const ID3D12DescriptorHeap* identity = nullptr;
+		//records registered at or before this generation describe the destroyed object; a new heap that
+		//reuses the same address registers later and gets a higher generation.
+		uint64_t destroyedAtGeneration = 0;
+	};
+
+	std::mutex gDestroyedDescriptorHeapMutex;
+	std::vector<DestroyedDescriptorHeap> gDestroyedDescriptorHeaps;
+	std::atomic<uint64_t> gReleasedDestroyedDescriptorHeapCount{0};
+
+	class DescriptorHeapFinalizer final : public IUnknown
+	{
+	public:
+		explicit DescriptorHeapFinalizer(const ID3D12DescriptorHeap* descriptorHeap) : m_descriptorHeap(descriptorHeap) {}
+
+		HRESULT STDMETHODCALLTYPE QueryInterface(REFIID interfaceId, void** interfaceOut) override
+		{
+			if (!interfaceOut)
+				return E_POINTER;
+
+			if (interfaceId == __uuidof(IUnknown))
+			{
+				*interfaceOut = static_cast<IUnknown*>(this);
+				AddRef();
+				return S_OK;
+			}
+
+			*interfaceOut = nullptr;
+			return E_NOINTERFACE;
+		}
+
+		ULONG STDMETHODCALLTYPE AddRef() override
+		{
+			return ++m_referenceCount;
+		}
+
+		ULONG STDMETHODCALLTYPE Release() override
+		{
+			const ULONG remaining = --m_referenceCount;
+
+			if (remaining == 0)
+			{
+				//runs on whichever thread released the heap: queue only, the collector thread does the removal.
+				if (m_descriptorHeap)
+				{
+					std::lock_guard<std::mutex> lock(gDestroyedDescriptorHeapMutex);
+					gDestroyedDescriptorHeaps.push_back({m_descriptorHeap, gDescriptorHeapGeneration.load(std::memory_order_acquire)});
+				}
+
+				delete this;
+			}
+
+			return remaining;
+		}
+
+		void Disarm()
+		{
+			m_descriptorHeap = nullptr;
+		}
+
+	private:
+		~DescriptorHeapFinalizer() = default;
+
+		std::atomic<ULONG> m_referenceCount{1};
+		const ID3D12DescriptorHeap* m_descriptorHeap = nullptr;
+	};
+
+	void AttachDescriptorHeapFinalizer(ID3D12DescriptorHeap* descriptorHeap)
+	{
+		static const GUID finalizerGuid = {0x3c8e51a2, 0x6b47, 0x4d19, {0x9f, 0x2e, 0x81, 0x4a, 0xd7, 0x63, 0x0b, 0x95}};
+
+		//replacing existing private data would release (and fire) the earlier finalizer.
+		UINT existingSize = 0;
+		if (SUCCEEDED(descriptorHeap->GetPrivateData(finalizerGuid, &existingSize, nullptr)) && existingSize)
+			return;
+
+		DescriptorHeapFinalizer* finalizer = new (std::nothrow) DescriptorHeapFinalizer(descriptorHeap);
+		if (!finalizer)
+			return;
+
+		if (FAILED(descriptorHeap->SetPrivateDataInterface(finalizerGuid, finalizer)))
+			finalizer->Disarm();
+
+		//SetPrivateDataInterface holds its own reference; the heap's destruction drops it.
+		finalizer->Release();
+	}
+
+	void DeactivateDescriptorHeap(const std::shared_ptr<DescriptorHeapRecord>& heap);
+
+	//collector thread: removes records whose heap the game has destroyed.
+	void ReleaseDestroyedDescriptorHeapRecords()
+	{
+		std::vector<DestroyedDescriptorHeap> destroyed;
+		{
+			std::lock_guard<std::mutex> lock(gDestroyedDescriptorHeapMutex);
+			destroyed.swap(gDestroyedDescriptorHeaps);
+		}
+
+		if (destroyed.empty())
+			return;
+
+		std::unique_lock<std::shared_mutex> lock(gDescriptorHeapMutex);
+		size_t removedCount = 0;
+
+		for (auto heapIt = gDescriptorHeaps.begin(); heapIt != gDescriptorHeaps.end();)
+		{
+			const std::shared_ptr<DescriptorHeapRecord>& heap = heapIt->second;
+			const bool heapDestroyed = heap && std::any_of(destroyed.begin(), destroyed.end(), [&](const DestroyedDescriptorHeap& entry)
+			{
+				return entry.identity == heap->identity && heap->heapGeneration <= entry.destroyedAtGeneration;
+			});
+
+			if (!heapDestroyed)
+			{
+				++heapIt;
+				continue;
+			}
+
+			DeactivateDescriptorHeap(heap);
+			//lookups hand out raw pointers, so the record must outlive any in-flight hook call.
+			RetireDescriptorHeapRecord(heap);
+			heapIt = gDescriptorHeaps.erase(heapIt);
+			++removedCount;
+		}
+
+		if (removedCount)
+		{
+			gDescriptorHeapGeneration.fetch_add(1, std::memory_order_acq_rel);
+			gReleasedDestroyedDescriptorHeapCount.fetch_add(removedCount, std::memory_order_relaxed);
+		}
+	}
+
+	//returns a borrowed record: valid for the duration of a hook call even if the heap is replaced meanwhile.
+	DescriptorHeapRecord* FindDescriptorHeap(
 		SIZE_T start,
 		UINT descriptorCount = 1,
 		UINT descriptorIncrementSize = 0)
@@ -266,7 +481,7 @@ namespace RenderPassResourceRegistry
 			cache.generation = generation;
 		}
 
-		for (const std::shared_ptr<DescriptorHeapRecord>& cachedHeap : cache.entries)
+		for (DescriptorHeapRecord* cachedHeap : cache.entries)
 		{
 			if (cachedHeap && DescriptorHeapRangeFits(
 								  *cachedHeap,
@@ -278,7 +493,7 @@ namespace RenderPassResourceRegistry
 			}
 		}
 
-		std::shared_ptr<DescriptorHeapRecord> heap;
+		DescriptorHeapRecord* heap = nullptr;
 		{
 			std::shared_lock<std::shared_mutex> lock(gDescriptorHeapMutex);
 			auto heapIt = gDescriptorHeaps.upper_bound(start);
@@ -291,8 +506,8 @@ namespace RenderPassResourceRegistry
 										  descriptorCount,
 										  descriptorIncrementSize))
 				{
-					cache.entries[cache.nextEntry] = heapIt->second;
-					heap = heapIt->second;
+					heap = heapIt->second.get();
+					cache.entries[cache.nextEntry] = heap;
 					cache.nextEntry = (cache.nextEntry + 1) % cache.entries.size();
 				}
 			}
@@ -334,7 +549,9 @@ namespace RenderPassResourceRegistry
 
 		std::unique_ptr<DescriptorPage> newPage = std::make_unique<DescriptorPage>();
 
-		newPage->mirrorDescriptorsUnobserved.fill(!heap.descriptorContentsObservedFromCreation);
+		newPage->mirrorDescriptorsUnobserved.fill(
+			!heap.descriptorContentsObservedFromCreation ||
+			heap.untrackedWritesObserved.load(std::memory_order_acquire));
 
 		DescriptorPage* expected = nullptr;
 		if (heap.pages[pageIndex].compare_exchange_strong(
@@ -352,10 +569,7 @@ namespace RenderPassResourceRegistry
 		const DescriptorPage& page,
 		size_t pageOffset)
 	{
-		//retain the immutable metadata while this page is locked; unrelated heaps can be read concurrently.
-		std::shared_lock<std::shared_mutex> descriptorLock(page.descriptorMutex);
-
-		return page.descriptors[pageOffset];
+		return DescriptorRecord(page.descriptorIdentities[pageOffset].load(std::memory_order_acquire));
 	}
 
 	const RenderPass::ResourceBindingDiagnostic* ReadPageDescriptorIdentity(
@@ -371,17 +585,20 @@ namespace RenderPassResourceRegistry
 		size_t pageOffset,
 		DescriptorRecord record)
 	{
-		//the caller holds this page's write lock, so ownership and the fast identity stay in step.
+		//lock-free: the slot pointer is the only state, and the collector (not the slot) owns the record.
+		//the name is kept from the locked design; callers no longer need any page lock.
 		const RenderPass::ResourceBindingDiagnostic* newIdentity = record.get();
+		std::atomic<const RenderPass::ResourceBindingDiagnostic*>& slot = page.descriptorIdentities[pageOffset];
 
-		if (page.descriptors[pageOffset].get() == newIdentity)
+		if (slot.load(std::memory_order_relaxed) == newIdentity)
 			return false;
 
-		DescriptorRecord previous = std::move(page.descriptors[pageOffset]);
+		//stamp before publishing so a collector scan that misses this slot still sees the record as in use.
+		TouchDescriptorMetadata(newIdentity);
+		const RenderPass::ResourceBindingDiagnostic* previous = slot.exchange(newIdentity, std::memory_order_acq_rel);
 
-		page.descriptors[pageOffset] = std::move(record);
-
-		page.descriptorIdentities[pageOffset].store(newIdentity, std::memory_order_release);
+		if (previous == newIdentity)
+			return false;
 
 		const bool wasTracked = previous != nullptr;
 
@@ -405,12 +622,6 @@ namespace RenderPassResourceRegistry
 
 	void SetPageDescriptor(DescriptorHeapRecord& heap, DescriptorPage& page, size_t pageOffset, DescriptorRecord record)
 	{
-		//unchanged copies need no ownership update; recheck under the lock before publishing a changed slot.
-		if (ReadPageDescriptorIdentity(page, pageOffset) == record.get())
-			return;
-
-		std::unique_lock<std::shared_mutex> descriptorLock(page.descriptorMutex);
-
 		SetPageDescriptorLocked(heap, page, pageOffset, std::move(record));
 	}
 
@@ -441,7 +652,7 @@ namespace RenderPassResourceRegistry
 
 	DescriptorRecord ReadDescriptorRecord(SIZE_T descriptor)
 	{
-		const std::shared_ptr<DescriptorHeapRecord> heap = FindDescriptorHeap(descriptor);
+		DescriptorHeapRecord* const heap = FindDescriptorHeap(descriptor);
 		if (heap)
 		{
 			const SIZE_T descriptorIndex = (descriptor - heap->start) / heap->descriptorIncrementSize;
@@ -451,6 +662,9 @@ namespace RenderPassResourceRegistry
 			if (!page)
 				return {};
 			if (!heap->active.load(std::memory_order_relaxed))
+				return {};
+			//slots written while tracking was paused may hold metadata for a view that is no longer there.
+			if (heap->untrackedWritesPending.load(std::memory_order_acquire))
 				return {};
 			return ReadPageDescriptor(*page, pageOffset);
 		}
@@ -537,10 +751,10 @@ namespace RenderPassResourceRegistry
 			return;
 
 		DescriptorRecord record = CreateDescriptorMetadata(std::move(binding));
-		const std::shared_ptr<DescriptorHeapRecord> heap = FindDescriptorHeap(destination.ptr);
+		DescriptorHeapRecord* const heap = FindDescriptorHeap(destination.ptr);
 		if (heap)
 		{
-			SetHeapDescriptor(heap.get(), destination.ptr, std::move(record));
+			SetHeapDescriptor(heap, destination.ptr, std::move(record));
 			return;
 		}
 
@@ -622,7 +836,7 @@ namespace RenderPassResourceRegistry
 	{
 		thread_local std::vector<D3D12_CPU_DESCRIPTOR_HANDLE> copySources;
 
-		thread_local std::vector<std::shared_ptr<DescriptorHeapRecord>> sourceOwners;
+		thread_local std::vector<DescriptorHeapRecord*> sourceOwners;
 
 		thread_local std::vector<DescriptorPage*> sourcePages;
 
@@ -649,7 +863,8 @@ namespace RenderPassResourceRegistry
 
 				const auto heap = FindDescriptorHeap(originalSources[rangeIndex].ptr, descriptorCount);
 
-				if (!heap || heap->type != heapType || (heap->shaderVisible && !heap->descriptorMirror))
+				if (!heap || heap->type != heapType || (heap->shaderVisible && !heap->descriptorMirror) ||
+					heap->untrackedWritesPending.load(std::memory_order_acquire))
 				{
 					sourceOwners.clear();
 
@@ -790,7 +1005,9 @@ namespace RenderPassResourceRegistry
 
 		const auto heap = FindDescriptorHeap(source.ptr, descriptorCount);
 
-		if (!heap || !heap->active.load(std::memory_order_acquire))
+		//paused writes do not bump the revision, so a cached table copy would look current.
+		if (!heap || !heap->active.load(std::memory_order_acquire) ||
+			heap->untrackedWritesPending.load(std::memory_order_acquire))
 			return false;
 
 		const uint64_t revisionBefore = heap->contentRevision.load(std::memory_order_acquire);
@@ -808,12 +1025,127 @@ namespace RenderPassResourceRegistry
 		return true;
 	}
 
+	bool SkipPausedShaderVisibleCopy(
+		UINT destinationRangeCount,
+		const D3D12_CPU_DESCRIPTOR_HANDLE* destinationRangeStarts,
+		const UINT* destinationRangeSizes,
+		UINT descriptorIncrementSize)
+	{
+		//the game's per-draw table copies go to one destination range; anything unusual takes the tracked path.
+		constexpr UINT maximumSkippedDestinationRanges = 8;
+
+		if (!destinationRangeStarts || !destinationRangeCount || destinationRangeCount > maximumSkippedDestinationRanges)
+			return false;
+
+		std::array<DescriptorHeapRecord*, maximumSkippedDestinationRanges> heaps{};
+
+		for (UINT rangeIndex = 0; rangeIndex < destinationRangeCount; ++rangeIndex)
+		{
+			const UINT descriptorCount = destinationRangeSizes ? destinationRangeSizes[rangeIndex] : 1;
+
+			if (!descriptorCount)
+				continue;
+
+			DescriptorHeapRecord* heap = FindDescriptorHeap(destinationRangeStarts[rangeIndex].ptr, descriptorCount, descriptorIncrementSize);
+
+			//CPU staging heaps hold load-time views that are never rewritten, so their metadata must stay exact.
+			if (!heap || !heap->shaderVisible || heap->type != D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
+				return false;
+
+			heaps[rangeIndex] = heap;
+		}
+
+		for (UINT rangeIndex = 0; rangeIndex < destinationRangeCount; ++rangeIndex)
+		{
+			DescriptorHeapRecord* heap = heaps[rangeIndex];
+
+			//load first: after the first skip every later one is a read of a shared, unmodified cache line.
+			if (!heap || heap->untrackedWritesPending.load(std::memory_order_relaxed))
+				continue;
+
+			heap->untrackedWritesObserved.store(true, std::memory_order_release);
+			heap->untrackedWritesPending.store(true, std::memory_order_release);
+
+			if (!gUntrackedDescriptorHeapsPending.load(std::memory_order_relaxed))
+				gUntrackedDescriptorHeapsPending.store(true, std::memory_order_release);
+		}
+
+		return true;
+	}
+
+	void InvalidateUntrackedDescriptorHeap(DescriptorHeapRecord& heap)
+	{
+		for (size_t pageIndex = 0; pageIndex < heap.pageCount; ++pageIndex)
+		{
+			DescriptorPage* page = heap.pages[pageIndex].load(std::memory_order_acquire);
+
+			if (!page)
+				continue;
+
+			{
+				std::unique_lock<std::shared_mutex> lock(page->mirrorMutex);
+
+				page->mirrorDescriptorsWritten.fill(false);
+
+				page->mirrorDescriptorsUnobserved.fill(true);
+			}
+
+			if (!page->trackedDescriptorCount.load(std::memory_order_relaxed))
+				continue;
+
+			for (size_t pageOffset = 0; pageOffset < descriptorPageSize; ++pageOffset)
+				SetPageDescriptorLocked(heap, *page, pageOffset, {});
+		}
+
+		IncrementDescriptorContentRevision(heap);
+	}
+
+	size_t SetShaderVisibleDescriptorTrackingPaused(bool paused)
+	{
+		if (paused)
+		{
+			gShaderVisibleDescriptorTrackingPaused.store(true, std::memory_order_release);
+
+			return 0;
+		}
+
+		gShaderVisibleDescriptorTrackingPaused.store(false, std::memory_order_release);
+
+		//a copy that read the paused flag just before it cleared can still mark a heap; the next present catches it.
+		if (!gUntrackedDescriptorHeapsPending.load(std::memory_order_acquire) ||
+			!gUntrackedDescriptorHeapsPending.exchange(false, std::memory_order_acq_rel))
+		{
+			return 0;
+		}
+
+		std::vector<std::shared_ptr<DescriptorHeapRecord>> untrackedHeaps;
+		{
+			std::shared_lock<std::shared_mutex> lock(gDescriptorHeapMutex);
+
+			for (const auto& heapEntry : gDescriptorHeaps)
+			{
+				if (heapEntry.second && heapEntry.second->untrackedWritesPending.load(std::memory_order_acquire))
+					untrackedHeaps.push_back(heapEntry.second);
+			}
+		}
+
+		for (const auto& heap : untrackedHeaps)
+		{
+			InvalidateUntrackedDescriptorHeap(*heap);
+
+			//cleared last so readers keep refusing the heap until every slot reads as unobserved.
+			heap->untrackedWritesPending.store(false, std::memory_order_release);
+		}
+
+		return untrackedHeaps.size();
+	}
+
 	void EraseDescriptorIfTracked(D3D12_CPU_DESCRIPTOR_HANDLE destination)
 	{
-		const std::shared_ptr<DescriptorHeapRecord> heap = FindDescriptorHeap(destination.ptr);
+		DescriptorHeapRecord* const heap = FindDescriptorHeap(destination.ptr);
 		if (heap)
 		{
-			SetHeapDescriptor(heap.get(), destination.ptr, {});
+			SetHeapDescriptor(heap, destination.ptr, {});
 			return;
 		}
 
@@ -1046,7 +1378,7 @@ namespace RenderPassResourceRegistry
 		SIZE_T start,
 		UINT descriptorCount,
 		UINT descriptorIncrementSize,
-		const std::shared_ptr<DescriptorHeapRecord>& heap,
+		DescriptorHeapRecord* heap,
 		SIZE_T firstDescriptor)
 	{
 		if (heap)
@@ -1094,7 +1426,7 @@ namespace RenderPassResourceRegistry
 		SIZE_T start,
 		UINT descriptorCount,
 		UINT descriptorIncrementSize,
-		const std::shared_ptr<DescriptorHeapRecord>& heap,
+		DescriptorHeapRecord* heap,
 		SIZE_T firstDescriptor,
 		std::vector<DescriptorRecord>& records)
 	{
@@ -1120,15 +1452,12 @@ namespace RenderPassResourceRegistry
 					if (!heap->active.load(std::memory_order_relaxed))
 						return;
 
-					//one read lock covers the range, rather than taking an ownership spinlock for every slot.
-					std::shared_lock<std::shared_mutex> descriptorLock(page->descriptorMutex);
-
 					for (UINT pageDescriptorIndex = 0;
 						 pageDescriptorIndex < descriptorsOnPage;
 						 ++pageDescriptorIndex)
 					{
 						records[outputOffset + copiedDescriptorCount + pageDescriptorIndex] =
-							page->descriptors[pageOffset + pageDescriptorIndex];
+							ReadPageDescriptor(*page, pageOffset + pageDescriptorIndex);
 					}
 				}
 				copiedDescriptorCount += descriptorsOnPage;
@@ -1155,7 +1484,7 @@ namespace RenderPassResourceRegistry
 		SIZE_T start,
 		UINT descriptorCount,
 		UINT descriptorIncrementSize,
-		const std::shared_ptr<DescriptorHeapRecord>& heap,
+		DescriptorHeapRecord* heap,
 		SIZE_T firstDescriptor,
 		const std::vector<DescriptorRecord>& records,
 		size_t inputOffset)
@@ -1187,8 +1516,6 @@ namespace RenderPassResourceRegistry
 				{
 					if (!heap->active.load(std::memory_order_relaxed))
 						return;
-
-					std::unique_lock<std::shared_mutex> descriptorLock(page->descriptorMutex);
 
 					for (UINT pageDescriptorIndex = 0;
 						 pageDescriptorIndex < descriptorsOnPage;
@@ -1226,6 +1553,7 @@ namespace RenderPassResourceRegistry
 			const SIZE_T destination = start +
 									   static_cast<SIZE_T>(descriptorIndex) * descriptorIncrementSize;
 			MarkDescriptorPossiblyTracked(destination);
+			TouchDescriptorMetadata(record.get());
 			gDescriptors[destination] = record;
 			++insertedDescriptorCount;
 		}
@@ -1312,51 +1640,34 @@ namespace RenderPassResourceRegistry
 				continue;
 			}
 
-			const auto copyLockedPages = [&]
+			const bool rangesOverlap = sourcePage == destinationPage && sourcePageOffset < destinationPageOffset + descriptorsOnPages && destinationPageOffset < sourcePageOffset + descriptorsOnPages;
+
+			if (rangesOverlap)
 			{
-				const bool rangesOverlap = sourcePage == destinationPage && sourcePageOffset < destinationPageOffset + descriptorsOnPages && destinationPageOffset < sourcePageOffset + descriptorsOnPages;
+				//overlap is invalid in D3D12, but a snapshot keeps metadata predictable for the existing fallback.
+				thread_local std::vector<DescriptorRecord> samePageDescriptors;
 
-				if (rangesOverlap)
-				{
-					//overlap is invalid in D3D12, but a snapshot keeps metadata predictable for the existing fallback.
-					thread_local std::vector<DescriptorRecord> samePageDescriptors;
+				samePageDescriptors.clear();
 
-					samePageDescriptors.assign(sourcePage->descriptors.begin() + sourcePageOffset, sourcePage->descriptors.begin() + sourcePageOffset + descriptorsOnPages);
+				for (UINT descriptorIndex = 0; descriptorIndex < descriptorsOnPages; ++descriptorIndex)
+					samePageDescriptors.push_back(ReadPageDescriptor(*sourcePage, sourcePageOffset + descriptorIndex));
 
-					for (UINT descriptorIndex = 0; descriptorIndex < descriptorsOnPages; ++descriptorIndex)
-						changedDescriptorCount += SetPageDescriptorLocked(*segment.destinationHeap, *destinationPage, destinationPageOffset + descriptorIndex, samePageDescriptors[descriptorIndex]);
-
-					return;
-				}
-
+				for (UINT descriptorIndex = 0; descriptorIndex < descriptorsOnPages; ++descriptorIndex)
+					changedDescriptorCount += SetPageDescriptorLocked(*segment.destinationHeap, *destinationPage, destinationPageOffset + descriptorIndex, samePageDescriptors[descriptorIndex]);
+			}
+			else
+			{
+				//no page locks: each slot is an atomic pointer to collector-owned metadata.
 				for (UINT descriptorIndex = 0; descriptorIndex < descriptorsOnPages; ++descriptorIndex)
 				{
 					DescriptorRecord sourceRecord;
 
 					if (sourcePage)
-						sourceRecord = sourcePage->descriptors[sourcePageOffset + descriptorIndex];
+						sourceRecord = ReadPageDescriptor(*sourcePage, sourcePageOffset + descriptorIndex);
 
 					//a missing source record deliberately clears stale destination metadata.
-					changedDescriptorCount += SetPageDescriptorLocked(*segment.destinationHeap, *destinationPage, destinationPageOffset + descriptorIndex, std::move(sourceRecord));
+					changedDescriptorCount += SetPageDescriptorLocked(*segment.destinationHeap, *destinationPage, destinationPageOffset + descriptorIndex, sourceRecord);
 				}
-			};
-
-			if (sourcePage == destinationPage || !sourcePage)
-			{
-				std::unique_lock<std::shared_mutex> destinationLock(destinationPage->descriptorMutex);
-
-				copyLockedPages();
-			}
-			else
-			{
-				//lock both pages together so reciprocal copies cannot deadlock across recording threads.
-				std::shared_lock<std::shared_mutex> sourceLock(sourcePage->descriptorMutex, std::defer_lock);
-
-				std::unique_lock<std::shared_mutex> destinationLock(destinationPage->descriptorMutex, std::defer_lock);
-
-				std::lock(sourceLock, destinationLock);
-
-				copyLockedPages();
 			}
 
 			copiedDescriptorCount += descriptorsOnPages;
@@ -1416,6 +1727,13 @@ namespace RenderPassResourceRegistry
 		heap->end = end;
 		heap->descriptorCount = description.NumDescriptors;
 		heap->descriptorIncrementSize = descriptorIncrementSize;
+		if ((descriptorIncrementSize & (descriptorIncrementSize - 1)) == 0)
+		{
+			uint32_t shift = 0;
+			while ((1u << shift) < descriptorIncrementSize)
+				++shift;
+			heap->descriptorIncrementShift = shift;
+		}
 		heap->type = description.Type;
 
 		heap->shaderVisible = (description.Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) != 0;
@@ -1450,6 +1768,8 @@ namespace RenderPassResourceRegistry
 		for (size_t pageIndex = 0; pageIndex < heap->pageCount; ++pageIndex)
 			heap->pages[pageIndex].store(nullptr, std::memory_order_relaxed);
 
+		AttachDescriptorHeapFinalizer(descriptorHeap);
+
 		std::unique_lock<std::shared_mutex> lock(gDescriptorHeapMutex);
 		const auto duplicateIt = gDescriptorHeaps.find(start);
 		if (!newlyCreated && duplicateIt != gDescriptorHeaps.end() && duplicateIt->second &&
@@ -1473,6 +1793,8 @@ namespace RenderPassResourceRegistry
 			if (firstOverlappingIt->second && firstOverlappingIt->second->end > start)
 			{
 				DeactivateDescriptorHeap(firstOverlappingIt->second);
+				//lookups hand out raw pointers, so the record must outlive any in-flight hook call.
+				RetireDescriptorHeapRecord(firstOverlappingIt->second);
 				firstOverlappingIt = gDescriptorHeaps.erase(firstOverlappingIt);
 			}
 			else
@@ -1741,7 +2063,14 @@ namespace RenderPassResourceRegistry
 		binding.bindingType = "RTV";
 		FillResourceMetadata(resource, binding);
 		if (description)
+		{
 			binding.resourceFormat = static_cast<uint32_t>(description->Format);
+			//the Debug Views preview copies the mip the RTV writes, the only subresource known to be a render target.
+			if (description->ViewDimension == D3D12_RTV_DIMENSION_TEXTURE2D)
+				binding.descriptorMostDetailedMip = description->Texture2D.MipSlice;
+			else if (description->ViewDimension == D3D12_RTV_DIMENSION_TEXTURE2DARRAY)
+				binding.descriptorMostDetailedMip = description->Texture2DArray.MipSlice;
+		}
 		StoreDescriptor(destination, std::move(binding));
 	}
 
@@ -1769,13 +2098,28 @@ namespace RenderPassResourceRegistry
 		StoreDescriptor(destination, std::move(binding));
 	}
 
+	//slot index of a handle already known to lie in this heap; a shift on every shipping driver.
+	SIZE_T DescriptorIndexInHeap(const DescriptorHeapRecord& heap, SIZE_T descriptor)
+	{
+		const SIZE_T byteOffset = descriptor - heap.start;
+
+		if (heap.descriptorIncrementShift != UINT32_MAX)
+			return byteOffset >> heap.descriptorIncrementShift;
+
+		return byteOffset / heap.descriptorIncrementSize;
+	}
+
 	DescriptorHeapRecord* FindDescriptorCopySourceHeap(DescriptorCopyBatch& batch, SIZE_T sourceStart, UINT descriptorCount, UINT descriptorIncrementSize)
 	{
-		//game tables commonly gather many individual views from the same CPU heap.
-		for (const auto& sourceHeap : batch.sourceHeapOwners)
+		//game tables commonly gather many individual views from the same CPU heap. The game's native copy
+		//already succeeded, so its handles are aligned and typed correctly: a pointer-range test is enough here
+		//(DescriptorHeapRangeFits divides twice per source, and a table gathers ~24 sources).
+		const SIZE_T sourceEnd = sourceStart + static_cast<SIZE_T>(descriptorCount) * descriptorIncrementSize;
+
+		for (DescriptorHeapRecord* sourceHeap : batch.sourceHeapOwners)
 		{
-			if (DescriptorHeapRangeFits(*sourceHeap, sourceStart, descriptorCount, descriptorIncrementSize))
-				return sourceHeap.get();
+			if (sourceStart >= sourceHeap->start && sourceEnd <= sourceHeap->end && sourceEnd > sourceStart)
+				return sourceHeap;
 		}
 
 		auto sourceHeap = FindDescriptorHeap(sourceStart, descriptorCount, descriptorIncrementSize);
@@ -1783,11 +2127,9 @@ namespace RenderPassResourceRegistry
 		if (!sourceHeap || sourceHeap->shaderVisible)
 			return nullptr;
 
-		DescriptorHeapRecord* source = sourceHeap.get();
+		batch.sourceHeapOwners.push_back(sourceHeap);
 
-		batch.sourceHeapOwners.push_back(std::move(sourceHeap));
-
-		return source;
+		return sourceHeap;
 	}
 
 	bool PrepareDescriptorCopyBatch(DescriptorCopyBatch& batch, DescriptorHeapRecord& destinationHeap, SIZE_T destinationFirstDescriptor, UINT destinationDescriptorCount, UINT sourceRangeCount, const D3D12_CPU_DESCRIPTOR_HANDLE* sourceStarts, const UINT* sourceSizes, UINT descriptorIncrementSize, bool trackMetadata)
@@ -1802,6 +2144,73 @@ namespace RenderPassResourceRegistry
 			batch.destinationPages.push_back(GetDescriptorPage(destinationHeap, pageIndex, true));
 
 		UINT copiedDescriptors = 0;
+
+		//mirror-only: the native mirror copy reads the game's own (already validated) sources, so nothing
+		//about them needs resolving; only the total must match the destination table.
+		if (!trackMetadata)
+		{
+			for (UINT rangeIndex = 0; rangeIndex < sourceRangeCount; ++rangeIndex)
+			{
+				const UINT sourceCount = sourceSizes ? sourceSizes[rangeIndex] : 1;
+
+				if (sourceCount > destinationDescriptorCount - copiedDescriptors)
+					return false;
+
+				copiedDescriptors += sourceCount;
+			}
+
+			//mirror writers lock destination pages; every page locker uses address order.
+			std::sort(batch.destinationPages.begin(), batch.destinationPages.end(), std::less<DescriptorPage*>{});
+
+			return copiedDescriptors == destinationDescriptorCount;
+		}
+
+		//a scattered table that fits one page can publish every slot with a single count update
+		//null sizes mean one descriptor per range, so the common case skips the size scan
+		bool singleDescriptorSources = firstDestinationPage == lastDestinationPage;
+
+		if (singleDescriptorSources && sourceSizes)
+			singleDescriptorSources = std::none_of(sourceSizes, sourceSizes + sourceRangeCount, [](UINT count) { return count > 1; });
+
+		if (singleDescriptorSources)
+		{
+			//the destination fits a single page and the count guard below bounds every scratch write
+			for (UINT rangeIndex = 0; rangeIndex < sourceRangeCount; ++rangeIndex)
+			{
+				if (sourceSizes && !sourceSizes[rangeIndex])
+					continue;
+
+				if (copiedDescriptors >= destinationDescriptorCount)
+					return false;
+
+				DescriptorHeapRecord* sourceHeap = FindDescriptorCopySourceHeap(batch, sourceStarts[rangeIndex].ptr, 1, descriptorIncrementSize);
+
+				if (!sourceHeap || sourceHeap->type != destinationHeap.type)
+					return false;
+
+				const SIZE_T sourceIndex = DescriptorIndexInHeap(*sourceHeap, sourceStarts[rangeIndex].ptr);
+				DescriptorPage* sourcePage = GetDescriptorPage(*sourceHeap, sourceIndex / descriptorPageSize, false);
+				const RenderPass::ResourceBindingDiagnostic* sourceIdentity = nullptr;
+
+				if (sourcePage)
+				{
+					sourceIdentity = sourcePage->descriptorIdentities[sourceIndex % descriptorPageSize].load(std::memory_order_acquire);
+					batch.containsTrackedMetadata |= sourceIdentity != nullptr;
+				}
+
+				batch.singlePageSourceIdentities[copiedDescriptors] = sourceIdentity;
+				++copiedDescriptors;
+			}
+
+			if (copiedDescriptors != destinationDescriptorCount)
+				return false;
+
+			batch.containsTrackedMetadata |= batch.destinationPages.front()->trackedDescriptorCount.load(std::memory_order_relaxed) != 0;
+			batch.usesSinglePageIdentityCopy = true;
+			batch.singlePageDestinationOffset = destinationFirstDescriptor % descriptorPageSize;
+
+			return true;
+		}
 
 		for (UINT rangeIndex = 0; rangeIndex < sourceRangeCount; ++rangeIndex)
 		{
@@ -1822,43 +2231,36 @@ namespace RenderPassResourceRegistry
 			if (!sourceHeap || sourceHeap->type != destinationHeap.type)
 				return false;
 
-			if (trackMetadata)
+			const SIZE_T sourceFirstDescriptor = DescriptorIndexInHeap(*sourceHeap, sourceStarts[rangeIndex].ptr);
+
+			UINT rangeOffset = 0;
+
+			while (rangeOffset < sourceCount)
 			{
-				const SIZE_T sourceFirstDescriptor = (sourceStarts[rangeIndex].ptr - sourceHeap->start) / descriptorIncrementSize;
+				const SIZE_T sourceIndex = sourceFirstDescriptor + rangeOffset;
 
-				UINT rangeOffset = 0;
+				const SIZE_T destinationIndex = destinationFirstDescriptor + copiedDescriptors + rangeOffset;
 
-				while (rangeOffset < sourceCount)
-				{
-					const SIZE_T sourceIndex = sourceFirstDescriptor + rangeOffset;
+				DescriptorCopyBatchSpan span;
 
-					const SIZE_T destinationIndex = destinationFirstDescriptor + copiedDescriptors + rangeOffset;
+				span.sourcePage = GetDescriptorPage(*sourceHeap, sourceIndex / descriptorPageSize, false);
 
-					DescriptorCopyBatchSpan span;
+				span.destinationPage = batch.destinationPages[destinationIndex / descriptorPageSize - firstDestinationPage];
 
-					span.sourcePage = GetDescriptorPage(*sourceHeap, sourceIndex / descriptorPageSize, false);
+				span.sourceOffset = sourceIndex % descriptorPageSize;
 
-					span.destinationPage = GetDescriptorPage(destinationHeap, destinationIndex / descriptorPageSize, false);
+				span.destinationOffset = destinationIndex % descriptorPageSize;
 
-					span.sourceOffset = sourceIndex % descriptorPageSize;
+				span.descriptorCount = (std::min)({sourceCount - rangeOffset, static_cast<UINT>(descriptorPageSize - span.sourceOffset), static_cast<UINT>(descriptorPageSize - span.destinationOffset)});
 
-					span.destinationOffset = destinationIndex % descriptorPageSize;
+				if (span.sourcePage)
+					batch.containsTrackedMetadata |= span.sourcePage->trackedDescriptorCount.load(std::memory_order_relaxed) != 0;
 
-					span.descriptorCount = (std::min)({sourceCount - rangeOffset, static_cast<UINT>(descriptorPageSize - span.sourceOffset), static_cast<UINT>(descriptorPageSize - span.destinationOffset)});
+				batch.containsTrackedMetadata |= span.destinationPage->trackedDescriptorCount.load(std::memory_order_relaxed) != 0;
 
-					if (span.sourcePage)
-					{
-						batch.sourcePages.push_back(span.sourcePage);
+				batch.spans.push_back(span);
 
-						batch.containsTrackedMetadata |= span.sourcePage->trackedDescriptorCount.load(std::memory_order_relaxed) != 0;
-					}
-
-					batch.containsTrackedMetadata |= span.destinationPage->trackedDescriptorCount.load(std::memory_order_relaxed) != 0;
-
-					batch.spans.push_back(span);
-
-					rangeOffset += span.descriptorCount;
-				}
+				rangeOffset += span.descriptorCount;
 			}
 
 			copiedDescriptors += sourceCount;
@@ -1867,12 +2269,9 @@ namespace RenderPassResourceRegistry
 		if (copiedDescriptors != destinationDescriptorCount)
 			return false;
 
-		//all users of these locks use address order, including full inherited-table cloning.
+		//all users of these locks use address order, including full inherited-table cloning. Destination pages
+		//are consecutive in the heap but their records are separate allocations, so sort after indexing above.
 		std::sort(batch.destinationPages.begin(), batch.destinationPages.end(), std::less<DescriptorPage*>{});
-
-		std::sort(batch.sourcePages.begin(), batch.sourcePages.end(), std::less<DescriptorPage*>{});
-
-		batch.sourcePages.erase(std::unique(batch.sourcePages.begin(), batch.sourcePages.end()), batch.sourcePages.end());
 
 		return true;
 	}
@@ -1945,82 +2344,82 @@ namespace RenderPassResourceRegistry
 
 		PerformanceMetrics::ScopedTimer metadataTimer(PerformanceMetrics::Timing::CopyDescriptorBatchMetadata, 256);
 
-		bool metadataChanged = false;
-
-		for (const DescriptorCopyBatchSpan& span : batch.spans)
-		{
-			for (UINT descriptorIndex = 0; descriptorIndex < span.descriptorCount; ++descriptorIndex)
-			{
-				const RenderPass::ResourceBindingDiagnostic* sourceIdentity = nullptr;
-
-				if (span.sourcePage)
-					sourceIdentity = ReadPageDescriptorIdentity(*span.sourcePage, span.sourceOffset + descriptorIndex);
-
-				if (ReadPageDescriptorIdentity(*span.destinationPage, span.destinationOffset + descriptorIndex) != sourceIdentity)
-				{
-					metadataChanged = true;
-
-					break;
-				}
-			}
-
-			if (metadataChanged)
-				break;
-		}
-
 		uint64_t changedDescriptors = 0;
 
-		if (metadataChanged)
+		//one pass. A compare-only pre-pass used to run first, but in-game ~98% of ring-heap slots change on
+		//every copy, so it read every slot twice. No page locks or reference counts either: the slot pointer is
+		//the whole state, and concurrent writes to one slot are already undefined in D3D12, so a plain store
+		//replaces the locked exchange (a full barrier per descriptor).
+		if (DescriptorCopyBatchIsActive(batch, destinationHeap))
 		{
-			batch.sourceLocks.reserve(batch.sourcePages.size());
+			const uint32_t epoch = gMetadataEpoch.load(std::memory_order_relaxed);
+			int64_t trackedDelta = 0;
 
-			batch.destinationLocks.reserve(batch.destinationPages.size());
-
-			size_t sourcePageIndex = 0;
-
-			size_t destinationPageIndex = 0;
-
-			//source CPU heaps and destination shader-visible heaps cannot share a page.
-			//merge their ordered lock lists so concurrent copies never acquire the same pair backwards.
-			while (sourcePageIndex < batch.sourcePages.size() || destinationPageIndex < batch.destinationPages.size())
+			//both gather paths must stamp metadata before publishing it to the collector
+			const auto publishRange = [&](DescriptorPage& destinationPage, size_t firstSlot, UINT count, auto readIdentity)
 			{
-				const bool nextPageIsDestination = sourcePageIndex == batch.sourcePages.size() || (destinationPageIndex < batch.destinationPages.size() && std::less<DescriptorPage*>{}(batch.destinationPages[destinationPageIndex], batch.sourcePages[sourcePageIndex]));
+				int64_t pageTrackedDelta = 0;
 
-				if (nextPageIsDestination)
-					batch.destinationLocks.emplace_back(batch.destinationPages[destinationPageIndex++]->descriptorMutex);
-				else
-					batch.sourceLocks.emplace_back(batch.sourcePages[sourcePageIndex++]->descriptorMutex);
+				for (UINT descriptorIndex = 0; descriptorIndex < count; ++descriptorIndex)
+				{
+					const RenderPass::ResourceBindingDiagnostic* sourceIdentity = readIdentity(descriptorIndex);
+					auto& slot = destinationPage.descriptorIdentities[firstSlot + descriptorIndex];
+
+					const RenderPass::ResourceBindingDiagnostic* previous = slot.load(std::memory_order_relaxed);
+
+					if (previous == sourceIdentity)
+						continue;
+
+					//stamp before publishing so a collector scan that misses this slot still sees the record as in use.
+					if (sourceIdentity)
+					{
+						DescriptorMetadataRecord* record = AsMetadataRecord(sourceIdentity);
+
+						if (record->useEpoch.load(std::memory_order_relaxed) != epoch)
+							record->useEpoch.store(epoch, std::memory_order_relaxed);
+					}
+
+					slot.store(sourceIdentity, std::memory_order_release);
+
+					pageTrackedDelta += static_cast<int64_t>(sourceIdentity != nullptr) - static_cast<int64_t>(previous != nullptr);
+
+					++changedDescriptors;
+				}
+
+				//counts change only on null <-> tracked transitions: one atomic per span instead of per slot.
+				if (pageTrackedDelta > 0)
+					destinationPage.trackedDescriptorCount.fetch_add(static_cast<uint32_t>(pageTrackedDelta), std::memory_order_relaxed);
+				else if (pageTrackedDelta < 0)
+					destinationPage.trackedDescriptorCount.fetch_sub(static_cast<uint32_t>(-pageTrackedDelta), std::memory_order_relaxed);
+
+				trackedDelta += pageTrackedDelta;
+			};
+
+			if (batch.usesSinglePageIdentityCopy)
+			{
+				publishRange(*batch.destinationPages.front(), batch.singlePageDestinationOffset, destinationDescriptorCount, [&](UINT index)
+				{
+					return batch.singlePageSourceIdentities[index];
+				});
 			}
-
-			if (DescriptorCopyBatchIsActive(batch, destinationHeap))
+			else
 			{
 				for (const DescriptorCopyBatchSpan& span : batch.spans)
 				{
-					for (UINT descriptorIndex = 0; descriptorIndex < span.descriptorCount; ++descriptorIndex)
+					publishRange(*span.destinationPage, span.destinationOffset, span.descriptorCount, [&](UINT index) -> const RenderPass::ResourceBindingDiagnostic*
 					{
-						const size_t sourceOffset = span.sourceOffset + descriptorIndex;
-						const size_t destinationOffset = span.destinationOffset + descriptorIndex;
-						const RenderPass::ResourceBindingDiagnostic* sourceIdentity = nullptr;
+						if (!span.sourcePage)
+							return nullptr;
 
-						if (span.sourcePage)
-							sourceIdentity = span.sourcePage->descriptorIdentities[sourceOffset].load(std::memory_order_relaxed);
-
-						if (span.destinationPage->descriptorIdentities[destinationOffset].load(std::memory_order_relaxed) == sourceIdentity)
-							continue;
-
-						DescriptorRecord sourceRecord;
-
-						if (span.sourcePage)
-							sourceRecord = span.sourcePage->descriptors[sourceOffset];
-
-						changedDescriptors += SetPageDescriptorLocked(destinationHeap, *span.destinationPage, destinationOffset, std::move(sourceRecord));
-					}
+						return span.sourcePage->descriptorIdentities[span.sourceOffset + index].load(std::memory_order_acquire);
+					});
 				}
 			}
 
-			batch.destinationLocks.clear();
-
-			batch.sourceLocks.clear();
+			if (trackedDelta > 0)
+				destinationHeap.trackedDescriptorCount.fetch_add(static_cast<size_t>(trackedDelta), std::memory_order_relaxed);
+			else if (trackedDelta < 0)
+				destinationHeap.trackedDescriptorCount.fetch_sub(static_cast<size_t>(-trackedDelta), std::memory_order_relaxed);
 		}
 
 		PerformanceMetrics::Increment(PerformanceMetrics::Counter::DescriptorMetadataChanged, changedDescriptors);
@@ -2373,6 +2772,212 @@ namespace RenderPassResourceRegistry
 		return ResolveGpuVirtualAddressLocked(gpuAddress, outBinding);
 	}
 
+	namespace
+	{
+		//incremental mark-and-sweep over every metadata page, driven from the present thread.
+		struct MetadataCollectorState
+		{
+			bool scanning = false;
+			uint32_t epoch = 0;
+			std::vector<std::shared_ptr<DescriptorHeapRecord>> heaps;
+			size_t heapIndex = 0;
+			size_t pageIndex = 0;
+			ULONGLONG lastSweepTick = 0;
+		};
+
+		MetadataCollectorState gCollector;
+
+		//pause between background cycles. A record is deleted at least two full cycles (> 2 s) after the
+		//last slot holding it was overwritten, far longer than any reader keeps a pointer.
+		constexpr ULONGLONG metadataCollectionIntervalMilliseconds = 1000;
+
+		void MarkMetadata(const RenderPass::ResourceBindingDiagnostic* metadata, uint32_t epoch)
+		{
+			DescriptorMetadataRecord* record = AsMetadataRecord(metadata);
+
+			if (record->markEpoch != epoch)
+				record->markEpoch = epoch;
+		}
+
+		void BeginMetadataCollection()
+		{
+			//writers that read the previous epoch stamp records with it; the sweep keeps those too.
+			gCollector.epoch = gMetadataEpoch.fetch_add(1, std::memory_order_acq_rel) + 1;
+			gCollector.heaps.clear();
+			gCollector.heapIndex = 0;
+			gCollector.pageIndex = 0;
+
+			{
+				std::shared_lock<std::shared_mutex> lock(gDescriptorHeapMutex);
+				gCollector.heaps.reserve(gDescriptorHeaps.size());
+
+				for (const auto& heapEntry : gDescriptorHeaps)
+				{
+					if (heapEntry.second)
+						gCollector.heaps.push_back(heapEntry.second);
+				}
+			}
+
+			{
+				std::shared_lock<std::shared_mutex> lock(gDescriptorMutex);
+
+				for (const auto& descriptorEntry : gDescriptors)
+				{
+					if (descriptorEntry.second)
+						MarkMetadata(descriptorEntry.second.get(), gCollector.epoch);
+				}
+			}
+
+			gCollector.scanning = true;
+		}
+
+		bool ScanMetadataPages(size_t pageBudget)
+		{
+			while (gCollector.heapIndex < gCollector.heaps.size() && pageBudget)
+			{
+				DescriptorHeapRecord& heap = *gCollector.heaps[gCollector.heapIndex];
+
+				if (gCollector.pageIndex >= heap.pageCount || !heap.trackedDescriptorCount.load(std::memory_order_relaxed))
+				{
+					++gCollector.heapIndex;
+					gCollector.pageIndex = 0;
+					continue;
+				}
+
+				DescriptorPage* page = heap.pages[gCollector.pageIndex++].load(std::memory_order_acquire);
+
+				if (!page || !page->trackedDescriptorCount.load(std::memory_order_relaxed))
+					continue;
+
+				--pageBudget;
+
+				for (const auto& slot : page->descriptorIdentities)
+				{
+					if (const RenderPass::ResourceBindingDiagnostic* metadata = slot.load(std::memory_order_acquire))
+						MarkMetadata(metadata, gCollector.epoch);
+				}
+			}
+
+			return gCollector.heapIndex >= gCollector.heaps.size();
+		}
+
+		bool MetadataReachable(const DescriptorMetadataRecord& record, uint32_t epoch)
+		{
+			//useEpoch >= epoch - 1 covers a writer that read the epoch just before this cycle began.
+			return record.markEpoch == epoch || record.useEpoch.load(std::memory_order_relaxed) + 1 >= epoch;
+		}
+
+		void SweepMetadata()
+		{
+			const uint32_t epoch = gCollector.epoch;
+			std::vector<DescriptorMetadataRecord*> resurrected;
+			uint64_t deletedCount = 0;
+
+			//records rejected one sweep ago are deleted only if this whole cycle also never saw them. A thread
+			//that read one just before its last slot was overwritten may have stored it again since; this
+			//cycle's scan (or that store's stamp) brings it back instead of freeing a live record.
+			for (DescriptorMetadataRecord* record : gDoomedMetadataRecords)
+			{
+				if (MetadataReachable(*record, epoch))
+				{
+					resurrected.push_back(record);
+					continue;
+				}
+
+				delete record;
+				++deletedCount;
+			}
+
+			gLiveDescriptorMetadataCount.fetch_sub(deletedCount, std::memory_order_relaxed);
+			gReclaimedMetadataRecordCount.fetch_add(deletedCount, std::memory_order_relaxed);
+			gDoomedMetadataRecords.clear();
+			gOwnedMetadataRecords.insert(gOwnedMetadataRecords.end(), resurrected.begin(), resurrected.end());
+
+			//records created since the last sweep join the owned set; their useEpoch keeps them this cycle.
+			DescriptorMetadataRecord* created = gCreatedMetadataRecords.exchange(nullptr, std::memory_order_acquire);
+
+			while (created)
+			{
+				DescriptorMetadataRecord* next = created->nextCreated;
+				gOwnedMetadataRecords.push_back(created);
+				created = next;
+			}
+
+			size_t keptCount = 0;
+
+			for (DescriptorMetadataRecord* record : gOwnedMetadataRecords)
+			{
+				if (MetadataReachable(*record, epoch))
+					gOwnedMetadataRecords[keptCount++] = record;
+				else
+					gDoomedMetadataRecords.push_back(record);
+			}
+
+			gOwnedMetadataRecords.resize(keptCount);
+			gCollector.heaps.clear();
+			gCollector.heaps.shrink_to_fit();
+			gCollector.scanning = false;
+			gCollector.lastSweepTick = GetTickCount64();
+		}
+	} //namespace
+
+	//serializes complete cycles between the background collector and tests that force one.
+	std::mutex gCollectorCycleMutex;
+	std::atomic<bool> gCollectorThreadStarted{false};
+
+	void RunDescriptorMetadataCollectionCycle()
+	{
+		std::lock_guard<std::mutex> lock(gCollectorCycleMutex);
+
+		if (!gCollector.scanning)
+			BeginMetadataCollection();
+
+		while (!ScanMetadataPages(SIZE_MAX))
+		{
+		}
+
+		SweepMetadata();
+
+		//after the sweep: pages of a removed heap stay readable through its retired record for the grace period.
+		ReleaseDestroyedDescriptorHeapRecords();
+	}
+
+	namespace
+	{
+		DWORD WINAPI DescriptorMetadataCollectorThread(LPVOID)
+		{
+			//the game creates tens of thousands of views per second. Collecting on the present thread put
+			//multi-millisecond sweeps (and the deletes) on the frame's critical path, so a background thread
+			//at below-normal priority owns the whole cycle; nothing here blocks a recording thread.
+			SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+
+			for (;;)
+			{
+				Sleep(static_cast<DWORD>(metadataCollectionIntervalMilliseconds));
+				PerformanceMetrics::ScopedTimer collectTimer(PerformanceMetrics::Timing::CollectDescriptorMetadata);
+				RunDescriptorMetadataCollectionCycle();
+				ReleaseExpiredDescriptorHeapRecords();
+			}
+		}
+	} //namespace
+
+	void CollectDescriptorMetadata()
+	{
+		//called every present; only the first call does anything (starts the collector thread).
+		if (gCollectorThreadStarted.load(std::memory_order_relaxed) || gCollectorThreadStarted.exchange(true, std::memory_order_acq_rel))
+			return;
+
+		HANDLE thread = CreateThread(nullptr, 0, DescriptorMetadataCollectorThread, nullptr, 0, nullptr);
+
+		if (thread)
+			CloseHandle(thread);
+	}
+
+	uint64_t GetReclaimedDescriptorMetadataCount()
+	{
+		return gReclaimedMetadataRecordCount.load(std::memory_order_relaxed);
+	}
+
 	RegistryStatistics GetStatistics()
 	{
 		RegistryStatistics statistics{};
@@ -2400,6 +3005,8 @@ namespace RenderPassResourceRegistry
 		}
 		statistics.descriptorMetadataCount =
 			gLiveDescriptorMetadataCount.load(std::memory_order_relaxed);
+		statistics.releasedDestroyedDescriptorHeapCount =
+			gReleasedDestroyedDescriptorHeapCount.load(std::memory_order_relaxed);
 		statistics.descriptorCount =
 			statistics.heapDescriptorCount + statistics.fallbackDescriptorCount;
 		{

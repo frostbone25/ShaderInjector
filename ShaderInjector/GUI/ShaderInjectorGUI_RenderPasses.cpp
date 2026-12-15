@@ -330,6 +330,18 @@ namespace ShaderInjectorGUI
 			   operation == RenderPass::PassOperation::TemporalHistory;
 	}
 
+	const char* TextureLayoutName(RenderPass::TextureLayout layout)
+	{
+		switch (layout)
+		{
+			case RenderPass::TextureLayout::ViewLocal:
+				return "View local (fixed resolution)";
+			case RenderPass::TextureLayout::SceneBuffer:
+			default:
+				return "Scene buffer (follows dynamic resolution)";
+		}
+	}
+
 	const char* DispatchModeName(RenderPass::DispatchMode mode)
 	{
 		switch (mode)
@@ -502,7 +514,7 @@ namespace ShaderInjectorGUI
 
 		if (resolution.mode == ShaderResource::ResolutionMode::DownscalePowerOfTwo)
 		{
-			const uint32_t factors[] = {1, 2, 4, 8, 16};
+			const uint32_t factors[] = {1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024};
 			const std::string preview = std::to_string(resolution.downscaleFactor) + "x";
 
 			if (PropertyWidgets::BeginCombo("Downscale", "##Factor", preview.c_str()))
@@ -1936,6 +1948,28 @@ namespace ShaderInjectorGUI
 				}
 			}
 		}
+
+		if (PropertyWidgets::BeginCombo("Texture Layout", "##RenderPassTextureLayout", TextureLayoutName(renderPass->textureLayout)))
+		{
+			const RenderPass::TextureLayout layouts[] = {
+				RenderPass::TextureLayout::SceneBuffer,
+				RenderPass::TextureLayout::ViewLocal,
+			};
+
+			for (RenderPass::TextureLayout layout : layouts)
+			{
+				if (ImGui::Selectable(TextureLayoutName(layout), renderPass->textureLayout == layout))
+					renderPass->textureLayout = layout;
+			}
+
+			ImGui::EndCombo();
+		}
+
+		if (ImGui::IsItemHovered())
+			ImGui::SetTooltip("Scene buffer: textures span Unreal's full-size scene buffer and dynamic resolution renders only the view\n"
+							  "rectangle inside them; the pass shades only that part (shaders map texels through ViewRectangle).\n"
+							  "View local: the whole texture maps to the view (texel / size is a view UV) and is written every frame;\n"
+							  "cost stays fixed while dynamic resolution moves.");
 
 		if (DrawResolutionPolicy("PassResolution", renderPass->resolution, "Apply to Runtime Textures"))
 		{

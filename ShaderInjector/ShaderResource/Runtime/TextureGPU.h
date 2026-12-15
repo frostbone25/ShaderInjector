@@ -21,5 +21,7 @@ namespace ShaderResourceRuntime
 		//the DDS file this texture was loaded from; a reload replaces the texture when it changes.
 		uint64_t fileTime = 0;
 		uint64_t fileSize = 0;
+		//VRAM of the texture as created (after any dimension cap), for the video-memory gauges.
+		uint64_t allocationBytes = 0;
 	};
 } //namespace ShaderResourceRuntime

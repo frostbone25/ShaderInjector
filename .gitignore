@@ -440,6 +440,8 @@ Tests/CrossVersionDiscovery/build/
 ShaderInjector/DirectionalLightShadows_BounceExperiment.hlsl
 /ShaderInjector/.codex
 /ShaderInjector/Validation/*
+!/ShaderInjector/Validation/ConsumerMipLimitTests.cpp
+!/ShaderInjector/Validation/ConsumerMipLimitTests.vcxproj
 #keep the async discovery regression sources alongside the implementation.
 !/ShaderInjector/Validation/DiscoveryTestPipeline.h
 !/ShaderInjector/Validation/ShaderAutomaticDiscoveryTests.cpp
@@ -457,3 +459,7 @@ ShaderInjector/DirectionalLightShadows_BounceExperiment.hlsl
 !/ShaderInjector/Validation/RenderPassPublicationTests.vcxproj
 !/ShaderInjector/Validation/AsyncPipelineCreationTests.cpp
 !/ShaderInjector/Validation/AsyncPipelineCreationTests.vcxproj
+/DeveloperDocs
+CLAUDE.md
+.mcp.json
+/Tools

@@ -82,6 +82,12 @@ namespace HookD3D12
 	//Known pipeline-state tracking.
 	void RegisterKnownPipelineStateLocked(ID3D12PipelineState* pipelineStateObject);
 	void UnregisterKnownPipelineStateLocked(ID3D12PipelineState* pipelineStateObject);
+	void ForgetUntrackedBoundPipelineStateLocked(ID3D12PipelineState* pipelineStateObject);
+	//forces the captured-shader index to rebuild on its next lookup (entries were cleared).
+	void InvalidateCapturedShaderLocationIndex();
+	//session totals for captured PSOs the game released: references dropped, and entries waiting to drop.
+	uint64_t GetReclaimedCapturedPipelineCount();
+	size_t GetReclaimingCapturedPipelineCount();
 	bool IsKnownPipelineStateLocked(ID3D12PipelineState* pipelineStateObject);
 	bool MarkUntrackedBoundPipelineStateLocked(ID3D12PipelineState* pipelineStateObject);
 
@@ -113,6 +119,11 @@ namespace HookD3D12
 	void RebindPipelineStateInfoPointerFields(PipelineStateInfo& info);
 	void ParsePipelineStream(const D3D12_PIPELINE_STATE_STREAM_DESC* desc, PipelineStateInfo& info);
 	void GatherD3D12PipelineInfo(IDXGISwapChain3* swapChain, ID3D12Device* device, ID3D12CommandQueue* commandQueue, D3D12PipelineInfo& pipelineInfo);
+
+	//overlay heap slots for injector textures drawn through ImGui (Present thread only). The generation
+	//changes whenever the heap is recreated, which invalidates every slot handed out before.
+	bool AllocateOverlayShaderResourceDescriptor(D3D12_CPU_DESCRIPTOR_HANDLE& outCpu, D3D12_GPU_DESCRIPTOR_HANDLE& outGpu);
+	uint64_t GetOverlayDescriptorHeapGeneration();
 
 	//Render-pass command-list hooks and their original function pointers.
 	bool IsInsideRenderPassInjection();
@@ -242,10 +253,20 @@ namespace HookD3D12
 	void SetRuntimeReady(bool ready);
 	ID3D12Device* GetCapturedDevice();
 
-	//Call the original stream-PSO creation path while building an injector-owned PSO.
+	//Create an injector-owned PSO through the device's own vtable, skipping game-PSO capture.
 	HRESULT CreatePipelineStateInternal(
 		ID3D12Device2* device,
 		const D3D12_PIPELINE_STATE_STREAM_DESC* description,
+		REFIID interfaceId,
+		void** pipelineState);
+	HRESULT CreateGraphicsPipelineStateInternal(
+		ID3D12Device* device,
+		const D3D12_GRAPHICS_PIPELINE_STATE_DESC* description,
+		REFIID interfaceId,
+		void** pipelineState);
+	HRESULT CreateComputePipelineStateInternal(
+		ID3D12Device* device,
+		const D3D12_COMPUTE_PIPELINE_STATE_DESC* description,
 		REFIID interfaceId,
 		void** pipelineState);
 
@@ -355,6 +376,30 @@ namespace HookD3D12
 	//Release captured resources and report whether the hook runtime is active.
 	extern void Release();
 	bool IsInitialized();
+
+	//sizes of the hook's long-lived registries, for session diagnostics. Returns false (and leaves the
+	//pipeline counts at zero) when gPipelineMutex is busy, so a diagnostics read never stalls a frame.
+	struct HookRuntimeCounts
+	{
+		bool pipelineCountsAvailable = false;
+		size_t graphicsPipelines = 0;
+		size_t streamPipelines = 0;
+		size_t computePipelines = 0;
+		size_t uncapturedPipelines = 0;
+		size_t pendingRebuilds = 0;
+		size_t loadedShaderTargets = 0;
+		size_t activeReplacementPipelines = 0;
+		size_t publishedOverrides = 0;
+		size_t retiredOverrideSnapshots = 0;
+		size_t commandListStates = 0;
+		size_t knownPipelineStates = 0;
+		size_t untrackedBoundPipelineStates = 0;
+		bool shaderTargetApplyPending = false;
+		bool overridesDirty = false;
+	};
+	bool GetHookRuntimeCounts(HookRuntimeCounts& outCounts);
+	size_t GetKnownPipelineStateCount();
+	size_t GetUntrackedBoundPipelineStateCount();
 
 	//Device and pipeline creation
 	//Hook_* forwards to Handle_*; Original_* stores the unhooked function pointer.

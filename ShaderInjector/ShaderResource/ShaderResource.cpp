@@ -152,7 +152,8 @@ namespace ShaderResource
 
 	bool IsValidDownscaleFactor(uint32_t downscaleFactor)
 	{
-		return downscaleFactor >= 1 && downscaleFactor <= 16 &&
+		//1024x lets hierarchical filters (the SSR guided pyramid below a downscaled trace) keep their coarsest levels resolution-relative.
+		return downscaleFactor >= 1 && downscaleFactor <= MaximumDownscaleFactor &&
 			   (downscaleFactor & (downscaleFactor - 1)) == 0;
 	}
 

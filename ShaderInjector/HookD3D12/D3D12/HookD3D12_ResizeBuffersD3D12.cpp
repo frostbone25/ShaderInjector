@@ -2,6 +2,7 @@
 #include "HookD3D12RuntimeState.h"
 #include "../HookD3D12.h"
 #include "GUI/ShaderInjectorGUI.h"
+#include "RenderPass/RenderPassRuntime.h"
 
 #include "imgui.h"
 #include "imgui_impl_dx12.h"
@@ -159,6 +160,8 @@ namespace HookD3D12
 		gOverlayRenderingDisabled = false;
 		NotifyOverlayResizeBuffersSucceeded();
 		InstallRTSSSwapChainCompatibility(pSwapChain);
+		//a new output size can change the game's scene-buffer size; relearn each anchor's full extent.
+		RenderPassRuntime::ResetAnchorExtents();
 
 		ShaderInjectorGUI::WriteToRuntimeLog("HookD3D12->Hook_ResizeBuffersD3D12: ResizeBuffers succeeded. Overlay recreation deferred until resize settles.");
 

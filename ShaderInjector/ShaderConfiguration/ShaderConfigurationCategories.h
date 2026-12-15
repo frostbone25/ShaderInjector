@@ -6,6 +6,14 @@
 
 namespace ShaderConfiguration
 {
+	bool UpdatePropertySourceMetadata(
+		const std::string& sourceText,
+		const PropertyDisk& property,
+		const std::string& tag,
+		const std::string& value,
+		std::string& outSourceText,
+		std::string& outError);
+
 	bool UpdatePropertyCategorySource(
 		const std::string& sourceText,
 		const PropertyDisk& property,

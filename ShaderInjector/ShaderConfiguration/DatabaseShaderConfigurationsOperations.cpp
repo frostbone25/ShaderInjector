@@ -113,6 +113,7 @@ namespace DatabaseShaderConfigurations
 			PreparedConfigurationOperation operation{};
 			operation.applying = true;
 			operation.document = std::move(document);
+			ShaderConfiguration::NormalizeEnumSelections(operation.document);
 			operation.progress = std::move(progress);
 			operation.applyResult.propertyCount = operation.document.properties.size();
 			std::map<std::string, bool> sourcePaths;
@@ -193,7 +194,9 @@ namespace DatabaseShaderConfigurations
 			}
 
 			operation.document.presetID = previousAppliedDocument.presetID;
+			operation.document.injectorDefaultPresetID = previousAppliedDocument.injectorDefaultPresetID;
 			operation.document.categories = previousAppliedDocument.categories;
+			operation.document.enumNames = std::move(previousAppliedDocument.enumNames);
 			for (const ShaderConfiguration::PropertyDisk& property : previousAppliedDocument.properties)
 			{
 				if (property.propertyType != ShaderConfiguration::PropertyType::Shader)
@@ -257,6 +260,8 @@ namespace DatabaseShaderConfigurations
 
 					return left.sourceOrder < right.sourceOrder;
 				});
+
+			ShaderConfiguration::NormalizeEnumSelections(operation.document);
 
 			const size_t sourceCount = shaderSourcePaths.size();
 			ReportPreparation(operation.progress, sourceCount, total, "Building compile configuration");
@@ -550,6 +555,10 @@ namespace DatabaseShaderConfigurations
 		if (preparedOperation.succeeded)
 		{
 			std::lock_guard<std::recursive_mutex> configurationLock(gConfigurationMutex);
+			//the injector default may have changed while the worker ran on an older copy of the document.
+			const std::string injectorDefaultPresetID = gDocument.injectorDefaultPresetID;
+			const bool injectorDefaultChanged = preparedOperation.document.injectorDefaultPresetID != injectorDefaultPresetID;
+			preparedOperation.document.injectorDefaultPresetID = injectorDefaultPresetID;
 			operationResult.previousConfiguration = gAppliedConfiguration;
 			gAppliedDocument = preparedOperation.document;
 			gAppliedConfiguration = std::move(preparedOperation.configuration);
@@ -567,6 +576,11 @@ namespace DatabaseShaderConfigurations
 
 			if (!preparedOperation.applying)
 				gDocument = preparedOperation.document;
+
+			//the worker's catalog write carried the old value; write the current one back.
+			std::string catalogError;
+			if (injectorDefaultChanged && !SaveCatalog(catalogError))
+				ShaderInjectorIO::WriteToLogFileWarning("DatabaseShaderConfigurations->ProcessCompletedOperation: " + catalogError);
 		}
 
 		return operationResult;

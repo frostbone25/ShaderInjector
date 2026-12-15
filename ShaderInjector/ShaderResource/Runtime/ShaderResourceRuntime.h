@@ -46,4 +46,8 @@ namespace ShaderResourceRuntime
 	void ReleaseResources();
 	void LogPerformanceStatistics();
 	PerformanceStatistics GetLastPerformanceStatistics();
+
+	//VRAM held by imported DDS textures (live and retired). Never blocks: returns the last value when the
+	//texture lock is busy.
+	uint64_t GetTextureVideoMemoryBytes();
 } //namespace ShaderResourceRuntime

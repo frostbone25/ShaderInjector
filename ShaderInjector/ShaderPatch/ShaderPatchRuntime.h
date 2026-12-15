@@ -60,8 +60,14 @@ namespace ShaderPatchRuntime
 	void NotifyPipelineCreated(ID3D12PipelineState* pipelineState);
 	//queue a bound pipeline ahead of the creation backlog; after a reload this re-patches it.
 	void NotifyPipelineBound(ID3D12PipelineState* pipelineState);
+	//the game released this pipeline: drop its queued jobs, processed mark and patched result (Present thread).
+	void ForgetPipeline(ID3D12PipelineState* pipelineState);
+	//true while the worker is patching this pipeline; the original must stay alive until it is done.
+	bool IsProcessingPipeline(ID3D12PipelineState* pipelineState);
 	//add patched pipelines without a Shader Target override; called while the override map is rebuilt.
 	void AppendPipelineOverrides(std::unordered_map<ID3D12PipelineState*, ID3D12PipelineState*>& overrides);
+	//start releasing results the override rebuild left out; called once it has published its maps.
+	void NotifyPipelineOverridesPublished();
 	void ReleaseRetiredResults();
 	//true when a loaded recipe adds textures, so new shader-visible heaps reserve room for their tables.
 	bool HasResourceRecipes();

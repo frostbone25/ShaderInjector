@@ -1,6 +1,7 @@
 #include "HookD3D12/AsyncPipelineCreation.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <unordered_map>
 #include <utility>
@@ -585,6 +586,52 @@ namespace HookD3D12::AsyncPipelineCreation
 			{
 				pipelineState.Reset();
 			});
+	}
+
+	void DiscardCompletedRequestsForOriginal(ID3D12PipelineState* originalPipelineState)
+	{
+		if (!originalPipelineState)
+			return;
+
+		//replacement keys start with "<pointer>:"; render-pass keys embed ":<pointer>:".
+		//same "%p" text as StringHelper::PointerToString, which built the keys.
+		char pointerText[32] = {};
+		std::snprintf(pointerText, sizeof(pointerText), "%p", static_cast<const void*>(originalPipelineState));
+		const std::string pointer = pointerText;
+		const std::string leading = pointer + ':';
+		const std::string embedded = ':' + pointer + ':';
+		std::vector<Microsoft::WRL::ComPtr<ID3D12PipelineState>> discarded;
+
+		{
+			std::lock_guard<std::mutex> ticketLock(gTicketMutex);
+
+			for (auto ticketIterator = gTickets.begin(); ticketIterator != gTickets.end();)
+			{
+				const std::string& key = ticketIterator->first;
+				const bool namesOriginal = key.compare(0, leading.size(), leading) == 0 || key.find(embedded) != std::string::npos;
+
+				if (!namesOriginal)
+				{
+					++ticketIterator;
+					continue;
+				}
+
+				const std::shared_ptr<Ticket> ticket = ticketIterator->second;
+				std::lock_guard<std::mutex> stateLock(ticket->mutex);
+
+				if (ticket->state == State::Pending)
+				{
+					++ticketIterator;
+					continue;
+				}
+
+				discarded.push_back(std::move(ticket->pipelineState));
+				ticketIterator = gTickets.erase(ticketIterator);
+			}
+		}
+
+		for (auto& pipelineState : discarded)
+			QueueReleaseOnWorker(std::move(pipelineState));
 	}
 
 	TicketResult Poll(const std::string& key)

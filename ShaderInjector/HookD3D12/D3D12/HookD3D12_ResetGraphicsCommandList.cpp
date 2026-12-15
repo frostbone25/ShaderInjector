@@ -62,7 +62,7 @@ namespace HookD3D12
 			commandListState.boundPipelineState.store(boundState, std::memory_order_release);
 
 			if (boundState != initialState)
-				RecordReplacementBinding(boundState, commandList);
+				RecordReplacementBinding(boundState, commandList, commandListState);
 
 			return resetCommandList(boundState);
 		}
@@ -70,9 +70,8 @@ namespace HookD3D12
 		{
 			std::lock_guard<std::mutex> lock(gPipelineMutex);
 
-			if (gPipelineStateOverridesDirty.load(std::memory_order_acquire))
-				RebuildPipelineStateOverrideMap();
-
+			//the override map is republished on the present thread (PublishPipelineStateOverridesIfDirty);
+			//rebuilding it here stalled every recording thread behind an O(all PSOs) walk.
 			if (!IsKnownPipelineStateLocked(initialState))
 			{
 				const bool newlyObservedPipelineState = MarkUntrackedBoundPipelineStateLocked(initialState);
@@ -96,7 +95,7 @@ namespace HookD3D12
 		commandListState.boundPipelineState.store(boundState, std::memory_order_release);
 
 		if (boundState != initialState)
-			RecordReplacementBinding(boundState, commandList);
+			RecordReplacementBinding(boundState, commandList, commandListState);
 
 		return resetCommandList(boundState);
 	}

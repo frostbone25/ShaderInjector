@@ -37,6 +37,29 @@ namespace RenderPass
 		}
 	}
 
+	uint32_t CurrentDownscaleFactor(const ShaderResource::ResolutionPolicyDisk& resolution)
+	{
+		if (resolution.mode != ShaderResource::ResolutionMode::DownscalePowerOfTwo || resolution.downscaleFactor == 0)
+			return 1;
+
+		return resolution.downscaleFactor;
+	}
+
+	bool ScaleGroupedDownscaleFactor(uint32_t requestedFactor, uint32_t referenceFactor, uint32_t targetFactor, uint32_t& outFactor)
+	{
+		referenceFactor = (std::max)(referenceFactor, 1u);
+		targetFactor = (std::max)(targetFactor, 1u);
+
+		uint64_t scaled = requestedFactor;
+		if (targetFactor >= referenceFactor)
+			scaled *= targetFactor / referenceFactor;
+		else
+			scaled = (std::max)(scaled / (referenceFactor / targetFactor), uint64_t{1});
+
+		outFactor = scaled > ShaderResource::MaximumDownscaleFactor ? 0u : static_cast<uint32_t>(scaled);
+		return ShaderResource::IsValidDownscaleFactor(outFactor);
+	}
+
 	bool ApplyConfigurationProperties(
 		const ShaderConfiguration::DocumentDisk& document,
 		std::vector<RenderPassDisk>& effectivePasses,
@@ -136,6 +159,9 @@ namespace RenderPass
 				return false;
 			}
 
+			//read the reference ratio before any target is rewritten.
+			const uint32_t referenceFactor = CurrentDownscaleFactor(targets.front()->resolution);
+
 			for (RenderPassDisk* pass : targets)
 			{
 				if (pass->type == RenderPassType::DownsampleUpsample)
@@ -150,20 +176,31 @@ namespace RenderPass
 					continue;
 				}
 
-				//ordinary resolution scaling retains its smaller allocation limit.
-				if (!ShaderResource::IsValidDownscaleFactor(static_cast<uint32_t>(factor)))
+				uint32_t passFactor = 0;
+				if (!ScaleGroupedDownscaleFactor(static_cast<uint32_t>(factor), referenceFactor, CurrentDownscaleFactor(pass->resolution), passFactor))
 				{
-					error = "Ordinary render pass downscale factors cannot exceed 16; chain factors can reach 1024.";
+					error = "Ordinary render pass downscale factors (after keeping each pass's ratio) cannot exceed " +
+							std::to_string(ShaderResource::MaximumDownscaleFactor) + ": " + pass->id;
 					return false;
 				}
 
-				pass->resolution.mode = ShaderResource::ResolutionMode::DownscalePowerOfTwo;
-				pass->resolution.downscaleFactor = static_cast<uint32_t>(factor);
 				for (RuntimeResourceDefinitionDisk& resource : pass->runtimeResources)
 				{
+					//downscaled resources keep their own ratio; others follow their pass as before.
+					uint32_t resourceFactor = passFactor;
+					if (resource.texture.resolution.mode == ShaderResource::ResolutionMode::DownscalePowerOfTwo &&
+						!ScaleGroupedDownscaleFactor(static_cast<uint32_t>(factor), referenceFactor, CurrentDownscaleFactor(resource.texture.resolution), resourceFactor))
+					{
+						error = "A runtime texture downscale factor (after keeping its ratio) is out of range: " + resource.id;
+						return false;
+					}
+
 					resource.texture.resolution.mode = ShaderResource::ResolutionMode::DownscalePowerOfTwo;
-					resource.texture.resolution.downscaleFactor = static_cast<uint32_t>(factor);
+					resource.texture.resolution.downscaleFactor = resourceFactor;
 				}
+
+				pass->resolution.mode = ShaderResource::ResolutionMode::DownscalePowerOfTwo;
+				pass->resolution.downscaleFactor = passFactor;
 			}
 		}
 

@@ -82,6 +82,7 @@ namespace PerformanceMetrics
 			"descriptorCopy",
 			"descriptorCopySimple",
 			"descriptorCopyRegistryHit",
+			"descriptorCopySkippedWhilePaused",
 			"mipPassAttempted",
 			"mipPassSucceeded",
 			"mipPassFailed",
@@ -115,6 +116,13 @@ namespace PerformanceMetrics
 			"shaderResourceTablesReused",
 			"shaderResourceTableDescriptorsReused",
 			"shaderResourceRootTableBindAvoided",
+			"setPipelineStateSlowPath",
+			"pipelineOverrideMapRebuild",
+			"replacementBindingRecorded",
+			"replacementBindingDeduplicated",
+			"frameHitch",
+			"renderPassFrameAdvanced",
+			"presentWithoutRenderPassWork",
 		};
 
 		//keep telemetry labels aligned when a new counter is added to the enum.
@@ -159,6 +167,13 @@ namespace PerformanceMetrics
 			"copyDescriptorBatchMetadata",
 			"shaderTargetsUI",
 			"shaderTargetPSOListUI",
+			"rebuildPipelineOverrideMap",
+			"applyShaderTargetPSOs",
+			"processPendingRebuilds",
+			"processRetiredPSOReleases",
+			"overlayRender",
+			"presentHookTotal",
+			"collectDescriptorMetadata",
 		};
 
 		static_assert(sizeof(names) / sizeof(names[0]) == timingCount);

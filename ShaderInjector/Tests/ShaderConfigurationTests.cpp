@@ -27,6 +27,7 @@ void SetConfigurationTestSaveFailure(bool shouldFail);
 namespace Globals
 {
 	bool gShaderInjectorAdvancedMode = false;
+	std::string gSelectedPreset = selectedPresetInjectorDefault;
 }
 
 namespace
@@ -208,6 +209,123 @@ namespace
 			std::string currentText;
 			Check(ShaderInjectorIO::ReadTextFile(ShaderInjectorIO::JoinPath(testDirectory, source.first), currentText) && currentText == source.second, "source remains byte-identical: " + source.first);
 		}
+	}
+
+	void CheckEnumConfiguration()
+	{
+		const std::string source =
+			"// [CONFIG CATEGORY]: Tonemapping\n"
+			"// [CONFIG ENUM]: tonemap\n"
+			"//#define ENUM_TONEMAP_FIRST\n"
+			"// [config enum]: tonemap\n"
+			"// [CONFIG CATEGORY]: Tonemapping\n"
+			"//#define ENUM_TONEMAP_SECOND\n"
+			"// [CONFIG CATEGORY]: Extra Settings\n"
+			"#define ENUM_TONEMAP_EXTRA false\n"
+			"#if defined(ENUM_TONEMAP_FIRST) != (EXPECTED_OPTION == 1)\n#error unexpected first option\n#endif\n"
+			"#if defined(ENUM_TONEMAP_SECOND) != (EXPECTED_OPTION == 2)\n#error unexpected second option\n#endif\n"
+			"#if ENUM_TONEMAP_EXTRA != (EXPECTED_OPTION == 3)\n#error unexpected value-based option\n#endif\n"
+			"float4 main() : SV_Target { return 0; }\n";
+
+		WriteFixture("EnumSelection.hlsl", source);
+		Check(DatabaseShaderConfigurations::ReloadProperties(), "discover tagged enum options");
+
+		auto& document = DatabaseShaderConfigurations::GetEditableDocument();
+		const auto optionsByType = ShaderConfiguration::CollectEnumOptions(document);
+		const auto tonemap = optionsByType.find("tonemap");
+		Check(tonemap != optionsByType.end() && tonemap->second.size() == 2, "both presence switches join the same enum");
+
+		if (tonemap == optionsByType.end() || tonemap->second.size() != 2)
+			return;
+
+		Check(tonemap->second.front()->valueType == "bool" && tonemap->second.front()->category == "Tonemapping" && tonemap->second.front()->description.empty(), "grouped options stay boolean and keep their category");
+
+		nlohmann::ordered_json oldCatalogProperty = *tonemap->second.back();
+		oldCatalogProperty["valueType"] = "enum";
+		oldCatalogProperty["value"] = "true";
+		const auto migratedOption = oldCatalogProperty.get<ShaderConfiguration::PropertyDisk>();
+		Check(migratedOption.valueType == "bool" && migratedOption.enumType == "tonemap" && migratedOption.value == "true", "old catalog enum type converts to bool and retains membership and selection");
+
+		std::string error;
+		Check(DatabaseShaderConfigurations::SetEnumName("tonemap", "Tonemap Type", error), "save a custom enum variable name");
+		ShaderConfiguration::SetEnumSelection(tonemap->second, "ENUM_TONEMAP_FIRST");
+		ShaderConfiguration::SetEnumSelection(tonemap->second, "ENUM_TONEMAP_SECOND");
+		Check(DatabaseShaderConfigurations::ApplyChanges().succeeded, "apply a new enum selection");
+
+		const std::string sourcePath = ShaderInjectorIO::JoinPath(testDirectory, "EnumSelection.hlsl");
+		const auto compileSelection = [&sourcePath](const std::string& profile, const std::string& expectedOption)
+		{
+			std::string outputPath = ShaderInjectorIO::JoinPath(testDirectory, "EnumSelection-" + profile + "-" + expectedOption + ".blob");
+			return ShaderInjectorIO::CompileSourceToDXILBlob(sourcePath, profile, "main", outputPath, ShaderInjectorIO::ShaderSignaturePacking::PrefixStable, {"EXPECTED_OPTION=" + expectedOption});
+		};
+
+		Check(compileSelection("ps_5_0", "2") && compileSelection("ps_6_0", "2"), "FXC and DXC see the selected option and no other");
+
+		Check(DatabaseShaderConfigurations::ReloadProperties(), "reload enum properties from source");
+		Check(compileSelection("ps_6_0", "2"), "saved enum choice survives reloading grouped booleans");
+
+		ShaderConfiguration::DocumentDisk savedCatalog;
+		Check(ShaderConfiguration::LoadJson(ShaderInjectorIO::GetShaderConfigurationsPath(), savedCatalog) && ShaderConfiguration::GetEnumName(savedCatalog, "tonemap") == "Tonemap Type", "custom enum name survives reload and catalog round trip");
+
+		//an older preset could have enabled multiple independent tonemap switches.
+		SetProperty("ENUM_TONEMAP_FIRST", "true");
+		Check(DatabaseShaderConfigurations::ApplyChanges().succeeded && compileSelection("ps_6_0", "1"), "conflicting values resolve to the first enabled option in source order");
+
+		const auto refreshedOptions = ShaderConfiguration::CollectEnumOptions(document);
+		ShaderConfiguration::SetEnumSelection(refreshedOptions.at("tonemap"), {});
+		Check(DatabaseShaderConfigurations::ApplyChanges().succeeded && compileSelection("ps_6_0", "0"), "the all-off choice disables every enum option");
+
+		std::string savedSource;
+		Check(ShaderInjectorIO::ReadTextFile(sourcePath, savedSource) && savedSource == source, "selecting an enum value leaves HLSL byte-identical");
+
+		const std::string extraPropertyID = "EnumSelection.hlsl::ENUM_TONEMAP_EXTRA::0";
+		bool valuesChanged = false;
+		Check(!DatabaseShaderConfigurations::SetPropertyEnumType(extraPropertyID, "unknown", valuesChanged, error), "membership only accepts known enum types");
+		Check(DatabaseShaderConfigurations::SetPropertyEnumType(extraPropertyID, "tonemap", valuesChanged, error) && !valuesChanged, "assign a value-based shader boolean to a discovered enum");
+		Check(DatabaseShaderConfigurations::ReloadProperties(), "reload a membership authored through the inspector backend");
+
+		const auto expandedOptions = ShaderConfiguration::CollectEnumOptions(document);
+		const auto expandedTonemap = expandedOptions.find("tonemap");
+		Check(expandedTonemap != expandedOptions.end() && expandedTonemap->second.size() == 3, "authored membership survives reload");
+
+		if (expandedTonemap == expandedOptions.end() || expandedTonemap->second.size() != 3)
+			return;
+
+		Check(expandedTonemap->second.back()->category == "Extra Settings", "enum membership preserves the property's category");
+		ShaderConfiguration::SetEnumSelection(expandedTonemap->second, "ENUM_TONEMAP_EXTRA");
+		Check(DatabaseShaderConfigurations::ApplyChanges().succeeded && compileSelection("ps_6_0", "3"), "value-based option compiles with presence options disabled");
+
+		Check(DatabaseShaderConfigurations::SetEnumName("other", "Other Type", error), "create an enum type before it has members");
+		failConfigurationSave = true;
+		const bool failedMove = !DatabaseShaderConfigurations::SetPropertyEnumType(extraPropertyID, "other", valuesChanged, error);
+		failConfigurationSave = false;
+		Check(failedMove && !valuesChanged, "failed catalog save rolls back membership");
+		Check(ShaderInjectorIO::ReadTextFile(sourcePath, savedSource) && savedSource.find("// [CONFIG ENUM]: tonemap\n#define ENUM_TONEMAP_EXTRA false") != std::string::npos, "failed catalog save restores the source tag");
+		Check(DatabaseShaderConfigurations::SetPropertyEnumType(extraPropertyID, "other", valuesChanged, error) && !valuesChanged, "move a member to an enum defined only in Configuration Setup");
+		Check(DatabaseShaderConfigurations::SetPropertyEnumType(extraPropertyID, "", valuesChanged, error) && !valuesChanged, "clear membership without changing the boolean");
+		Check(ShaderInjectorIO::ReadTextFile(sourcePath, savedSource) && savedSource == source, "clearing membership removes only the authored enum tag");
+
+		const auto optionsBeforeRename = ShaderConfiguration::CollectEnumOptions(document);
+		ShaderConfiguration::SetEnumSelection(optionsBeforeRename.at("tonemap"), "ENUM_TONEMAP_SECOND");
+		SetProperty("ENUM_TONEMAP_EXTRA", "false");
+		Check(DatabaseShaderConfigurations::ApplyChanges().succeeded, "save an active choice before renaming its enum");
+		Check(!DatabaseShaderConfigurations::RenameEnumType("tonemap", "other", error), "renaming rejects a collision with a configured type");
+
+		failConfigurationSave = true;
+		const bool failedRename = !DatabaseShaderConfigurations::RenameEnumType("tonemap", "new tonemap", error);
+		failConfigurationSave = false;
+		Check(failedRename && ShaderConfiguration::GetEnumName(document, "tonemap") == "Tonemap Type", "failed type rename preserves the previous dropdown name");
+		Check(ShaderInjectorIO::ReadTextFile(sourcePath, savedSource) && savedSource == source, "failed type rename restores every source tag");
+
+		Check(DatabaseShaderConfigurations::RenameEnumType("tonemap", "new tonemap", error), "rename a populated enum type");
+		Check(DatabaseShaderConfigurations::ReloadProperties(), "reload renamed enum metadata");
+		const auto renamedOptions = ShaderConfiguration::CollectEnumOptions(document);
+		const auto renamedTonemap = renamedOptions.find("new tonemap");
+		Check(renamedOptions.count("tonemap") == 0 && renamedTonemap != renamedOptions.end() && renamedTonemap->second.size() == 2, "rename updates every member without splitting the enum");
+		Check(ShaderConfiguration::GetEnumName(document, "new tonemap") == "Tonemap Type", "renaming a type carries its custom dropdown label");
+		Check(compileSelection("ps_6_0", "2"), "renaming a type preserves the active define");
+		Check(DatabaseShaderConfigurations::SetEnumName("new tonemap", "Tonemap Method", error), "rename the dropdown label independently");
+		Check(ShaderConfiguration::LoadJson(ShaderInjectorIO::GetShaderConfigurationsPath(), savedCatalog) && ShaderConfiguration::GetEnumName(savedCatalog, "new tonemap") == "Tonemap Method", "independent label rename persists in the catalog");
 	}
 
 	void CheckLegacyConfigurationMigration()
@@ -403,6 +521,9 @@ void SetConfigurationTestSaveFailure(bool shouldFail)
 //only application paths and logging are replaced; parsing, persistence, file IO, and both compilers are production code.
 namespace ShaderInjectorIO
 {
+	//preset selection persists to ShaderInjector.ini; the tests never touch the real settings file.
+	bool WriteInjectorSelectedPreset(const std::string&) { return true; }
+
 	ProcessResult RunProcess(const std::string&, const std::vector<std::string>&, const std::string&)
 	{
 		throw std::logic_error("shader configuration tests compile through the compiler DLLs");
@@ -429,6 +550,7 @@ namespace ShaderInjectorIO
 
 		return JoinPath(GetShaderConfigurationDirectory(), "Properties.json");
 	}
+	std::string GetToolsDirectory() { return compilerDirectory; }
 	std::string GetToolPathDXCompiler() { return JoinPath(compilerDirectory, "dxcompiler.dll"); }
 	std::string GetToolPathDXC() { return JoinPath(compilerDirectory, "dxc.exe"); }
 	void WriteToLogFile(const std::string& message) { std::cout << message << '\n'; }
@@ -466,6 +588,7 @@ int main()
 	CheckConfigurationOperationProgress();
 	Check(RunShaderConfigurationExpansionTests(testDirectory), "expanded presets, categories, and render-pass properties");
 	Check(RunShaderSourceDependenciesTests(testDirectory), "transitive shader source dependency fingerprints");
+	CheckEnumConfiguration();
 	Check(RunShaderConfigurationUITests(), "configuration UI stacks, selection, and layout");
 
 	if (failureCount != 0)

@@ -18,6 +18,9 @@ namespace ShaderInjectorIO
 	static const char* const settingsSectionRenderDoc = "RenderDoc";
 	static const char* const settingsSectionLogging = "Logging";
 	static const char* const settingsSectionShaderDiscovery = "ShaderDiscovery";
+	static const char* const settingsSectionShaderResources = "ShaderResources";
+	static const char* const settingsSectionShaderConfiguration = "ShaderConfiguration";
+	static const char* const settingsSectionDebugViews = "DebugViews";
 
 	static const char* const settingsNameOpenMenuKey = "OpenMenuKey";
 	static const char* const settingsNameToggleInjectorKey = "ToggleInjectorKey";
@@ -44,6 +47,7 @@ namespace ShaderInjectorIO
 	static const char* const settingsNameVerboseLog = "VerboseLog";
 	static const char* const settingsNameLogModifiedShaderNames = "LogModifiedShaderNames";
 	static const char* const settingsNamePerformanceTelemetry = "PerformanceTelemetry";
+	static const char* const settingsNameDebugBridge = "DebugBridge";
 
 	static const char* const settingsNameMode = "Mode";
 	static const char* const settingsNameWorkerThreads = "WorkerThreads";
@@ -53,6 +57,8 @@ namespace ShaderInjectorIO
 	static const char* const settingsNameQueuedShaderLimit = "QueuedShaderLimit";
 	static const char* const settingsNameMinimumSimilarityScore = "MinimumSimilarityScore";
 	static const char* const settingsNameSimilarityAmbiguityMargin = "SimilarityAmbiguityMargin";
+	static const char* const settingsNameMaximumTextureDimension = "MaximumTextureDimension";
+	static const char* const settingsNameSelectedPreset = "SelectedPreset";
 
 	template <typename ValueType>
 	ValueType ReadIniValueOrDefault(
@@ -62,9 +68,17 @@ namespace ShaderInjectorIO
 		const ValueType& defaultValue)
 	{
 		//missing or malformed keys keep the caller's current default instead of blocking startup.
+		//look up without operator[]: it inserts an empty field, and an empty field converts to 0/false
+		//instead of throwing, so every newly added key silently read as 0.
+		const auto section = iniFile.find(sectionName);
+		if (section == iniFile.end())
+			return defaultValue;
+		const auto field = section->second.find(keyName);
+		if (field == section->second.end())
+			return defaultValue;
 		try
 		{
-			return iniFile[sectionName][keyName].as<ValueType>();
+			return field->second.template as<ValueType>();
 		}
 		catch (...)
 		{
@@ -124,11 +138,14 @@ namespace ShaderInjectorIO
 		injectorSettingsINI[settingsSectionRenderDoc][settingsNameEnabled] = Globals::gRenderDocIntegrationEnabled;
 		injectorSettingsINI[settingsSectionRenderDoc][settingsNameAutoAttach] = Globals::gRenderDocAutoAttachEnabled;
 
+		injectorSettingsINI[settingsSectionDebugViews][settingsNameEnabled] = Globals::gDebugViewsEnabled.load(std::memory_order_acquire);
+
 		//logging preferences share a section so one save keeps their behavior in sync.
 		injectorSettingsINI[settingsSectionLogging][settingsNameDisableLogs] = Globals::gDisableLogs;
 		injectorSettingsINI[settingsSectionLogging][settingsNameVerboseLog] = Globals::gVerboseLog;
 		injectorSettingsINI[settingsSectionLogging][settingsNameLogModifiedShaderNames] = Globals::gLogModifiedShaderNames;
 		injectorSettingsINI[settingsSectionLogging][settingsNamePerformanceTelemetry] = Globals::gPerformanceTelemetryEnabled;
+		injectorSettingsINI[settingsSectionLogging][settingsNameDebugBridge] = Globals::gDebugBridgeEnabled;
 
 		//save discovery limits and confidence thresholds alongside its worker settings.
 		injectorSettingsINI[settingsSectionShaderDiscovery][settingsNameMode] = static_cast<int>(Globals::gShaderDiscoveryMode);
@@ -139,6 +156,13 @@ namespace ShaderInjectorIO
 		injectorSettingsINI[settingsSectionShaderDiscovery][settingsNameQueuedShaderLimit] = Globals::gShaderDiscoveryQueuedShaderLimit;
 		injectorSettingsINI[settingsSectionShaderDiscovery][settingsNameMinimumSimilarityScore] = Globals::gShaderDiscoveryMinimumSimilarityScore;
 		injectorSettingsINI[settingsSectionShaderDiscovery][settingsNameSimilarityAmbiguityMargin] = Globals::gShaderDiscoverySimilarityAmbiguityMargin;
+
+		injectorSettingsINI[settingsSectionShaderResources][settingsNameMaximumTextureDimension] = static_cast<int>(Globals::gShaderResourceMaximumTextureDimension);
+
+		//an unresolved legacy value (no key yet) is written as the injector default only for fresh files;
+		//existing files keep their missing key until startup resolves the catalog's active preset.
+		if (!Globals::gSelectedPreset.empty())
+			injectorSettingsINI[settingsSectionShaderConfiguration][settingsNameSelectedPreset] = Globals::gSelectedPreset;
 	}
 
 	bool ReadInjectorSettings()
@@ -169,12 +193,14 @@ namespace ShaderInjectorIO
 			//read capture integration settings as a pair.
 			const bool renderDocIntegrationEnabled = ReadIniValueOrDefault(injectorSettingsINI, settingsSectionRenderDoc, settingsNameEnabled, Globals::gRenderDocIntegrationEnabled);
 			const bool renderDocAutoAttachEnabled = ReadIniValueOrDefault(injectorSettingsINI, settingsSectionRenderDoc, settingsNameAutoAttach, Globals::gRenderDocAutoAttachEnabled);
+			const bool debugViewsEnabled = ReadIniValueOrDefault(injectorSettingsINI, settingsSectionDebugViews, settingsNameEnabled, Globals::gDebugViewsEnabled.load(std::memory_order_acquire));
 
 			//keep log controls together because they share one INI section.
 			const bool disableLogs = ReadIniValueOrDefault(injectorSettingsINI, settingsSectionLogging, settingsNameDisableLogs, Globals::gDisableLogs);
 			const bool verboseLog = ReadIniValueOrDefault(injectorSettingsINI, settingsSectionLogging, settingsNameVerboseLog, Globals::gVerboseLog);
 			const bool logModifiedShaderNames = ReadIniValueOrDefault(injectorSettingsINI, settingsSectionLogging, settingsNameLogModifiedShaderNames, Globals::gLogModifiedShaderNames);
 			const bool performanceTelemetryEnabled = ReadIniValueOrDefault(injectorSettingsINI, settingsSectionLogging, settingsNamePerformanceTelemetry, Globals::gPerformanceTelemetryEnabled);
+			const bool debugBridgeEnabled = ReadIniValueOrDefault(injectorSettingsINI, settingsSectionLogging, settingsNameDebugBridge, Globals::gDebugBridgeEnabled);
 
 			//read worker limits and match thresholds as one discovery configuration.
 			const int shaderDiscoveryMode = ReadIniValueOrDefault(injectorSettingsINI, settingsSectionShaderDiscovery, settingsNameMode, static_cast<int>(Globals::gShaderDiscoveryMode));
@@ -185,6 +211,9 @@ namespace ShaderInjectorIO
 			const int shaderDiscoveryQueuedShaderLimit = ReadIniValueOrDefault(injectorSettingsINI, settingsSectionShaderDiscovery, settingsNameQueuedShaderLimit, Globals::gShaderDiscoveryQueuedShaderLimit);
 			const double shaderDiscoveryMinimumSimilarityScore = ReadIniValueOrDefault(injectorSettingsINI, settingsSectionShaderDiscovery, settingsNameMinimumSimilarityScore, Globals::gShaderDiscoveryMinimumSimilarityScore);
 			const double shaderDiscoverySimilarityAmbiguityMargin = ReadIniValueOrDefault(injectorSettingsINI, settingsSectionShaderDiscovery, settingsNameSimilarityAmbiguityMargin, Globals::gShaderDiscoverySimilarityAmbiguityMargin);
+			const int shaderResourceMaximumTextureDimension = ReadIniValueOrDefault(injectorSettingsINI, settingsSectionShaderResources, settingsNameMaximumTextureDimension, static_cast<int>(Globals::gShaderResourceMaximumTextureDimension));
+			//empty marks a file written before this key existed (see Globals::gSelectedPreset).
+			const std::string selectedPreset = StringHelper::TrimWhitespace(ReadIniValueOrDefault(injectorSettingsINI, settingsSectionShaderConfiguration, settingsNameSelectedPreset, std::string()));
 
 			//load the six shader stages from the compiler section.
 			const int vertexShaderModel = ReadIniValueOrDefault(injectorSettingsINI, settingsSectionShaderCompiler, settingsNameVertexShaderModel, static_cast<int>(Globals::gVertexShaderModel));
@@ -211,10 +240,12 @@ namespace ShaderInjectorIO
 			//apply the remaining groups after all of their values have been read.
 			Globals::gRenderDocIntegrationEnabled = renderDocIntegrationEnabled;
 			Globals::gRenderDocAutoAttachEnabled = renderDocAutoAttachEnabled;
+			Globals::gDebugViewsEnabled.store(debugViewsEnabled, std::memory_order_release);
 			Globals::gDisableLogs = disableLogs;
 			Globals::gVerboseLog = verboseLog;
 			Globals::gLogModifiedShaderNames = logModifiedShaderNames;
 			Globals::gPerformanceTelemetryEnabled = performanceTelemetryEnabled;
+			Globals::gDebugBridgeEnabled = debugBridgeEnabled;
 			Globals::gShaderDiscoveryMode = static_cast<Globals::ShaderDiscoveryMode>((std::clamp)(shaderDiscoveryMode, 0, 1));
 			Globals::gShaderDiscoveryWorkerThreads = (std::clamp)(shaderDiscoveryWorkerThreads, 0, 64);
 			Globals::gShaderDiscoveryWorkerThreadPriority = (std::clamp)(shaderDiscoveryWorkerThreadPriority, THREAD_PRIORITY_LOWEST, THREAD_PRIORITY_HIGHEST);
@@ -223,6 +254,9 @@ namespace ShaderInjectorIO
 			Globals::gShaderDiscoveryQueuedShaderLimit = (std::clamp)(shaderDiscoveryQueuedShaderLimit, 1024, 65536);
 			Globals::gShaderDiscoveryMinimumSimilarityScore = (std::clamp)(shaderDiscoveryMinimumSimilarityScore, 0.0, 1.0);
 			Globals::gShaderDiscoverySimilarityAmbiguityMargin = (std::clamp)(shaderDiscoverySimilarityAmbiguityMargin, 0.0, 1.0);
+			//0 disables the cap; anything else is at least 256 so a typo cannot reduce every texture to mush.
+			Globals::gShaderResourceMaximumTextureDimension = shaderResourceMaximumTextureDimension <= 0 ? 0u : static_cast<uint32_t>((std::clamp)(shaderResourceMaximumTextureDimension, 256, 16384));
+			Globals::gSelectedPreset = selectedPreset;
 			Globals::gAutoDetectShaderModels = autoDetectShaderModels;
 			Globals::gVertexShaderModel = StringHelper::ShaderModelFromValue(vertexShaderModel, Globals::gVertexShaderModel);
 			Globals::gHullShaderModel = StringHelper::ShaderModelFromValue(hullShaderModel, Globals::gHullShaderModel);
@@ -242,6 +276,8 @@ namespace ShaderInjectorIO
 				" verboseLog=" + std::to_string(Globals::gVerboseLog) +
 				" logModifiedShaderNames=" + std::to_string(Globals::gLogModifiedShaderNames) +
 				" performanceTelemetry=" + std::to_string(Globals::gPerformanceTelemetryEnabled) +
+				" debugBridge=" + std::to_string(Globals::gDebugBridgeEnabled) +
+				" debugViews=" + std::to_string(Globals::gDebugViewsEnabled.load(std::memory_order_acquire)) +
 				" discoveryMode=" + std::to_string(static_cast<int>(Globals::gShaderDiscoveryMode)) +
 				" discoveryWorkerThreads=" + std::to_string(Globals::gShaderDiscoveryWorkerThreads) +
 				" discoveryWorkerThreadPriority=" + std::to_string(Globals::gShaderDiscoveryWorkerThreadPriority) +
@@ -250,6 +286,8 @@ namespace ShaderInjectorIO
 				" discoveryQueuedShaderLimit=" + std::to_string(Globals::gShaderDiscoveryQueuedShaderLimit) +
 				" discoveryMinimumSimilarityScore=" + std::to_string(Globals::gShaderDiscoveryMinimumSimilarityScore) +
 				" discoverySimilarityAmbiguityMargin=" + std::to_string(Globals::gShaderDiscoverySimilarityAmbiguityMargin) +
+				" shaderResourceMaximumTextureDimension=" + std::to_string(Globals::gShaderResourceMaximumTextureDimension) +
+				" selectedPreset=" + (Globals::gSelectedPreset.empty() ? std::string("(unset)") : Globals::gSelectedPreset) +
 				" autoDetectShaderModels=" + std::to_string(Globals::gAutoDetectShaderModels) +
 				" vertexShaderProfile=" + StringHelper::ShaderProfileForType(ShaderTarget::VertexShader) +
 				" hullShaderProfile=" + StringHelper::ShaderProfileForType(ShaderTarget::HullShader) +
@@ -393,6 +431,39 @@ namespace ShaderInjectorIO
 		catch (...)
 		{
 			WriteToLogFileError("ShaderInjectorIO->WriteInjectorMenuScale: failed to update injector settings");
+			return false;
+		}
+	}
+
+	bool WriteInjectorSelectedPreset(const std::string& selectedPreset)
+	{
+		const std::string injectorSettingsPath = GetInjectorSettingsPath();
+
+		try
+		{
+			ini::IniFile injectorSettingsINI;
+
+			//save only the preset so a selection never rewrites settings the user has not saved.
+			if (FileExists(injectorSettingsPath))
+				injectorSettingsINI.load(injectorSettingsPath);
+
+			injectorSettingsINI[settingsSectionShaderConfiguration][settingsNameSelectedPreset] = selectedPreset;
+
+			std::ostringstream encodedSettings;
+			injectorSettingsINI.encode(encodedSettings);
+
+			if (!WriteTextFile(injectorSettingsPath, encodedSettings.str()))
+			{
+				WriteToLogFileError("ShaderInjectorIO->WriteInjectorSelectedPreset: failed to write injector settings: " + injectorSettingsPath);
+				return false;
+			}
+
+			WriteToLogFile("ShaderInjectorIO->WriteInjectorSelectedPreset: saved selectedPreset=" + selectedPreset);
+			return true;
+		}
+		catch (...)
+		{
+			WriteToLogFileError("ShaderInjectorIO->WriteInjectorSelectedPreset: failed to update injector settings");
 			return false;
 		}
 	}

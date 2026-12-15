@@ -13,10 +13,17 @@ namespace RenderPassGPUProfiler
 	class ScopedExecutionSample
 	{
 		ID3D12GraphicsCommandList* previousCommandList = nullptr;
+		ID3D12GraphicsCommandList* sampledCommandList = nullptr;
+		//the whole injection boundary (all passes, barriers, heap switches and the state restore), so it can be
+		//compared with the sum of its passes to expose overhead between them.
+		GPUTimingToken boundaryToken;
 
 	public:
 		ScopedExecutionSample(ID3D12GraphicsCommandList* commandList, const std::string& modifiedShaderID, bool afterBoundary = false);
 		~ScopedExecutionSample();
+
+		//start the whole-boundary timer; called after construction because BeginTiming takes the profiler lock.
+		void BeginBoundary(const std::string& modifiedShaderID, bool afterBoundary);
 
 		ScopedExecutionSample(const ScopedExecutionSample&) = delete;
 		ScopedExecutionSample& operator=(const ScopedExecutionSample&) = delete;
@@ -38,6 +45,9 @@ namespace RenderPassGPUProfiler
 	//replacement setup is not a draw; time the actual original draw/dispatch separately.
 	void BeginOriginalDraw(ID3D12GraphicsCommandList* commandList, const std::string& modifiedShaderID);
 	void EndOriginalDraw(ID3D12GraphicsCommandList* commandList);
+	//time a shader-target draw/dispatch that has no render-pass graph around it (every replacement shader that
+	//only swaps the game's shader). sampled one in executionSampleInterval per target; EndOriginalDraw closes it.
+	void BeginStandaloneTargetDraw(ID3D12GraphicsCommandList* commandList, const std::string& shaderTargetName);
 
 	bool HasRecordedCommandListWork();
 	void ResetCommandList(ID3D12GraphicsCommandList* commandList);

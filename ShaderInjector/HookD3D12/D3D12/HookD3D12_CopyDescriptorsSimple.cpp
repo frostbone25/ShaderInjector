@@ -28,6 +28,14 @@ namespace HookD3D12
 		if (!trackMetadata && !trackMirrors)
 			return;
 
+		//injector disabled: per-draw table copies into the game's shader-visible heaps are not needed until it is re-enabled.
+		if (heapType == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV && RenderPassResourceRegistry::IsShaderVisibleDescriptorTrackingPaused() &&
+			RenderPassResourceRegistry::SkipPausedShaderVisibleCopy(1, &destinationStart, &descriptorCount, DescriptorIncrementSize(device, heapType)))
+		{
+			PerformanceMetrics::Increment(PerformanceMetrics::Counter::DescriptorCopySkippedWhilePaused);
+			return;
+		}
+
 		PerformanceMetrics::Increment(PerformanceMetrics::Counter::DescriptorCopySimple);
 		PerformanceMetrics::ScopedTimer descriptorCopyTimer(PerformanceMetrics::Timing::DescriptorCopySimplePropagation, 256);
 

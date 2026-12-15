@@ -193,6 +193,7 @@
     <ClInclude Include="Enum\RenderPassPassOperation.h" />
     <ClInclude Include="Enum\RenderPassDispatchMode.h" />
     <ClInclude Include="Enum\RenderPassViewportMode.h" />
+    <ClInclude Include="Enum\RenderPassTextureLayout.h" />
     <ClInclude Include="Enum\RenderPassResourceAccess.h" />
     <ClInclude Include="Enum\RenderPassGameResourceViewType.h" />
     <ClInclude Include="Enum\RenderPassEventType.h" />
@@ -268,6 +269,15 @@
     <ClInclude Include="ModifiedShader\ModifiedShaderCreation.h" />
     <ClInclude Include="ModifiedShader\ModifiedShaderRecapture.h" />
     <ClInclude Include="Performance\PerformanceMetrics.h" />
+    <ClInclude Include="Performance\SessionDiagnostics.h" />
+    <ClInclude Include="DebugView\DebugTextureCapture.h" />
+    <ClInclude Include="DebugView\DebugTextureSelection.h" />
+    <ClInclude Include="DebugView\DebugTexturePreviewInfo.h" />
+    <ClInclude Include="DebugView\DebugTextureOutputOption.h" />
+    <ClInclude Include="Enum\DebugTextureSourceKind.h" />
+    <ClInclude Include="Enum\DebugTextureChannelView.h" />
+    <ClInclude Include="Performance\VideoMemoryMonitor.h" />
+    <ClInclude Include="DebugBridge\DebugBridge.h" />
     <ClInclude Include="Performance\PerformanceSnapshot.h" />
     <ClInclude Include="Performance\PassTimingSnapshot.h" />
     <ClInclude Include="Performance\GPUPerformanceSnapshot.h" />
@@ -321,6 +331,8 @@
     <ClInclude Include="RenderPass\Runtime\RequiredGameInput.h" />
     <ClInclude Include="RenderPass\Runtime\ModifiedShaderExecutionPlan.h" />
     <ClInclude Include="RenderPass\Runtime\RuntimeCounters.h" />
+    <ClInclude Include="RenderPass\Runtime\AnchorExtentRecord.h" />
+    <ClInclude Include="RenderPass\ActiveViewRegion.h" />
     <ClInclude Include="RenderPass\Runtime\RenderPassConfigurationSnapshot.h" />
     <ClInclude Include="RenderPass\Runtime\DescriptorHeapState.h" />
     <ClInclude Include="RenderPass\Runtime\RootBindingState.h" />
@@ -610,6 +622,11 @@
     <ClCompile Include="ModifiedShader\ModifiedShaderCreation.cpp" />
     <ClCompile Include="ModifiedShader\ModifiedShaderRecapture.cpp" />
     <ClCompile Include="Performance\PerformanceMetrics.cpp" />
+    <ClCompile Include="Performance\SessionDiagnostics.cpp" />
+    <ClCompile Include="DebugView\DebugTextureCapture.cpp" />
+    <ClCompile Include="GUI\ShaderInjectorGUI_Debug.cpp" />
+    <ClCompile Include="Performance\VideoMemoryMonitor.cpp" />
+    <ClCompile Include="DebugBridge\DebugBridge.cpp" />
     <ClCompile Include="GUI\ShaderInjectorGUI_PerformanceMetrics.cpp" />
     <ClCompile Include="Performance\RenderPassGPUProfiler.cpp" />
     <ClCompile Include="RenderDoc\RenderDocIntegration.cpp" />

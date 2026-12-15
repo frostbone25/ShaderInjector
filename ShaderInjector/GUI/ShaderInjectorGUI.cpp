@@ -21,6 +21,7 @@
 #include "RenderPass/DatabaseRenderPasses.h"
 #include "ShaderConfiguration/DatabaseShaderConfigurations.h"
 #include "ModifiedShader/ModifiedShaderCreation.h"
+#include "DebugView/DebugTextureCapture.h"
 #include "RenderDoc/RenderDocIntegration.h"
 #include "RenderPass/RenderPassRuntime.h"
 #include "ShaderDiscovery/ShaderAutomaticDiscovery.h"
@@ -142,6 +143,19 @@ namespace ShaderInjectorGUI
 
 					ImGui::SeparatorText("Performance Telemetry");
 					PropertyWidgets::Checkbox("Enabled", "##PerformanceTelemetryEnabled", &Globals::gPerformanceTelemetryEnabled);
+
+					ImGui::SeparatorText("Debug Views");
+					bool debugViewsEnabled = Globals::gDebugViewsEnabled.load(std::memory_order_acquire);
+					if (PropertyWidgets::Checkbox("Enabled", "##DebugViewsEnabled", &debugViewsEnabled))
+					{
+						Globals::gDebugViewsEnabled.store(debugViewsEnabled, std::memory_order_release);
+
+						//turning it off stops capture hooks and closes the fullscreen preview.
+						if (!debugViewsEnabled)
+							DebugTextureCapture::Disable();
+					}
+					if (ImGui::IsItemHovered())
+						ImGui::SetTooltip("Shows the Debug Views texture preview. Render targets the game created while this was off may not resolve until it recreates them; enable it and Save Settings to have it from startup.");
 					ImGui::Spacing();
 				}
 
@@ -220,6 +234,7 @@ namespace ShaderInjectorGUI
 		DrawRenderPasses();
 		DrawShaderCompilerSettings();
 		DrawShaderInspector();
+		DrawDebug();
 		DrawPerformanceMetrics();
 		DrawRenderDoc();
 	}

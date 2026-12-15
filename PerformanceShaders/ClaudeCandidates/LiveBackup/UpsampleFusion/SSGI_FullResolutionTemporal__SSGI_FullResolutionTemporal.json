@@ -1,0 +1,266 @@
+{
+    "format": "ShaderInjector.RenderPass",
+    "schemaVersion": 12,
+    "id": "RenderPass_136",
+    "name": "SSGI_FullResolutionTemporal",
+    "enabled": true,
+    "type": "Custom",
+    "executionMode": "Compute",
+    "operation": "Custom",
+    "event": {
+        "type": "RenderPass",
+        "id": "RenderPass_97"
+    },
+    "timing": "Before",
+    "resolution": {
+        "mode": "Inherit",
+        "downscaleFactor": 1,
+        "width": 0,
+        "height": 0
+    },
+    "dispatch": {
+        "mode": "ScaleByResolution",
+        "threadGroupSizeX": 8,
+        "threadGroupSizeY": 8,
+        "threadGroupSizeZ": 1,
+        "explicitGroupCountX": 0,
+        "explicitGroupCountY": 0,
+        "explicitGroupCountZ": 0
+    },
+    "viewport": {
+        "mode": "InheritOriginal",
+        "width": 0,
+        "height": 0
+    },
+    "textureLayout": "SceneBuffer",
+    "inputs": [
+        {
+            "resourceId": "RenderPass_96:SHColor0",
+            "hlslName": "currentSHColor0",
+            "origin": "Runtime",
+            "access": "ShaderResource",
+            "gameResourceViewType": "UnorderedAccess",
+            "temporalView": "Current",
+            "shaderRegister": 0,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        },
+        {
+            "resourceId": "RenderPass_96:SHColor1",
+            "hlslName": "currentSHColor1",
+            "origin": "Runtime",
+            "access": "ShaderResource",
+            "gameResourceViewType": "UnorderedAccess",
+            "temporalView": "Current",
+            "shaderRegister": 1,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        },
+        {
+            "resourceId": "RenderPass_136:SHColor0",
+            "hlslName": "previousSHColor0",
+            "origin": "Runtime",
+            "access": "ShaderResource",
+            "gameResourceViewType": "UnorderedAccess",
+            "temporalView": "Previous",
+            "shaderRegister": 16,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        },
+        {
+            "resourceId": "RenderPass_136:SHColor1",
+            "hlslName": "previousSHColor1",
+            "origin": "Runtime",
+            "access": "ShaderResource",
+            "gameResourceViewType": "UnorderedAccess",
+            "temporalView": "Previous",
+            "shaderRegister": 17,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        },
+        {
+            "resourceId": "RenderPass_136:Metadata",
+            "hlslName": "previousMetadata",
+            "origin": "Runtime",
+            "access": "ShaderResource",
+            "gameResourceViewType": "UnorderedAccess",
+            "temporalView": "Previous",
+            "shaderRegister": 22,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        },
+        {
+            "resourceId": "RenderPass_79:MipChain",
+            "hlslName": "currentDepthNormal",
+            "origin": "Runtime",
+            "access": "ShaderResource",
+            "gameResourceViewType": "UnorderedAccess",
+            "temporalView": "Current",
+            "shaderRegister": 23,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": true
+        },
+        {
+            "resourceId": "RenderPass_137:MipChain",
+            "hlslName": "reprojectionVelocityTexture",
+            "origin": "Runtime",
+            "access": "ShaderResource",
+            "gameResourceViewType": "UnorderedAccess",
+            "temporalView": "Current",
+            "shaderRegister": 24,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": true
+        },
+        {
+            "resourceId": "RenderPass_84:ViewHistory",
+            "hlslName": "previousViewHistory",
+            "origin": "Runtime",
+            "access": "ShaderResource",
+            "gameResourceViewType": "UnorderedAccess",
+            "temporalView": "Previous",
+            "shaderRegister": 25,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": true
+        }
+    ],
+    "outputs": [
+        {
+            "resourceId": "RenderPass_136:SHColor0",
+            "hlslName": "outSHColor0",
+            "origin": "Runtime",
+            "access": "UnorderedAccess",
+            "gameResourceViewType": "UnorderedAccess",
+            "temporalView": "Current",
+            "shaderRegister": 0,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        },
+        {
+            "resourceId": "RenderPass_136:SHColor1",
+            "hlslName": "outSHColor1",
+            "origin": "Runtime",
+            "access": "UnorderedAccess",
+            "gameResourceViewType": "UnorderedAccess",
+            "temporalView": "Current",
+            "shaderRegister": 1,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        },
+        {
+            "resourceId": "RenderPass_136:Metadata",
+            "hlslName": "outMetadata",
+            "origin": "Runtime",
+            "access": "UnorderedAccess",
+            "gameResourceViewType": "UnorderedAccess",
+            "temporalView": "Current",
+            "shaderRegister": 2,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        }
+    ],
+    "runtimeResources": [
+        {
+            "id": "RenderPass_136:SHColor0",
+            "name": "SSGI Full Resolution Temporal SHColor0",
+            "reuseFromResourceId": "",
+            "texture": {
+                "dimension": "Texture2D",
+                "format": 10,
+                "resolution": {
+                    "mode": "Inherit",
+                    "downscaleFactor": 1,
+                    "width": 0,
+                    "height": 0
+                },
+                "depth": 1,
+                "arraySize": 1,
+                "mipLevels": 1,
+                "sampleCount": 1,
+                "lifetime": "History",
+                "matchReferenceTexture": false,
+                "allowRenderTarget": false,
+                "allowUnorderedAccess": true
+            }
+        },
+        {
+            "id": "RenderPass_136:SHColor1",
+            "name": "SSGI Full Resolution Temporal SHColor1",
+            "reuseFromResourceId": "",
+            "texture": {
+                "dimension": "Texture2D",
+                "format": 10,
+                "resolution": {
+                    "mode": "Inherit",
+                    "downscaleFactor": 1,
+                    "width": 0,
+                    "height": 0
+                },
+                "depth": 1,
+                "arraySize": 1,
+                "mipLevels": 1,
+                "sampleCount": 1,
+                "lifetime": "History",
+                "matchReferenceTexture": false,
+                "allowRenderTarget": false,
+                "allowUnorderedAccess": true
+            }
+        },
+        {
+            "id": "RenderPass_136:Metadata",
+            "name": "SSGI Full Resolution Temporal Metadata",
+            "reuseFromResourceId": "",
+            "texture": {
+                "dimension": "Texture2D",
+                "format": 16,
+                "resolution": {
+                    "mode": "Inherit",
+                    "downscaleFactor": 1,
+                    "width": 0,
+                    "height": 0
+                },
+                "depth": 1,
+                "arraySize": 1,
+                "mipLevels": 1,
+                "sampleCount": 1,
+                "lifetime": "History",
+                "matchReferenceTexture": false,
+                "allowRenderTarget": false,
+                "allowUnorderedAccess": true
+            }
+        }
+    ],
+    "chainDownsampleFactor": 8,
+    "consumerMipPadding": -1,
+    "sourceTextureShaderRegister": 0,
+    "sourceTextureRegisterSpace": 0,
+    "trackResourceBindings": true,
+    "maximumTrackedDescriptors": 64,
+    "inheritedGameBindings": {
+        "shaderResources": true,
+        "constantBuffers": true
+    },
+    "samplers": [],
+    "vertexShaderSourceFile": "",
+    "fragmentShaderSourceFile": "Compute.hlsl",
+    "vertexShaderCompiledBlobFile": "",
+    "fragmentShaderCompiledBlobFile": "17971243858798907_105_fragment.blob",
+    "vertexShaderProfile": "vs_6_6",
+    "fragmentShaderProfile": "cs_6_6",
+    "vertexShaderEntryPoint": "main",
+    "fragmentShaderEntryPoint": "main",
+    "upsampleShaderSourceFile": "",
+    "upsampleShaderCompiledBlobFile": "",
+    "upsampleShaderProfile": "cs_6_6",
+    "upsampleShaderEntryPoint": "main"
+}

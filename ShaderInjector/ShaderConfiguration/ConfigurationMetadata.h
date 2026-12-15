@@ -13,6 +13,7 @@ namespace ShaderConfiguration::Internal
 		std::string defaultValue;
 		std::string range;
 		std::string category = "Uncategorized";
+		std::string enumType;
 		std::vector<std::string> descriptionLines;
 	};
 } //namespace ShaderConfiguration::Internal

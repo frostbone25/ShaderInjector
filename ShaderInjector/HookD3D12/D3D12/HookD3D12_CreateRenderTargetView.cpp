@@ -15,7 +15,10 @@ namespace HookD3D12
 	{
 		Original_CreateRenderTargetView(device, resource, description, destination);
 
-		if (!IsInsideRenderPassInjection() && ShouldTrackRenderPassResourceMetadata())
+		//with Debug Views enabled every RTV is registered (they are created rarely) so the preview can name the
+		//texture behind a bound render target even when it was created before any capture or pass needed it.
+		if (!IsInsideRenderPassInjection() &&
+			(ShouldTrackRenderPassResourceMetadata() || Globals::gDebugViewsEnabled.load(std::memory_order_relaxed)))
 			RenderPassResourceRegistry::RegisterRenderTargetView(resource, description, destination);
 	}
 } //namespace HookD3D12

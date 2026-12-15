@@ -66,6 +66,12 @@ namespace ShaderConfiguration::Internal
 				continue;
 			}
 
+			if (lowercaseComment.find("[config enum]") != std::string::npos)
+			{
+				metadata.enumType = MetadataValue(comment, "[CONFIG ENUM]");
+				continue;
+			}
+
 			metadata.descriptionLines.push_back(comment);
 		}
 
@@ -163,6 +169,10 @@ namespace ShaderConfiguration
 				property.valueRange = StringHelper::TrimWhitespace(metadata.range);
 				property.category = metadata.category.empty() ? "Uncategorized" : metadata.category;
 				property.booleanUsesDefinitionPresence = usesDefinitionPresence;
+				//the compiler keeps each option's original presence or value-based boolean behavior.
+				if (property.CanJoinEnum())
+					property.enumType = metadata.enumType;
+
 				property.definitionIndex = definitionIndex;
 				property.sourceOrder = sourceOrder++;
 				property.id = relativeSourcePath + "::" + define.name + "::" + std::to_string(definitionIndex);

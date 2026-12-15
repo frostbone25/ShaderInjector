@@ -762,6 +762,11 @@ namespace RenderPass
 		return true;
 	}
 
+	bool HasCompiledShaders(const RenderPassDisk&)
+	{
+		return true;
+	}
+
 	ExecutionMode ResolveExecutionMode(const RenderPassDisk& renderPass)
 	{
 		return renderPass.executionMode;
@@ -852,6 +857,7 @@ namespace ShaderInjectorIO
 
 	void WriteToLogFileError(const std::string&) {}
 	void WriteToLogFileWarning(const std::string&) {}
+	void WriteToLogFile(const std::string&) {}
 }
 
 namespace ShaderInjectorGUI
@@ -886,6 +892,11 @@ namespace DatabaseShaderConfigurations
 		}
 
 		return std::make_shared<const ShaderConfiguration::CompileConfiguration>(document, gConfigurationProgress);
+	}
+
+	std::shared_ptr<ShaderConfiguration::ConfigurationProgress> GetOperationProgressTracker()
+	{
+		return {};
 	}
 }
 

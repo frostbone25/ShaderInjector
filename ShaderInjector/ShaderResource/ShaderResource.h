@@ -26,5 +26,7 @@ namespace ShaderResource
 	const char* ResourceLifetimeName(ResourceLifetime lifetime);
 	const std::vector<TextureFormatOption>& TextureFormatOptions();
 	std::string TextureFormatDisplayName(uint32_t format);
+	//largest power-of-two downscale for ordinary passes and runtime textures (chain factors have their own limit).
+	constexpr uint32_t MaximumDownscaleFactor = 1024;
 	bool IsValidDownscaleFactor(uint32_t downscaleFactor);
 } //namespace ShaderResource

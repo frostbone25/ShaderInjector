@@ -54,6 +54,9 @@ namespace RenderPassRuntime
 	//texture recipes need the root-binding hooks even when no render pass is enabled.
 	void SetShaderPatchTrackingRequired(bool required);
 	bool IsShaderPatchTrackingRequired();
+	//the Debug section's texture preview needs command-list tracking (bound render targets) while it is live,
+	//and an After boundary on the selected shader target's draws. Present thread.
+	void SetDebugCaptureTracking(bool trackingRequired, bool shaderTargetBoundaryRequired);
 	//classify ExecuteIndirect signatures; unknown signatures are treated as graphics draws that write root arguments.
 	void TrackCommandSignature(ID3D12CommandSignature* commandSignature, const D3D12_COMMAND_SIGNATURE_DESC& description);
 	void FindCommandSignature(ID3D12CommandSignature* commandSignature, bool& outComputeDispatch, bool& outWritesRootArguments);
@@ -134,8 +137,25 @@ namespace RenderPassRuntime
 		UINT commandListCount,
 		ID3D12CommandList* const* commandLists);
 	void AdvanceFrame();
+	//forget every anchor's remembered full-resolution extent (the swap chain changed size).
+	void ResetAnchorExtents();
 	void LogPerformanceSnapshot();
 	PerformanceSnapshot GetPerformanceSnapshot();
+
+	//sizes of runtime registries that persist for the session, for diagnostics.
+	struct RuntimeStateCounts
+	{
+		size_t commandListStates = 0;
+		size_t configurationSnapshots = 0;
+		size_t shaderTargetBindingSnapshots = 0;
+		size_t shaderPatchBindingSnapshots = 0;
+		size_t publishedShaderTargetBindings = 0;
+		size_t publishedShaderPatchBindings = 0;
+		size_t publishedRenderPasses = 0;
+		size_t commandSignatures = 0;
+		uint32_t trackingModeFlags = 0;
+	};
+	RuntimeStateCounts GetRuntimeStateCounts();
 
 	RenderPass::RuntimeDiagnostics GetDiagnostics(const std::string& renderPassId);
 	void ClearDiagnostics(const std::string& renderPassId);

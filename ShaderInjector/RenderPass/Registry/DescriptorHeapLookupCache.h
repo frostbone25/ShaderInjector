@@ -14,6 +14,6 @@ namespace RenderPassResourceRegistry
 	{
 		uint64_t generation = 0;
 		size_t nextEntry = 0;
-		std::array<std::shared_ptr<DescriptorHeapRecord>, 4> entries{};
+		std::array<DescriptorHeapRecord*, 4> entries{};
 	};
 } //namespace RenderPassResourceRegistry

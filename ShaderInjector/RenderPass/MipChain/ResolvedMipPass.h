@@ -21,5 +21,7 @@ namespace RenderPassMipChain
 		RenderPass::ResourceBindingDiagnostic sourceMetadata;
 		Microsoft::WRL::ComPtr<ID3D12Resource> sourceResource;
 		MipTextureResources* resources = nullptr;
+		//source-heap region this recording uses (see MipTextureResources::descriptorRegionCount).
+		UINT descriptorRegion = 0;
 	};
 } //namespace RenderPassMipChain

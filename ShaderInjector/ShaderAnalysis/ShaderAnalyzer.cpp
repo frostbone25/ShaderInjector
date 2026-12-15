@@ -98,6 +98,7 @@ namespace ShaderAnalyzer
 				return gDXCompilerModule;
 			}
 
+			ShaderInjectorIO::EnsureDXILSigningLibraryLoaded();
 			const std::wstring configuredPath = StringHelper::Utf8ToWide(ShaderInjectorIO::GetToolPathDXCompiler());
 
 			if (!configuredPath.empty())
@@ -647,5 +648,58 @@ namespace ShaderAnalyzer
 		outAnalysis.succeeded = true;
 		outAnalysis.error.clear();
 		return true;
+	}
+
+	bool HasUnorderedAccessBinding(
+		const void* bytecode,
+		size_t bytecodeLength,
+		uint32_t bindPoint,
+		uint32_t registerSpace)
+	{
+		std::lock_guard<std::mutex> analyzerLock(gAnalyzerMutex);
+
+		if (!bytecode || bytecodeLength == 0 || bytecodeLength > (std::numeric_limits<uint32_t>::max)())
+			return false;
+
+		const HMODULE dxCompilerModule = LoadDXCompiler();
+		if (!dxCompilerModule)
+			return false;
+
+		const auto createInstance = reinterpret_cast<DxcCreateInstanceProc>(GetProcAddress(dxCompilerModule, "DxcCreateInstance"));
+		if (!createInstance)
+			return false;
+
+		ComPtr<IDxcUtils> utilities;
+		ComPtr<IDxcBlobEncoding> shaderBlob;
+		ComPtr<IDxcContainerReflection> containerReflection;
+		if (FAILED(createInstance(CLSID_DxcUtils, IID_PPV_ARGS(&utilities))) ||
+			FAILED(utilities->CreateBlobFromPinned(bytecode, static_cast<uint32_t>(bytecodeLength), DXC_CP_ACP, &shaderBlob)) ||
+			FAILED(createInstance(CLSID_DxcContainerReflection, IID_PPV_ARGS(&containerReflection))) ||
+			FAILED(containerReflection->Load(shaderBlob.Get())))
+		{
+			return false;
+		}
+
+		uint32_t dxilPartIndex = 0;
+		ComPtr<ID3D12ShaderReflection> shaderReflection;
+		D3D12_SHADER_DESC shaderDescription{};
+		if (FAILED(containerReflection->FindFirstPartKind(DXC_PART_DXIL, &dxilPartIndex)) ||
+			FAILED(containerReflection->GetPartReflection(dxilPartIndex, IID_PPV_ARGS(&shaderReflection))) ||
+			FAILED(shaderReflection->GetDesc(&shaderDescription)))
+		{
+			return false;
+		}
+
+		for (uint32_t resourceIndex = 0; resourceIndex < shaderDescription.BoundResources; ++resourceIndex)
+		{
+			D3D12_SHADER_INPUT_BIND_DESC description{};
+			if (FAILED(shaderReflection->GetResourceBindingDesc(resourceIndex, &description)))
+				continue;
+			if (description.Type != D3D_SIT_UAV_RWTYPED || description.Space != registerSpace)
+				continue;
+			if (bindPoint >= description.BindPoint && bindPoint - description.BindPoint < (std::max)(description.BindCount, 1u))
+				return true;
+		}
+		return false;
 	}
 } //namespace ShaderAnalyzer

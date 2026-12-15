@@ -38,6 +38,13 @@ namespace PerformanceMetrics
 		CopyDescriptorBatchMetadata,
 		ShaderTargetsUI,
 		ShaderTargetPSOListUI,
+		RebuildPipelineOverrideMap,
+		ApplyShaderTargetPSOs,
+		ProcessPendingRebuilds,
+		ProcessRetiredPSOReleases,
+		OverlayRender,
+		PresentHookTotal,
+		CollectDescriptorMetadata,
 		Count,
 	};
 } //namespace PerformanceMetrics

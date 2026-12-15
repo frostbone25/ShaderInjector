@@ -130,65 +130,23 @@ The other note is that you can also control the maximum ranges at which the auto
 
 ### Tonemapping
 
-```
-~FINAL FANTASY VII REBIRTH\End\Binaries\Win64\ShaderInjector\ModifiedShaders\Includes\PixelShaderPass_PostProcessFinal.hlsl
-```
+In **Shader Configuration**, open **Post Processing | Tonemapping / HDR**, select a **Tonemap Type**, then click **Apply Property Changes**. Each selection enables its corresponding shader define and disables the other tonemap choices. **All options off** uses the original game tonemapping. **TONEMAP_NONE** selects the raw framebuffer mode.
 
-Open this file in a text/code editor and you'll find the following fields...
+In Advanced Mode, click a shader toggle's label and open **Selected Property**. Choose an **Enum Type** to add that toggle to a dropdown. To edit an existing member, click the dropdown's label and pick the shader toggle under **Enum Member**. Choose **(NO ENUM TYPE)** to make it a standalone toggle again.
 
-```GLSL
-#define TONEMAP_PRESERVE_COLOR_GRADE
+To author a dropdown directly in HLSL, give each boolean define the same enum type name and category.
 
-//#define TONEMAP_NONE
-//#define TONEMAP_GRAN_TURISMO_7
-//#define TONEMAP_AGX
-//#define TONEMAP_UCHIMURA
-//#define TONEMAP_REINHARD
-//#define TONEMAP_REINHARD2
-//#define TONEMAP_UNCHARTED2
-//#define TONEMAP_ACES
-//#define TONEMAP_ACES_FITTED
-//#define TONEMAP_FILMIC
-//#define TONEMAP_UNREAL_3
-//#define TONEMAP_KHRONOS_NEUTRAL
-//#define TONEMAP_LOTTES
-//#define TONEMAP_EXPONENTIAL
-//#define TONEMAP_EXPONENTIAL_SQUARED
-//#define TONEMAP_MGSV
-//#define TONEMAP_TONY_MC_MAP_FACE
+```hlsl
+// [CONFIG CATEGORY]: Post Processing | Tonemapping / HDR
+// [CONFIG ENUM]: Tonemap Type
+// #define TONEMAP_NONE
+
+// [CONFIG CATEGORY]: Post Processing | Tonemapping / HDR
+// [CONFIG ENUM]: Tonemap Type
+// #define TONEMAP_GRAN_TURISMO_7
 ```
 
-There are many different tonemappers to choose from. You can experiment but the ones I use in my videos/screenshots that is a personal favorite of mine *(and in my opinon the superior one out of all of them)* I use ```TONEMAP_GRAN_TURISMO_7```.
-
-```GLSL
-#define TONEMAP_PRESERVE_COLOR_GRADE
-
-//#define TONEMAP_NONE
-#define TONEMAP_GRAN_TURISMO_7
-//#define TONEMAP_AGX
-//#define TONEMAP_UCHIMURA
-//#define TONEMAP_REINHARD
-//#define TONEMAP_REINHARD2
-//#define TONEMAP_UNCHARTED2
-//#define TONEMAP_ACES
-//#define TONEMAP_ACES_FITTED
-//#define TONEMAP_FILMIC
-//#define TONEMAP_UNREAL_3
-//#define TONEMAP_KHRONOS_NEUTRAL
-//#define TONEMAP_LOTTES
-//#define TONEMAP_EXPONENTIAL
-//#define TONEMAP_EXPONENTIAL_SQUARED
-//#define TONEMAP_MGSV
-//#define TONEMAP_TONY_MC_MAP_FACE
-```
-
-Save changes to the file and tab or open the game back up, and click ```Recompile All```.
-
-![recompile-all](GithubContent/LiveShaderEditing/recompile-all.png)
-
-You should see immediate visual changes after compilation completes, with different tonal range and better color accuracy than the base game! 
-
-If you do not be sure to check for compilation errors in the runtime logs at the bottom of the ShaderInjector window. If there are that means you have created an error due to improper syntax by not following instructions or you accidentally added/removed a character that the compiler can't resolve. So undo your changes until the shader can compile again, by default all shaders can compile successfully.
+Click **Reload Properties** after editing the annotations or if an older catalog still shows the individual switches. In Advanced Mode, open **Configuration Setup > Shader Enums** and select a **Recognized Enum Type**. Edit **Enum Type** and click **Rename Enum Type** to update the member annotations. Edit **Variable Name** and click **Save Variable Name** to change the label shown next to the dropdown.
 
 #### Tonemap Screenshots
 

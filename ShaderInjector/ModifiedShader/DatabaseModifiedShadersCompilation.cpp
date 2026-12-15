@@ -613,7 +613,8 @@ namespace DatabaseModifiedShaders
 		const std::string& originalShaderBytecodeHash,
 		const std::vector<std::string>& shaderBytecodeHashAliases,
 		std::vector<uint8_t>* outBlob,
-		ShaderAnalysis::ShaderAnalysisDisk* outAnalysis)
+		const ShaderAnalysis::ShaderAnalysisDisk* interfaceToMatch = nullptr,
+		bool* outInterfaceMatches = nullptr)
 	{
 		bool needsCompile = false;
 		bool pendingNeedsPromotion = false;
@@ -639,8 +640,14 @@ namespace DatabaseModifiedShaders
 				if (outBlob)
 					*outBlob = variant->compiledBlob;
 
-				if (outAnalysis)
-					*outAnalysis = variant->compiledShaderAnalysis;
+				//compare in place: copying the analysis out (every constant buffer and variable) made this
+				//check cost more than everything else the present thread did while scanning captured PSOs.
+				if (interfaceToMatch && outInterfaceMatches)
+				{
+					*outInterfaceMatches =
+						!interfaceToMatch->succeeded || !variant->compiledShaderAnalysis.succeeded ||
+						Detail::ShaderInterfaceLayoutsMatch(*interfaceToMatch, variant->compiledShaderAnalysis);
+				}
 			}
 			else
 			{
@@ -666,15 +673,12 @@ namespace DatabaseModifiedShaders
 		const std::string& originalShaderBytecodeHash,
 		const std::vector<std::string>& shaderBytecodeHashAliases)
 	{
-		ShaderAnalysis::ShaderAnalysisDisk analysis;
+		bool interfaceMatches = false;
 
-		if (!ReadyVariantForShader(modifiedShader, originalShaderBytecodeHash, shaderBytecodeHashAliases, nullptr, &analysis))
+		if (!ReadyVariantForShader(modifiedShader, originalShaderBytecodeHash, shaderBytecodeHashAliases, nullptr, &targetAnalysis, &interfaceMatches))
 			return false;
 
-		if (!targetAnalysis.succeeded || !analysis.succeeded)
-			return true;
-
-		return Detail::ShaderInterfaceLayoutsMatch(targetAnalysis, analysis);
+		return interfaceMatches;
 	}
 
 	bool TryGetCompiledBlobForShader(

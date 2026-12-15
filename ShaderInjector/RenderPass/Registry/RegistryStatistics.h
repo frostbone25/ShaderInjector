@@ -17,5 +17,7 @@ namespace RenderPassResourceRegistry
 		size_t rootSignatureCount = 0;
 		size_t descriptorMirrorHeapCount = 0;
 		size_t descriptorMirrorCapacity = 0;
+		//heaps whose records were dropped because the game destroyed them (session total).
+		size_t releasedDestroyedDescriptorHeapCount = 0;
 	};
 } //namespace RenderPassResourceRegistry

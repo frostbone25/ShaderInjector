@@ -21,6 +21,7 @@
 #include <wrl/client.h>
 
 #include "HookD3D12.h"
+#include "DebugView/DebugTextureCapture.h"
 #include "ModifiedShader/DatabaseModifiedShaders.h"
 #include "HookD3D12/HookD3D12RetiredPSOTracker.h"
 #include "GUI/ShaderInjectorGUI.h"
@@ -28,10 +29,12 @@
 #include "Performance/PerformanceMetrics.h"
 #include "Performance/RenderPassGPUProfiler.h"
 #include "RenderPass/RenderPassResourceRegistry.h"
+#include "RenderPass/ActiveViewRegion.h"
 #include "RenderPass/RenderPassExecutor.h"
 #include "RenderPass/RenderPassGraph.h"
 #include "RenderPass/DownsampleUpsampleStagePlan.h"
 #include "RenderPass/RenderPassMipChain.h"
+#include "RenderPass/MipChain/ConsumerMipLimit.h"
 #include "RenderPass/RenderPassReplacement.h"
 #include "RenderPass/RenderPassTexturePool.h"
 #include "RenderPass/Runtime/CommandListRenderState.h"
@@ -72,7 +75,19 @@ namespace RenderPassRuntime
 	std::atomic<uint32_t> gTrackingModeFlags = 0;
 	std::atomic<uint32_t> gGraphicsExecutionBoundaryMask = 0;
 	std::atomic<uint32_t> gComputeExecutionBoundaryMask = 0;
+	//per-anchor full-resolution extents; created on publish, kept for the session because plans hold raw pointers.
+	std::mutex gAnchorExtentMutex;
+	std::unordered_map<std::string, std::unique_ptr<AnchorExtentRecord>> gAnchorExtents;
 	std::atomic<uint64_t> gExecutionTrackingGeneration = 1;
+	//Debug section texture preview: forces command-list tracking on and, for shader targets, an After
+	//boundary on the selected target's draws. Zero whenever no preview is live.
+	std::atomic<bool> gDebugCaptureTrackingRequired = false;
+	std::atomic<uint32_t> gDebugCaptureGraphicsBoundaryMask = 0;
+	//GPU telemetry: a Before boundary on shader targets with no render-pass graph so the profiler can time their
+	//draws ("TargetDraw:<target>"). Present-thread AdvanceFrame mirrors gPerformanceTelemetryEnabled into it; zero
+	//while telemetry is off, so those draws keep skipping the boundary entirely.
+	std::atomic<uint32_t> gStandaloneTargetTimingBoundaryMask = 0;
+	const std::vector<RenderPass::ResourceBindingDiagnostic> gNoTrackedOutputBindings;
 
 	using ShaderPatchBindingMap = std::unordered_map<ID3D12PipelineState*, std::shared_ptr<const ShaderPatchBinding>>;
 	const ShaderPatchBindingMap gEmptyShaderPatchBindingMap;
@@ -87,9 +102,35 @@ namespace RenderPassRuntime
 	std::atomic<uint64_t> gTrackingEpoch = 1;
 
 	std::mutex gConfigurationPublishMutex;
-	std::vector<std::unique_ptr<const RenderPassConfigurationSnapshot>> gOwnedConfigurationSnapshots;
-	std::vector<std::unique_ptr<const ShaderTargetBindingMap>> gOwnedShaderTargetBindingSnapshots;
-	std::vector<std::unique_ptr<const ShaderPatchBindingMap>> gOwnedShaderPatchBindingSnapshots;
+
+	//every publish used to keep its snapshot for the whole session, and a configuration snapshot is a deep copy of
+	//every pass including all compiled shader blobs and variants, so each Apply/recompile added megabytes. Hooks
+	//only read the published pointers for the duration of one call (nothing stores a snapshot pointer), so a
+	//snapshot retired this long ago is unreachable.
+	constexpr ULONGLONG retiredSnapshotGraceMilliseconds = 10000;
+
+	template <typename Snapshot>
+	struct OwnedSnapshot
+	{
+		std::unique_ptr<Snapshot> snapshot;
+		//0 while it is the published snapshot.
+		ULONGLONG retiredTick = 0;
+		bool trimmed = false;
+	};
+
+	template <typename Snapshot>
+	void PushOwnedSnapshotLocked(std::vector<OwnedSnapshot<Snapshot>>& owned, std::unique_ptr<Snapshot> snapshot)
+	{
+		if (!owned.empty() && !owned.back().retiredTick)
+			owned.back().retiredTick = GetTickCount64();
+
+		owned.push_back({std::move(snapshot), 0, false});
+	}
+
+	std::vector<OwnedSnapshot<RenderPassConfigurationSnapshot>> gOwnedConfigurationSnapshots;
+	std::vector<OwnedSnapshot<const ShaderTargetBindingMap>> gOwnedShaderTargetBindingSnapshots;
+	std::vector<OwnedSnapshot<const ShaderPatchBindingMap>> gOwnedShaderPatchBindingSnapshots;
+	ULONGLONG gLastRetiredSnapshotSweepTick = 0;
 	ShaderTargetBindingMap gPendingShaderTargetBindings;
 	ShaderPatchBindingMap gPendingShaderPatchBindings;
 
@@ -115,10 +156,11 @@ namespace RenderPassRuntime
 	{
 		//texture shader patches rebind every game root argument on an expanded root.
 		const bool shaderPatchTrackingEnabled = gHasShaderPatchBindings.load(std::memory_order_relaxed);
+		const bool debugCaptureTrackingEnabled = gDebugCaptureTrackingRequired.load(std::memory_order_relaxed);
 		const bool trackingEnabled =
 			(gHasEnabledRenderPasses.load(std::memory_order_relaxed) &&
 			 gHasExecutableRenderPassBinding.load(std::memory_order_relaxed)) ||
-			shaderPatchTrackingEnabled;
+			shaderPatchTrackingEnabled || debugCaptureTrackingEnabled;
 		const bool resourceTrackingEnabled = trackingEnabled &&
 											 gResourceTrackingRequired.load(std::memory_order_relaxed);
 		const bool rootBindingTrackingEnabled = trackingEnabled &&
@@ -139,7 +181,8 @@ namespace RenderPassRuntime
 		const bool graphicsStateTrackingEnabled = trackingEnabled &&
 												  (resourceTrackingEnabled ||
 												   gHasExecutableMipChainBinding.load(std::memory_order_relaxed) ||
-												   gHasCustomFullscreenPasses.load(std::memory_order_relaxed));
+												   gHasCustomFullscreenPasses.load(std::memory_order_relaxed) ||
+												   debugCaptureTrackingEnabled);
 
 		uint32_t trackingModeFlags = 0;
 		if (trackingEnabled)
@@ -165,6 +208,21 @@ namespace RenderPassRuntime
 		configuration.compiledGraph = RenderPassGraph::Compile(configuration.renderPasses);
 		configuration.renderPassIndices = configuration.compiledGraph.renderPassIndices;
 		configuration.resolvedEvents.assign(configuration.renderPasses.size(), {});
+		for (RenderPass::RenderPassDisk& renderPass : configuration.renderPasses)
+		{
+			renderPass.resolvedMipLevelLimit = 0;
+			if (renderPass.consumerMipPadding < 0 ||
+				!RenderPass::FindMipChainRuntimeSource(renderPass))
+			{
+				continue;
+			}
+
+			renderPass.resolvedMipLevelLimit = RenderPass::MipChain::ComputeConsumerMipLevelLimit(
+				RenderPass::MipChainOutputResourceId(renderPass),
+				renderPass.consumerMipPadding,
+				configuration.renderPasses);
+		}
+
 		for (const RenderPassGraph::CompiledNode& node : configuration.compiledGraph.nodes)
 		{
 			if (!node.valid || node.renderPassIndex >= configuration.resolvedEvents.size())
@@ -481,17 +539,31 @@ namespace RenderPassRuntime
 			return;
 		}
 
+		//the Debug section copies the selected target's render targets after each of its draws.
+		if (gDebugCaptureGraphicsBoundaryMask.load(std::memory_order_relaxed) &&
+			DebugTextureCapture::WantsShaderTarget(shaderTargetIt->second))
+		{
+			state.graphicsExecutionBoundaryMask = gDebugCaptureGraphicsBoundaryMask.load(std::memory_order_relaxed);
+		}
+
 		const RenderPassConfigurationSnapshot* configuration =
 			gPublishedConfiguration.load(std::memory_order_acquire);
 		const auto executionPlanIt =
 			configuration->executionPlans.find(shaderTargetIt->second.modifiedShaderId);
 		if (executionPlanIt == configuration->executionPlans.end())
+		{
+			const uint32_t timingMask = gStandaloneTargetTimingBoundaryMask.load(std::memory_order_relaxed);
+			if (shaderTargetIt->second.type == ShaderTarget::ComputeShader)
+				state.computeExecutionBoundaryMask |= timingMask;
+			else
+				state.graphicsExecutionBoundaryMask |= timingMask;
 			return;
+		}
 
 		if (shaderTargetIt->second.type == ShaderTarget::ComputeShader)
 			state.computeExecutionBoundaryMask = executionPlanIt->second.computeBoundaryMask;
 		else
-			state.graphicsExecutionBoundaryMask = executionPlanIt->second.graphicsBoundaryMask;
+			state.graphicsExecutionBoundaryMask |= executionPlanIt->second.graphicsBoundaryMask;
 	}
 
 	const DescriptorHeapState* ResolveDescriptorTableLocation(
@@ -871,6 +943,64 @@ namespace RenderPassRuntime
 		return bindings;
 	}
 
+	//one line per bound resource of a replacement shader's first draw: render-target size and format, viewport and
+	//the textures it reads. Effect tuning needs these (which resolution does this pass run at, which formats does it
+	//sample), and they are otherwise only visible in a frame capture.
+	void LogShaderTargetBindingsOnce(
+		const CommandListRenderState& state,
+		bool computePipeline,
+		const std::string& shaderTargetName,
+		const char* operationName)
+	{
+		thread_local std::unordered_set<std::string> loggedOnThisThread;
+		if (loggedOnThisThread.count(shaderTargetName))
+			return;
+		loggedOnThisThread.insert(shaderTargetName);
+
+		static std::mutex loggedMutex;
+		static std::unordered_set<std::string> loggedTargets;
+		{
+			std::lock_guard<std::mutex> lock(loggedMutex);
+			if (!loggedTargets.insert(shaderTargetName).second)
+				return;
+		}
+
+		std::string viewport = "none";
+		if (!state.viewports.empty())
+		{
+			const D3D12_VIEWPORT& first = state.viewports.front();
+			viewport = StringHelper::Format("%.0fx%.0f@%.0f,%.0f", first.Width, first.Height, first.TopLeftX, first.TopLeftY);
+		}
+		ShaderInjectorIO::WriteToLogFile(StringHelper::Format(
+			"RenderPassRuntime->ShaderTargetBindings: target=%s operation=%s pipeline=%s viewport=%s",
+			shaderTargetName.c_str(),
+			operationName ? operationName : "Unknown",
+			computePipeline ? "Compute" : "Graphics",
+			viewport.c_str()));
+		for (const RenderPass::ResourceBindingDiagnostic& binding : BuildResourceSnapshot(state, computePipeline, 64))
+		{
+			if (!binding.resourceWidth && !binding.bufferSize)
+				continue;
+			ShaderInjectorIO::WriteToLogFile(StringHelper::Format(
+				"RenderPassRuntime->ShaderTargetBindings:   target=%s %s reg=%u space=%u root=%u size=%llux%ux%u mips=%u viewMips=%u/%u viewDimension=%u format=%u name=%s buffer=%llu",
+				shaderTargetName.c_str(),
+				binding.bindingType.c_str(),
+				binding.shaderRegister,
+				binding.registerSpace,
+				binding.rootParameterIndex,
+				static_cast<unsigned long long>(binding.resourceWidth),
+				binding.resourceHeight,
+				binding.resourceDepthOrArraySize,
+				binding.resourceMipLevels,
+				binding.descriptorMostDetailedMip,
+				binding.descriptorMipLevels,
+				binding.descriptorViewDimension,
+				binding.resourceFormat,
+				binding.resourceName.c_str(),
+				static_cast<unsigned long long>(binding.bufferSize)));
+		}
+	}
+
 	void BuildMipChainGraphicsState(
 		const CommandListRenderState& state,
 		RenderPassMipChain::GraphicsStateSnapshot& snapshot)
@@ -959,6 +1089,177 @@ namespace RenderPassRuntime
 				snapshot.rootBindings.push_back(BuildRootArgumentSnapshot(
 					rootBindings[rootParameterIndex], rootParameterIndex));
 		}
+	}
+
+	//the full-resolution extent of one anchor execution and the part of it the game renders this time.
+	struct AnchorView
+	{
+		uint32_t referenceWidth = 0;
+		uint32_t referenceHeight = 0;
+		RenderPass::ActiveViewRegion activeRegion;
+	};
+
+	uint32_t RaiseHighWater(std::atomic<uint32_t>& value, uint32_t candidate)
+	{
+		uint32_t current = value.load(std::memory_order_relaxed);
+		while (candidate > current &&
+			   !value.compare_exchange_weak(current, candidate, std::memory_order_relaxed))
+		{
+		}
+		return (std::max)(current, candidate);
+	}
+
+	//the reference is the game's scene-buffer size at this anchor: the bound render target for graphics anchors and the
+	//dispatch's u0 output (Unreal's compute passes write their scene-sized result there) for compute anchors. dynamic
+	//resolution keeps those buffers at full size and only shrinks the view inside them, so runtime textures keep this
+	//size (and their history) while passes limit their work to the active fraction: the viewport for graphics anchors
+	//(Unreal sets it to the view rectangle) or the original dispatch coverage for compute anchors. without a readable
+	//buffer the largest active extent seen so far stands in for it.
+	AnchorView ResolveAnchorView(
+		const CommandListRenderState& state,
+		bool computePipeline,
+		UINT originalThreadGroupCountX,
+		UINT originalThreadGroupCountY,
+		uint32_t threadGroupSizeX,
+		uint32_t threadGroupSizeY,
+		const RenderPass::RenderPassDisk* bindingPass,
+		AnchorExtentRecord* record,
+		const std::string& anchorName)
+	{
+		AnchorView view{};
+		uint32_t activeWidth = 0;
+		uint32_t activeHeight = 0;
+		uint32_t targetWidth = 0;
+		uint32_t targetHeight = 0;
+		if (computePipeline)
+		{
+			activeWidth = originalThreadGroupCountX * (std::max)(1u, threadGroupSizeX);
+			activeHeight = originalThreadGroupCountY * (std::max)(1u, threadGroupSizeY);
+			static const RenderPass::LogicalResourceBindingDisk anchorOutputBinding = []
+			{
+				RenderPass::LogicalResourceBindingDisk binding{};
+				binding.origin = ShaderResource::ResourceOrigin::Game;
+				binding.gameResourceViewType = RenderPass::GameResourceViewType::UnorderedAccess;
+				binding.shaderRegister = 0;
+				binding.registerSpace = 0;
+				return binding;
+			}();
+			RenderPassTexturePool::TextureView anchorOutput;
+			std::string ignoredError;
+			if (bindingPass && activeWidth && activeHeight &&
+				ResolveGameTexture(*bindingPass, anchorOutputBinding, state, true, anchorOutput, ignoredError) &&
+				anchorOutput.description.dimension == ShaderResource::TextureDimension::Texture2D)
+			{
+				//the dispatch rounds the view up to whole groups, so the output may be up to one group smaller.
+				const uint32_t slackX = (std::max)(1u, threadGroupSizeX) - 1u;
+				const uint32_t slackY = (std::max)(1u, threadGroupSizeY) - 1u;
+				if (anchorOutput.description.width + slackX >= activeWidth &&
+					anchorOutput.description.height + slackY >= activeHeight)
+				{
+					targetWidth = anchorOutput.description.width;
+					targetHeight = anchorOutput.description.height;
+				}
+			}
+		}
+		else
+		{
+			for (const RenderPass::ResourceBindingDiagnostic& output : state.outputBindings)
+			{
+				if (output.bindingType != "RTV" || !output.resourceWidth || !output.resourceHeight)
+					continue;
+				targetWidth = static_cast<uint32_t>((std::min)(output.resourceWidth, static_cast<uint64_t>(UINT32_MAX)));
+				targetHeight = output.resourceHeight;
+				break;
+			}
+			if (!state.viewports.empty())
+			{
+				//include the viewport origin so an offset view rectangle still fits inside the active region.
+				const D3D12_VIEWPORT& viewport = state.viewports.front();
+				activeWidth = static_cast<uint32_t>((std::max)(
+					1.0, std::ceil(static_cast<double>((std::max)(0.0f, viewport.TopLeftX)) + viewport.Width)));
+				activeHeight = static_cast<uint32_t>((std::max)(
+					1.0, std::ceil(static_cast<double>((std::max)(0.0f, viewport.TopLeftY)) + viewport.Height)));
+			}
+			if (!activeWidth || !activeHeight)
+			{
+				activeWidth = targetWidth;
+				activeHeight = targetHeight;
+			}
+		}
+		if (!activeWidth || !activeHeight)
+			return view;
+		if (targetWidth && targetHeight)
+		{
+			activeWidth = (std::min)(activeWidth, targetWidth);
+			activeHeight = (std::min)(activeHeight, targetHeight);
+		}
+
+		uint32_t referenceWidth = targetWidth;
+		uint32_t referenceHeight = targetHeight;
+		if (record)
+		{
+			const uint32_t previousWidth = record->width.load(std::memory_order_relaxed);
+			const uint32_t previousHeight = record->height.load(std::memory_order_relaxed);
+			if (targetWidth && targetHeight)
+			{
+				record->width.store(targetWidth, std::memory_order_relaxed);
+				record->height.store(targetHeight, std::memory_order_relaxed);
+			}
+			else
+			{
+				referenceWidth = RaiseHighWater(record->width, activeWidth);
+				referenceHeight = RaiseHighWater(record->height, activeHeight);
+			}
+			//rare: only when the reference changes, which reallocates this anchor's relative textures.
+			if (referenceWidth != previousWidth || referenceHeight != previousHeight)
+				ShaderInjectorIO::WriteToLogFile(StringHelper::Format(
+					"RenderPassRuntime->ResolveAnchorView: anchor=%s reference=%ux%u active=%ux%u source=%s mode=%s",
+					anchorName.c_str(), referenceWidth, referenceHeight, activeWidth, activeHeight,
+					(targetWidth && targetHeight) ? (computePipeline ? "u0" : "RTV") : "largest view",
+					computePipeline ? "Compute" : "Graphics"));
+		}
+		else if (!referenceWidth || !referenceHeight)
+		{
+			referenceWidth = activeWidth;
+			referenceHeight = activeHeight;
+		}
+
+		view.referenceWidth = referenceWidth;
+		view.referenceHeight = referenceHeight;
+		view.activeRegion.fractionX = (std::min)(1.0f, static_cast<float>(activeWidth) / static_cast<float>(referenceWidth));
+		view.activeRegion.fractionY = (std::min)(1.0f, static_cast<float>(activeHeight) / static_cast<float>(referenceHeight));
+		return view;
+	}
+
+	//explicit-size textures (exposure history, view history) and view-local passes are written whole; relative
+	//scene-buffer textures follow the active region.
+	bool FollowsActiveRegion(const RenderPass::RenderPassDisk& renderPass, const std::string& resourceId)
+	{
+		if (renderPass.textureLayout == RenderPass::TextureLayout::ViewLocal)
+			return false;
+		for (const RenderPass::RuntimeResourceDefinitionDisk& definition : renderPass.runtimeResources)
+		{
+			if (definition.id != resourceId)
+				continue;
+			if (!definition.reuseFromResourceId.empty() || definition.texture.matchReferenceTexture)
+				return true;
+			return definition.texture.resolution.mode != ShaderResource::ResolutionMode::Explicit;
+		}
+		return renderPass.resolution.mode != ShaderResource::ResolutionMode::Explicit;
+	}
+
+	//resource ids are "<owner pass id>:<name>"; look the definition up on its owning pass.
+	bool RuntimeResourceFollowsActiveRegion(
+		const RenderPassConfigurationSnapshot& configuration,
+		const std::string& resourceId)
+	{
+		const size_t separator = resourceId.find(':');
+		if (separator == std::string::npos)
+			return true;
+		const auto ownerIt = configuration.renderPassIndices.find(resourceId.substr(0, separator));
+		if (ownerIt == configuration.renderPassIndices.end() || ownerIt->second >= configuration.renderPasses.size())
+			return true;
+		return FollowsActiveRegion(configuration.renderPasses[ownerIt->second], resourceId);
 	}
 
 	RenderPassTexturePool::ReferenceExtent BuildRuntimeTextureReferenceExtent(
@@ -1087,6 +1388,7 @@ namespace RenderPassRuntime
 		UINT originalThreadGroupCountY,
 		UINT originalThreadGroupCountZ,
 		const std::vector<RenderPassTexturePool::TextureView>& unorderedAccessOutputs,
+		const RenderPass::ActiveViewRegion& activeRegion,
 		UINT& outThreadGroupCountX,
 		UINT& outThreadGroupCountY,
 		UINT& outThreadGroupCountZ,
@@ -1130,6 +1432,9 @@ namespace RenderPassRuntime
 				outError = "Scale-by-resolution dispatch requires a runtime UAV output or explicit pass resolution.";
 				return false;
 			}
+			//skip the part of the full-size texture that dynamic resolution left outside the view.
+			width = RenderPass::ScaleExtentToActiveRegion(width, activeRegion.fractionX);
+			height = RenderPass::ScaleExtentToActiveRegion(height, activeRegion.fractionY);
 			const uint32_t groupSizeX = (std::max)(1u, renderPass.dispatch.threadGroupSizeX);
 			const uint32_t groupSizeY = (std::max)(1u, renderPass.dispatch.threadGroupSizeY);
 			const uint32_t groupSizeZ = (std::max)(1u, renderPass.dispatch.threadGroupSizeZ);
@@ -1148,6 +1453,25 @@ namespace RenderPassRuntime
 		return true;
 	}
 
+	AnchorExtentRecord* AcquireAnchorExtent(const std::string& modifiedShaderId)
+	{
+		std::lock_guard<std::mutex> lock(gAnchorExtentMutex);
+		std::unique_ptr<AnchorExtentRecord>& record = gAnchorExtents[modifiedShaderId];
+		if (!record)
+			record = std::make_unique<AnchorExtentRecord>();
+		return record.get();
+	}
+
+	void ResetAnchorExtents()
+	{
+		std::lock_guard<std::mutex> lock(gAnchorExtentMutex);
+		for (auto& entry : gAnchorExtents)
+		{
+			entry.second->width.store(0, std::memory_order_relaxed);
+			entry.second->height.store(0, std::memory_order_relaxed);
+		}
+	}
+
 	//precompute pass order per modified shader so hot hooks do not traverse the graph.
 	void BuildModifiedShaderExecutionPlans(RenderPassConfigurationSnapshot& configuration)
 	{
@@ -1155,6 +1479,8 @@ namespace RenderPassRuntime
 		for (const auto& compiledPlanEntry : configuration.compiledGraph.executionPlans)
 		{
 			ModifiedShaderExecutionPlan& plan = configuration.executionPlans[compiledPlanEntry.first];
+			//keyed by anchor, not by snapshot, so republishing a configuration keeps the remembered full size.
+			plan.anchorExtent = AcquireAnchorExtent(compiledPlanEntry.first);
 			plan.graphicsBoundaryMask = compiledPlanEntry.second.graphicsBoundaryMask;
 			plan.computeBoundaryMask = compiledPlanEntry.second.computeBoundaryMask;
 			for (size_t boundaryIndex = 0; boundaryIndex < 2; ++boundaryIndex)
@@ -1343,7 +1669,7 @@ namespace RenderPassRuntime
 		const RenderPassConfigurationSnapshot* snapshotPointer = snapshot.get();
 		{
 			std::lock_guard<std::mutex> lock(gConfigurationPublishMutex);
-			gOwnedConfigurationSnapshots.push_back(std::move(snapshot));
+			PushOwnedSnapshotLocked(gOwnedConfigurationSnapshots, std::move(snapshot));
 		}
 
 		gPublishedConfiguration.store(snapshotPointer, std::memory_order_release);
@@ -1439,9 +1765,12 @@ namespace RenderPassRuntime
 	//the published mask lets hooks skip work for a pipeline with no active pass boundary.
 	uint32_t PublishedExecutionBoundaryMask(bool computePipeline, std::memory_order memoryOrder)
 	{
+		const uint32_t timingMask = gStandaloneTargetTimingBoundaryMask.load(memoryOrder);
 		if (computePipeline)
-			return gComputeExecutionBoundaryMask.load(memoryOrder) | gShaderPatchComputeBoundaryMask.load(memoryOrder);
-		return gGraphicsExecutionBoundaryMask.load(memoryOrder) | gShaderPatchGraphicsBoundaryMask.load(memoryOrder);
+			return gComputeExecutionBoundaryMask.load(memoryOrder) | gShaderPatchComputeBoundaryMask.load(memoryOrder) |
+				   timingMask;
+		return gGraphicsExecutionBoundaryMask.load(memoryOrder) | gShaderPatchGraphicsBoundaryMask.load(memoryOrder) |
+			   gDebugCaptureGraphicsBoundaryMask.load(memoryOrder) | timingMask;
 	}
 
 	uint32_t BoundaryBit(ExecutionBoundary boundary)
@@ -1530,6 +1859,25 @@ namespace RenderPassRuntime
 	bool IsShaderPatchTrackingRequired()
 	{
 		return gShaderPatchTrackingRequired.load(std::memory_order_acquire);
+	}
+
+	void SetDebugCaptureTracking(bool trackingRequired, bool shaderTargetBoundaryRequired)
+	{
+		std::lock_guard<std::mutex> lock(gConfigurationPublishMutex);
+		uint32_t boundaryMask = 0;
+		if (trackingRequired && shaderTargetBoundaryRequired)
+			boundaryMask = BoundaryBit(ExecutionBoundary::After);
+		if (gDebugCaptureTrackingRequired.load(std::memory_order_relaxed) == trackingRequired &&
+			gDebugCaptureGraphicsBoundaryMask.load(std::memory_order_relaxed) == boundaryMask)
+		{
+			//the selected target may still have changed; refresh per-list masks either way.
+			gExecutionTrackingGeneration.fetch_add(1, std::memory_order_acq_rel);
+			return;
+		}
+		gDebugCaptureTrackingRequired.store(trackingRequired, std::memory_order_release);
+		gDebugCaptureGraphicsBoundaryMask.store(boundaryMask, std::memory_order_release);
+		gExecutionTrackingGeneration.fetch_add(1, std::memory_order_acq_rel);
+		RefreshTrackingModeFlags();
 	}
 
 	//a root constant range or root view an ExecuteIndirect signature writes.
@@ -1656,7 +2004,7 @@ namespace RenderPassRuntime
 
 		auto snapshot = std::make_unique<const ShaderPatchBindingMap>(gPendingShaderPatchBindings);
 		const ShaderPatchBindingMap* snapshotPointer = snapshot.get();
-		gOwnedShaderPatchBindingSnapshots.push_back(std::move(snapshot));
+		PushOwnedSnapshotLocked(gOwnedShaderPatchBindingSnapshots, std::move(snapshot));
 		gPublishedShaderPatchBindings.store(snapshotPointer, std::memory_order_release);
 		gShaderPatchGraphicsBoundaryMask.store(graphicsBoundaryMask, std::memory_order_release);
 		gShaderPatchComputeBoundaryMask.store(computeBoundaryMask, std::memory_order_release);
@@ -1732,7 +2080,7 @@ namespace RenderPassRuntime
 		RenderPassReplacement::InvalidateFailedPipelines();
 		auto snapshot = std::make_unique<const ShaderTargetBindingMap>(gPendingShaderTargetBindings);
 		const ShaderTargetBindingMap* snapshotPointer = snapshot.get();
-		gOwnedShaderTargetBindingSnapshots.push_back(std::move(snapshot));
+		PushOwnedSnapshotLocked(gOwnedShaderTargetBindingSnapshots, std::move(snapshot));
 		gPublishedShaderTargetBindings.store(snapshotPointer, std::memory_order_release);
 		const RenderPassConfigurationSnapshot* configuration =
 			gPublishedConfiguration.load(std::memory_order_acquire);
@@ -2351,10 +2699,10 @@ namespace RenderPassRuntime
 			RenderPassMipChain::RestoreRootArguments(commandList, gShaderResourceState, false, true);
 			commandList->SetGraphicsRootDescriptorTable(binding.appendedTableIndex, addedTable);
 		}
-		commandList->SetPipelineState(binding.pipelineState);
-
-		//the hook returns early inside the injection scope, so record this bind here.
+		//the hook returns early inside the injection scope, so record this bind here; recording it first
+		//keeps a retire that raced the binding lookup from releasing the pipeline before the bind.
 		HookD3D12::RecordReplacementBinding(binding.pipelineState, commandList);
+		commandList->SetPipelineState(binding.pipelineState);
 
 		state.replacementPassActive = true;
 		state.shaderPatchActive = true;
@@ -2407,6 +2755,29 @@ namespace RenderPassRuntime
 			return;
 		}
 
+		//a recording reset while tracking was off can still hold another recording's render targets; the
+		//preview transitions them as RENDER_TARGET, so it only trusts lists tracked since their Reset.
+		const bool debugRenderTargetsTracked =
+			state.trackingEpoch != 0 && state.trackingEpoch == gTrackingEpoch.load(std::memory_order_acquire);
+		if (boundary == ExecutionBoundary::After && !computePipeline &&
+			gDebugCaptureGraphicsBoundaryMask.load(std::memory_order_relaxed))
+		{
+			//crop the preview to the view the game drew: its viewport inside the (full-size) render target.
+			RenderPass::ActiveViewRegion targetRegion{};
+			for (const RenderPass::ResourceBindingDiagnostic& output : state.outputBindings)
+			{
+				if (output.bindingType != "RTV" || !output.resourceWidth || !output.resourceHeight || state.viewports.empty())
+					continue;
+				const D3D12_VIEWPORT& viewport = state.viewports.front();
+				targetRegion.fractionX = (std::min)(1.0f, ((std::max)(0.0f, viewport.TopLeftX) + viewport.Width) / static_cast<float>(output.resourceWidth));
+				targetRegion.fractionY = (std::min)(1.0f, ((std::max)(0.0f, viewport.TopLeftY) + viewport.Height) / static_cast<float>(output.resourceHeight));
+				break;
+			}
+			DebugTextureCapture::CaptureShaderTargetOutput(
+				commandList, targetIt->second, debugRenderTargetsTracked ? state.outputBindings : gNoTrackedOutputBindings,
+				targetRegion);
+		}
+
 		//render passes keep their graphics-only ExecuteIndirect boundary; compute indirect is for patches.
 		if (indirectExecution && computePipeline)
 			return;
@@ -2415,18 +2786,25 @@ namespace RenderPassRuntime
 			gPublishedConfiguration.load(std::memory_order_acquire);
 		const ModifiedShaderExecutionPlan* executionPlan =
 			FindModifiedShaderExecutionPlan(*configuration, targetIt->second);
-		if (!executionPlan)
-			return;
-		const char* operationDisplayName = "Unknown";
-		if (operationName)
-			operationDisplayName = operationName;
 		size_t boundaryIndex = 0;
 		if (boundary == ExecutionBoundary::After)
 			boundaryIndex = 1;
+		if (!executionPlan || executionPlan->executionOrders[boundaryIndex].empty())
+		{
+			//replacement shaders with no graph before their draw were invisible to the GPU profiler, so their cost
+			//(often the largest in a preset) could only be estimated by toggling them and comparing FPS.
+			if (boundary == ExecutionBoundary::Before)
+			{
+				LogShaderTargetBindingsOnce(state, computePipeline, targetIt->second.name, operationName);
+				RenderPassGPUProfiler::BeginStandaloneTargetDraw(commandList, targetIt->second.name);
+			}
+			return;
+		}
+		const char* operationDisplayName = "Unknown";
+		if (operationName)
+			operationDisplayName = operationName;
 		const std::vector<const RenderPass::RenderPassDisk*>& executionOrder =
 			executionPlan->executionOrders[boundaryIndex];
-		if (executionOrder.empty())
-			return;
 		const RequiredGameInput* unavailableInput = nullptr;
 		std::string unavailableInputError;
 
@@ -2467,11 +2845,22 @@ namespace RenderPassRuntime
 
 			return;
 		}
+		//declared first so it is destroyed last: its boundary timing then also covers the binding batch's
+		//deferred restore, which runs in the batch destructor.
+		RenderPassGPUProfiler::ScopedExecutionSample executionSample(commandList, targetIt->second.modifiedShaderId, boundary == ExecutionBoundary::After);
+		executionSample.BeginBoundary(targetIt->second.modifiedShaderId, boundary == ExecutionBoundary::After);
+
+		if (Globals::gDebugBoundaryDrain.load(std::memory_order_relaxed))
+		{
+			HookD3D12::ScopedRenderPassInjection injectionScope;
+			D3D12_RESOURCE_BARRIER drainBarrier{};
+			drainBarrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+			commandList->ResourceBarrier(1, &drainBarrier);
+		}
+
 		RenderPassTexturePool::ScopedInputTextureOverrides inputTextureOverrides(commandList);
 
 		ShaderResourceRuntime::ScopedResourceBindingBatch shaderResourceBindingBatch(commandList);
-
-		RenderPassGPUProfiler::ScopedExecutionSample executionSample(commandList, targetIt->second.modifiedShaderId, boundary == ExecutionBoundary::After);
 
 		thread_local std::vector<RenderPassMipChain::ExecutionResult> mipChainResults;
 		mipChainResults.clear();
@@ -2499,6 +2888,34 @@ namespace RenderPassRuntime
 				fullscreenGraphicsStateBuilt = true;
 			}
 		};
+		//resolve one reference size and active region per graph execution, so every pass in it agrees on texture
+		//sizes even when the view reaches a new maximum mid-graph. compute coverage assumes the passes share the
+		//game shader's thread-group size, as the dispatch-sized reference always has.
+		uint32_t anchorThreadGroupSizeX = 1;
+		uint32_t anchorThreadGroupSizeY = 1;
+		if (computePipeline)
+		{
+			for (const RenderPass::RenderPassDisk* renderPassPointer : executionOrder)
+			{
+				if (RenderPass::ResolveExecutionMode(*renderPassPointer) != RenderPass::ExecutionMode::Compute)
+					continue;
+				anchorThreadGroupSizeX = renderPassPointer->dispatch.threadGroupSizeX;
+				anchorThreadGroupSizeY = renderPassPointer->dispatch.threadGroupSizeY;
+				break;
+			}
+		}
+		AnchorView anchorView{};
+		if (executionPlan->hasRuntimeResources)
+			anchorView = ResolveAnchorView(
+				state,
+				computePipeline,
+				originalThreadGroupCountX,
+				originalThreadGroupCountY,
+				anchorThreadGroupSizeX,
+				anchorThreadGroupSizeY,
+				executionOrder.front(),
+				executionPlan->anchorExtent,
+				targetIt->second.modifiedShaderId);
 		for (const RenderPass::RenderPassDisk* renderPassPointer : executionOrder)
 		{
 			const RenderPass::RenderPassDisk& renderPass = *renderPassPointer;
@@ -2561,16 +2978,16 @@ namespace RenderPassRuntime
 				passOperation != RenderPass::PassOperation::TemporalHistory)
 			{
 				runtimeTextureReference = BuildRuntimeTextureReferenceExtent(state, targetIt->second.outputState);
+				//the anchor's full-resolution size, not this frame's viewport or dispatch: those shrink with dynamic
+				//resolution and would reallocate (and clear the history of) every relative texture on each change.
+				if (anchorView.referenceWidth && anchorView.referenceHeight)
+				{
+					runtimeTextureReference.width = anchorView.referenceWidth;
+					runtimeTextureReference.height = anchorView.referenceHeight;
+				}
 				runtimeTextureReferenceBuilt = true;
 			}
 			RenderPassTexturePool::ReferenceExtent passTextureReference = runtimeTextureReference;
-			if (computePipeline && originalThreadGroupCountX && originalThreadGroupCountY)
-			{
-				passTextureReference.width = originalThreadGroupCountX *
-											 (std::max)(1u, renderPass.dispatch.threadGroupSizeX);
-				passTextureReference.height = originalThreadGroupCountY *
-											  (std::max)(1u, renderPass.dispatch.threadGroupSizeY);
-			}
 
 			const RenderPass::LogicalResourceBindingDisk* copySourceBinding = nullptr;
 			RenderPassTexturePool::TextureView copySourceTexture;
@@ -2608,8 +3025,11 @@ namespace RenderPassRuntime
 					passTextureReference = BuildTextureReference(copySourceTexture);
 			}
 
+			//a runtime mip chain writes only its generated MipChain texture; textures it still declares as
+			//outputs (older pass files carry a full-resolution "Texture1") are never read, so allocating them
+			//only costs VRAM.
 			const bool runtimeResourcesReady = dependenciesReady && copySourceReady &&
-											   (renderPass.runtimeResources.empty() ||
+											   (renderPass.runtimeResources.empty() || mipRuntimeSource ||
 												RenderPassTexturePool::EnsurePassResources(
 													renderPass,
 													commandList,
@@ -2635,6 +3055,10 @@ namespace RenderPassRuntime
 					RenderPassMipChain::GraphicsStateSnapshot* sourceState = &gFullscreenGraphicsState;
 					if (computePipeline)
 						sourceState = &gShaderResourceState;
+					//a runtime source follows this anchor's reference size, so its covered part is the active region.
+					RenderPass::ActiveViewRegion mipRegion{};
+					if (RuntimeResourceFollowsActiveRegion(*configuration, mipRuntimeSource->resourceId))
+						mipRegion = anchorView.activeRegion;
 					executionSucceeded = RenderPassMipChain::GenerateRuntimeMipChain(
 						renderPass,
 						commandList,
@@ -2643,7 +3067,8 @@ namespace RenderPassRuntime
 						gOppositeShaderResourceState,
 						computePipeline,
 						generatedMipTexture,
-						executionError);
+						executionError,
+						mipRegion);
 				}
 				PerformanceMetrics::Increment(PerformanceMetrics::Counter::MipPassAttempted);
 				if (executionSucceeded)
@@ -2897,6 +3322,7 @@ namespace RenderPassRuntime
 													  originalThreadGroupCountY,
 													  originalThreadGroupCountZ,
 													  unorderedAccessOutputs,
+													  RenderPass::ActiveViewRegion{},
 													  threadGroupCountX,
 													  threadGroupCountY,
 													  threadGroupCountZ,
@@ -2971,12 +3397,24 @@ namespace RenderPassRuntime
 					UINT threadGroupCountX = 0;
 					UINT threadGroupCountY = 0;
 					UINT threadGroupCountZ = 0;
+					//dispatch only over the active view when the first UAV output follows the anchor's size.
+					RenderPass::ActiveViewRegion dispatchRegion{};
+					for (const RenderPass::LogicalResourceBindingDisk& output : renderPass.outputs)
+					{
+						if (output.origin != ShaderResource::ResourceOrigin::Runtime ||
+							output.access != RenderPass::ResourceAccess::UnorderedAccess)
+							continue;
+						if (FollowsActiveRegion(renderPass, output.resourceId))
+							dispatchRegion = anchorView.activeRegion;
+						break;
+					}
 					if (shaderResourcesBound && computePipelineState && ResolveComputeDispatch(
 													renderPass,
 													originalThreadGroupCountX,
 													originalThreadGroupCountY,
 													originalThreadGroupCountZ,
 													unorderedAccessOutputs,
+													dispatchRegion,
 													threadGroupCountX,
 													threadGroupCountY,
 													threadGroupCountZ,
@@ -3171,6 +3609,9 @@ namespace RenderPassRuntime
 						RenderPassMipChain::GraphicsStateSnapshot* fullscreenState = nullptr;
 						if (runtimeOutput)
 							fullscreenState = &gFullscreenGraphicsState;
+						RenderPass::ActiveViewRegion outputRegion{};
+						if (outputBinding && FollowsActiveRegion(renderPass, outputBinding->resourceId))
+							outputRegion = anchorView.activeRegion;
 						executionSucceeded = RenderPassExecutor::ExecuteFullscreenTriangle(
 							renderPass,
 							commandList,
@@ -3180,7 +3621,8 @@ namespace RenderPassRuntime
 							effectiveOutputBindings,
 							runtimeOutput,
 							fullscreenState,
-							executionError);
+							executionError,
+							outputRegion);
 					}
 					if (executionSucceeded)
 						PerformanceMetrics::Increment(PerformanceMetrics::Counter::CustomPassSucceeded);
@@ -3222,6 +3664,17 @@ namespace RenderPassRuntime
 			}
 
 			RenderPassTexturePool::MarkPassOutputsWritten(renderPass, executionSucceeded);
+
+			if (DebugTextureCapture::IsActive())
+			{
+				DebugTextureCapture::CaptureRenderPassOutputs(
+					commandList, renderPass, executionSucceeded, computePipeline,
+					debugRenderTargetsTracked ? state.outputBindings : gNoTrackedOutputBindings, generatedMipTexture,
+					(mipRuntimeSource ? RuntimeResourceFollowsActiveRegion(*configuration, mipRuntimeSource->resourceId)
+									  : renderPass.textureLayout != RenderPass::TextureLayout::ViewLocal)
+						? anchorView.activeRegion
+						: RenderPass::ActiveViewRegion{});
+			}
 
 			const size_t renderPassIndex = static_cast<size_t>(
 				renderPassPointer - configuration->renderPasses.data());
@@ -3300,7 +3753,7 @@ namespace RenderPassRuntime
 				if (computePipeline)
 					currentRootSignature = state.computeRootSignature;
 				ShaderInjectorIO::WriteToLogFile(StringHelper::Format(
-					"RenderPassRuntime->RecordExecutionBoundary: matched pass=%s type=%s event=%s:%s timing=%s rootBoundary=%s operation=%s commandList=%p requestedPSO=%p boundPSO=%p rootSignature=%p outputs=%llu pipelineRTVs=%u format0=%u samples=%u/%u compiled=%u mipSource=t%u,space%u",
+					"RenderPassRuntime->RecordExecutionBoundary: matched pass=%s type=%s event=%s:%s timing=%s rootBoundary=%s operation=%s commandList=%p listType=%u requestedPSO=%p boundPSO=%p rootSignature=%p outputs=%llu pipelineRTVs=%u format0=%u samples=%u/%u compiled=%u mipSource=t%u,space%u",
 					renderPass.name.c_str(),
 					RenderPass::TypeName(renderPass.type),
 					RenderPass::EventTypeName(renderPass.event.type),
@@ -3309,6 +3762,7 @@ namespace RenderPassRuntime
 					rootBoundaryName,
 					operationDisplayName,
 					commandList,
+					static_cast<unsigned>(commandList->GetType()),
 					state.pipelineState,
 					state.boundPipelineState,
 					currentRootSignature,
@@ -3462,9 +3916,89 @@ namespace RenderPassRuntime
 	}
 
 	//advance temporal resources after the present path finishes the current frame.
+	namespace
+	{
+		template <typename Vector>
+		void ReleaseVectorStorage(Vector& values)
+		{
+			Vector().swap(values);
+		}
+
+		void TrimShaderVariants(std::vector<ModifiedShader::ModifiedShaderCompiledVariant>& variants)
+		{
+			for (ModifiedShader::ModifiedShaderCompiledVariant& variant : variants)
+			{
+				ReleaseVectorStorage(variant.compiledBlob);
+				variant.compiledShaderAnalysis = {};
+			}
+		}
+
+		//binding maps are freed outright; configuration snapshots keep their RenderPassDisk objects (thread-local
+		//caches compare those addresses, so they must never be reused) and drop only the shader blobs.
+		void ReleaseRetiredSnapshotsLocked(ULONGLONG now)
+		{
+			const auto expired = [now](ULONGLONG retiredTick)
+			{
+				return retiredTick && now - retiredTick >= retiredSnapshotGraceMilliseconds;
+			};
+
+			for (OwnedSnapshot<RenderPassConfigurationSnapshot>& owned : gOwnedConfigurationSnapshots)
+			{
+				if (owned.trimmed || !expired(owned.retiredTick))
+					continue;
+
+				for (RenderPass::RenderPassDisk& renderPass : owned.snapshot->renderPasses)
+				{
+					ReleaseVectorStorage(renderPass.vertexShaderBlob);
+					ReleaseVectorStorage(renderPass.fragmentShaderBlob);
+					ReleaseVectorStorage(renderPass.upsampleShaderBlob);
+					TrimShaderVariants(renderPass.fragmentShaderVariants);
+					TrimShaderVariants(renderPass.upsampleShaderVariants);
+				}
+
+				owned.trimmed = true;
+			}
+
+			const auto releaseBindingSnapshots = [&](auto& owned)
+			{
+				owned.erase(std::remove_if(owned.begin(), owned.end(), [&](const auto& entry)
+				{
+					return expired(entry.retiredTick);
+				}), owned.end());
+			};
+
+			releaseBindingSnapshots(gOwnedShaderTargetBindingSnapshots);
+			releaseBindingSnapshots(gOwnedShaderPatchBindingSnapshots);
+		}
+	} //namespace
+
 	void AdvanceFrame()
 	{
-		RenderPassTexturePool::AdvanceFrame();
+		{
+			const ULONGLONG now = GetTickCount64();
+
+			if (now - gLastRetiredSnapshotSweepTick >= 1000)
+			{
+				gLastRetiredSnapshotSweepTick = now;
+				std::unique_lock<std::mutex> lock(gConfigurationPublishMutex, std::try_to_lock);
+
+				if (lock.owns_lock())
+					ReleaseRetiredSnapshotsLocked(now);
+			}
+		}
+
+		//publish (or withdraw) the standalone shader-target timing boundary when telemetry is toggled.
+		const uint32_t standaloneTimingMask = Globals::gPerformanceTelemetryEnabled ? BoundaryBit(ExecutionBoundary::Before) : 0u;
+		if (gStandaloneTargetTimingBoundaryMask.load(std::memory_order_relaxed) != standaloneTimingMask)
+		{
+			gStandaloneTargetTimingBoundaryMask.store(standaloneTimingMask, std::memory_order_release);
+			gExecutionTrackingGeneration.fetch_add(1, std::memory_order_acq_rel);
+		}
+
+		if (RenderPassTexturePool::AdvanceFrame())
+			PerformanceMetrics::Increment(PerformanceMetrics::Counter::RenderPassFrameAdvanced);
+		else
+			PerformanceMetrics::Increment(PerformanceMetrics::Counter::PresentWithoutRenderPassWork);
 	}
 
 	//summarize execution counts from the active snapshot without changing its graph.
@@ -3556,6 +4090,30 @@ namespace RenderPassRuntime
 		}
 		std::lock_guard<std::mutex> lock(gPerformanceSnapshotMutex);
 		gPerformanceSnapshot = std::move(snapshot);
+	}
+
+	RuntimeStateCounts GetRuntimeStateCounts()
+	{
+		RuntimeStateCounts counts{};
+		{
+			std::lock_guard<std::mutex> lock(gCommandListRegistryMutex);
+			counts.commandListStates = gCommandListStates.size();
+		}
+		{
+			std::lock_guard<std::mutex> lock(gConfigurationPublishMutex);
+			counts.configurationSnapshots = gOwnedConfigurationSnapshots.size();
+			counts.shaderTargetBindingSnapshots = gOwnedShaderTargetBindingSnapshots.size();
+			counts.shaderPatchBindingSnapshots = gOwnedShaderPatchBindingSnapshots.size();
+		}
+		{
+			std::shared_lock<std::shared_mutex> lock(gCommandSignatureMutex);
+			counts.commandSignatures = gCommandSignatures.size();
+		}
+		counts.publishedShaderTargetBindings = gPublishedShaderTargetBindings.load(std::memory_order_acquire)->size();
+		counts.publishedShaderPatchBindings = gPublishedShaderPatchBindings.load(std::memory_order_acquire)->size();
+		counts.publishedRenderPasses = gPublishedConfiguration.load(std::memory_order_acquire)->renderPasses.size();
+		counts.trackingModeFlags = gTrackingModeFlags.load(std::memory_order_relaxed);
+		return counts;
 	}
 
 	PerformanceSnapshot GetPerformanceSnapshot()

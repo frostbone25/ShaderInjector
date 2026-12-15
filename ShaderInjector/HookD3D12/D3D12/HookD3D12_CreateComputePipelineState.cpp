@@ -11,6 +11,9 @@ namespace HookD3D12
 
 	HRESULT STDMETHODCALLTYPE Handle_CreateComputePipelineState(ID3D12Device* device, const D3D12_COMPUTE_PIPELINE_STATE_DESC* description, REFIID interfaceId, void** pipelineState)
 	{
+		if (IsInsideRenderPassInjection())
+			return Original_CreateComputePipelineState(device, description, interfaceId, pipelineState);
+
 		ScopedPipelineActivity pipelineActivity;
 
 		HRESULT result = Original_CreateComputePipelineState(device, description, interfaceId, pipelineState);

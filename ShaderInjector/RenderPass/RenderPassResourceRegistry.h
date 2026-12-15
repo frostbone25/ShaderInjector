@@ -50,6 +50,19 @@ namespace RenderPassResourceRegistry
 	//mirror direct writes as well as copies; preserve the game's exact view description and null/default views.
 	bool IsInsideDescriptorMirrorOperation();
 	bool IsDescriptorMirroringActive();
+
+	//while the injector is disabled nothing reads the game's descriptor tables, so copies into shader-visible
+	//CBV/SRV/UAV heaps skip mirroring and metadata (the hot per-draw path). Skipped heaps are refused by every
+	//reader until resuming invalidates them; the game rewrites those ring heaps within a frame. Present thread only.
+	//returns how many heaps resuming invalidated.
+	size_t SetShaderVisibleDescriptorTrackingPaused(bool paused);
+	bool IsShaderVisibleDescriptorTrackingPaused();
+	//true (and the heaps marked untrusted) when every destination range lies in a shader-visible CBV/SRV/UAV heap.
+	bool SkipPausedShaderVisibleCopy(
+		UINT destinationRangeCount,
+		const D3D12_CPU_DESCRIPTOR_HANDLE* destinationRangeStarts,
+		const UINT* destinationRangeSizes,
+		UINT descriptorIncrementSize);
 	void MirrorConstantBufferView(ID3D12Device* device, const D3D12_CONSTANT_BUFFER_VIEW_DESC* description, D3D12_CPU_DESCRIPTOR_HANDLE destination);
 	void MirrorShaderResourceView(ID3D12Device* device, ID3D12Resource* resource, const D3D12_SHADER_RESOURCE_VIEW_DESC* description, D3D12_CPU_DESCRIPTOR_HANDLE destination);
 	void MirrorUnorderedAccessView(ID3D12Device* device, ID3D12Resource* resource, ID3D12Resource* counterResource, const D3D12_UNORDERED_ACCESS_VIEW_DESC* description, D3D12_CPU_DESCRIPTOR_HANDLE destination);
@@ -130,4 +143,11 @@ namespace RenderPassResourceRegistry
 		D3D12_SHADER_VISIBILITY shaderVisibility,
 		DescriptorBindingLocation& outLocation);
 	RegistryStatistics GetStatistics();
+
+	//incremental mark-and-sweep of descriptor metadata records; call once per present (present thread only).
+	void CollectDescriptorMetadata();
+	uint64_t GetReclaimedDescriptorMetadataCount();
+	//run one complete collection cycle now, ignoring the interval (tests). A record unreachable since
+	//cycle N is deleted at the end of cycle N + 2, so three calls reclaim everything already dropped.
+	void RunDescriptorMetadataCollectionCycle();
 } //namespace RenderPassResourceRegistry

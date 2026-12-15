@@ -92,12 +92,8 @@ namespace HookD3D12
 
 		ID3D12RootSignature* rootSignature = nullptr;
 
-		HRESULT result = E_FAIL;
-
-		if (Original_CreateRootSignature)
-			result = Original_CreateRootSignature(device, 0, blob.data(), blob.size(), IID_PPV_ARGS(&rootSignature));
-		else
-			result = device->CreateRootSignature(0, blob.data(), blob.size(), IID_PPV_ARGS(&rootSignature));
+		//the caller's device can be native while the hook original belongs to a wrapping layer.
+		const HRESULT result = device->CreateRootSignature(0, blob.data(), blob.size(), IID_PPV_ARGS(&rootSignature));
 
 		if (FAILED(result) || !rootSignature)
 		{

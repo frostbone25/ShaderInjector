@@ -27,6 +27,7 @@
 #include "RenderPass/MipChain/ThreadGeneratorPipelineLookup.h"
 #include "RenderPass/MipChain/ThreadMipBindingLookup.h"
 #include "IO/ShaderInjectorIO.h"
+#include "ShaderAnalysis/ShaderAnalyzer.h"
 #include "ShaderResource/ShaderResourceCatalog.h"
 #include "StringHelper.h"
 
@@ -41,6 +42,30 @@ namespace RenderPassMipChain
 	std::unordered_map<ID3D12GraphicsCommandList*, CommandListPool> gCommandListPools;
 	std::unordered_map<ID3D12CommandQueue*, QueueFence> gQueueFences;
 	std::atomic<uint32_t> gRecordedCommandListCount = 0;
+
+	//runtime mip chains (source = a pool texture) own one texture per pass, shared by every command list,
+	//like the pool's own textures. They used to live in each command list's execution slots: the game
+	//rotates passes through dozens of command lists, so every pass grew one full-resolution chain per
+	//list it ever ran on, which pushed VRAM over budget within minutes in large levels.
+	constexpr UINT sharedMipDescriptorRegionCount = 16;
+	constexpr ULONGLONG retiredMipTextureLifetimeMilliseconds = 3000;
+	struct RetiredMipTexture
+	{
+		std::unique_ptr<MipTextureResources> resources;
+		ULONGLONG retiredTick = 0;
+	};
+	std::mutex gSharedMipTextureMutex;
+	std::unordered_map<ID3D12Device*, std::unordered_map<std::string, std::unique_ptr<MipTextureResources>>> gSharedMipTextures;
+	//replaced chains outlive GPU work recorded against them (frames in flight are far below the lifetime).
+	std::vector<RetiredMipTexture> gRetiredMipTextures;
+
+	//multi-level compute generators (shaders that declare u1): one dispatch writes the base copy plus up to four
+	//2x2 reductions through group memory, instead of one dispatch and one barrier per level re-reading the level
+	//above. Constants: copyBaseLevel, sourceWidth, sourceHeight, covered source extent, downsample level count,
+	//quantize-to-half flag, two reserved.
+	constexpr UINT MultiLevelDestinationCount = 5;
+	constexpr UINT MultiLevelMaximumDownsamples = 4;
+	constexpr UINT MultiLevelConstantCount = 8;
 
 	thread_local ThreadDeviceResourcesLookup gThreadDeviceResourcesLookup;
 	thread_local std::array<ThreadGeneratorPipelineLookup, 16> gThreadGeneratorPipelineLookups;
@@ -312,6 +337,62 @@ namespace RenderPassMipChain
 		return true;
 	}
 
+	bool CreateMultiLevelGeneratorRootSignature(DeviceResources& resources, std::string& outError)
+	{
+		if (resources.multiLevelRootSignature)
+			return true;
+
+		D3D12_DESCRIPTOR_RANGE sourceRange{};
+		sourceRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+		sourceRange.NumDescriptors = 1;
+		std::array<D3D12_DESCRIPTOR_RANGE, MultiLevelDestinationCount> destinationRanges{};
+		std::array<D3D12_ROOT_PARAMETER, 2 + MultiLevelDestinationCount> parameters{};
+		parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+		parameters[0].DescriptorTable.NumDescriptorRanges = 1;
+		parameters[0].DescriptorTable.pDescriptorRanges = &sourceRange;
+		parameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+		parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+		parameters[1].Constants.Num32BitValues = MultiLevelConstantCount;
+		parameters[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+		for (UINT slot = 0; slot < MultiLevelDestinationCount; ++slot)
+		{
+			destinationRanges[slot].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
+			destinationRanges[slot].NumDescriptors = 1;
+			destinationRanges[slot].BaseShaderRegister = slot;
+			parameters[2 + slot].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+			parameters[2 + slot].DescriptorTable.NumDescriptorRanges = 1;
+			parameters[2 + slot].DescriptorTable.pDescriptorRanges = &destinationRanges[slot];
+			parameters[2 + slot].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+		}
+
+		D3D12_ROOT_SIGNATURE_DESC description{};
+		description.NumParameters = static_cast<UINT>(parameters.size());
+		description.pParameters = parameters.data();
+
+		ComPtr<ID3DBlob> serialized;
+		ComPtr<ID3DBlob> errors;
+		HRESULT result = D3D12SerializeRootSignature(&description, D3D_ROOT_SIGNATURE_VERSION_1, &serialized, &errors);
+		if (FAILED(result) || !serialized)
+		{
+			outError = "Multi-level mip root-signature serialization failed with " + StringHelper::FormatHRESULT(result);
+			if (errors && errors->GetBufferPointer())
+				outError += ": " + std::string(static_cast<const char*>(errors->GetBufferPointer()), errors->GetBufferSize());
+			return false;
+		}
+		result = resources.device->CreateRootSignature(
+			0,
+			serialized->GetBufferPointer(),
+			serialized->GetBufferSize(),
+			IID_PPV_ARGS(&resources.multiLevelRootSignature));
+		if (FAILED(result) || !resources.multiLevelRootSignature)
+		{
+			outError = "Multi-level mip root-signature creation failed with " + StringHelper::FormatHRESULT(result);
+			return false;
+		}
+		resources.multiLevelRootSignature->SetName(L"Shader Injector Multi-Level Mip Chain Root Signature");
+		return true;
+	}
+
 	DeviceResources* GetDeviceResources(ID3D12Device* device, std::string& outError)
 	{
 		if (gThreadDeviceResourcesLookup.device == device &&
@@ -331,8 +412,11 @@ namespace RenderPassMipChain
 			resources->renderTargetDescriptorIncrement =
 				device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
 		}
-		if (!CreateGeneratorRootSignature(*resources, outError))
+		if (!CreateGeneratorRootSignature(*resources, outError) ||
+			!CreateMultiLevelGeneratorRootSignature(*resources, outError))
+		{
 			return nullptr;
+		}
 		gThreadDeviceResourcesLookup = {device, resources.get()};
 		return resources.get();
 	}
@@ -342,8 +426,10 @@ namespace RenderPassMipChain
 		const RenderPass::RenderPassDisk& renderPass,
 		DXGI_FORMAT format,
 		bool computePipeline,
+		bool& outMultiLevel,
 		std::string& outError)
 	{
+		outMultiLevel = false;
 		for (const ThreadGeneratorPipelineLookup& lookup : gThreadGeneratorPipelineLookups)
 		{
 			if (lookup.deviceResources == &deviceResources &&
@@ -352,6 +438,7 @@ namespace RenderPassMipChain
 				lookup.computePipeline == computePipeline &&
 				lookup.pipelineState)
 			{
+				outMultiLevel = lookup.multiLevel;
 				return lookup.pipelineState;
 			}
 		}
@@ -365,8 +452,10 @@ namespace RenderPassMipChain
 			const auto pipelineIt = deviceResources.pipelines.find(cacheKey);
 			if (pipelineIt != deviceResources.pipelines.end())
 			{
+				const auto multiLevelIt = deviceResources.pipelineMultiLevel.find(cacheKey);
+				outMultiLevel = multiLevelIt != deviceResources.pipelineMultiLevel.end() && multiLevelIt->second;
 				gThreadGeneratorPipelineLookups[gNextThreadGeneratorPipelineLookup] = {
-					&deviceResources, &renderPass, format, computePipeline, pipelineIt->second.Get()};
+					&deviceResources, &renderPass, format, computePipeline, pipelineIt->second.Get(), outMultiLevel};
 				gNextThreadGeneratorPipelineLookup =
 					(gNextThreadGeneratorPipelineLookup + 1) % gThreadGeneratorPipelineLookups.size();
 				return pipelineIt->second.Get();
@@ -381,10 +470,15 @@ namespace RenderPassMipChain
 
 		ComPtr<ID3D12PipelineState> pipeline;
 		HRESULT result = E_FAIL;
+		bool multiLevel = false;
 		if (computePipeline)
 		{
+			//once per compiled shader (this is the pipeline-creation slow path): a u1 declaration opts into the
+			//multi-level contract; older and custom generators keep the one-level-per-dispatch signature.
+			multiLevel = ShaderAnalyzer::HasUnorderedAccessBinding(
+				renderPass.fragmentShaderBlob.data(), renderPass.fragmentShaderBlob.size(), 1u, 0u);
 			D3D12_COMPUTE_PIPELINE_STATE_DESC description{};
-			description.pRootSignature = deviceResources.rootSignature.Get();
+			description.pRootSignature = multiLevel ? deviceResources.multiLevelRootSignature.Get() : deviceResources.rootSignature.Get();
 			description.CS = {renderPass.fragmentShaderBlob.data(), renderPass.fragmentShaderBlob.size()};
 			result = deviceResources.device->CreateComputePipelineState(
 				&description,
@@ -431,10 +525,21 @@ namespace RenderPassMipChain
 			pipelineName = L"Shader Injector Compute Mip Chain Pipeline";
 		pipeline->SetName(pipelineName);
 
+		if (computePipeline)
+		{
+			ShaderInjectorIO::WriteToLogFileStatus(StringHelper::Format(
+				"RenderPassMipChain->GetGeneratorPipeline: pass=%s format=%u generator=%s",
+				renderPass.name.c_str(),
+				static_cast<UINT>(format),
+				multiLevel ? "multi-level (up to 5 levels per dispatch)" : "one level per dispatch"));
+		}
+
 		std::lock_guard<std::mutex> lock(gDeviceResourcesMutex);
 		auto [pipelineIt, inserted] = deviceResources.pipelines.emplace(cacheKey, pipeline);
+		deviceResources.pipelineMultiLevel[cacheKey] = multiLevel;
+		outMultiLevel = multiLevel;
 		gThreadGeneratorPipelineLookups[gNextThreadGeneratorPipelineLookup] = {
-			&deviceResources, &renderPass, format, computePipeline, pipelineIt->second.Get()};
+			&deviceResources, &renderPass, format, computePipeline, pipelineIt->second.Get(), multiLevel};
 		gNextThreadGeneratorPipelineLookup =
 			(gNextThreadGeneratorPipelineLookup + 1) % gThreadGeneratorPipelineLookups.size();
 		return pipelineIt->second.Get();
@@ -536,7 +641,9 @@ namespace RenderPassMipChain
 		}
 		const UINT width = static_cast<UINT>((std::max<UINT64>)(1, mipPass.sourceMetadata.resourceWidth >> mostDetailedMip));
 		const UINT height = (std::max)(1u, mipPass.sourceMetadata.resourceHeight >> mostDetailedMip);
-		const UINT mipLevelCount = CalculateMipLevelCount(width, height);
+		UINT mipLevelCount = CalculateMipLevelCount(width, height);
+		if (mipPass.renderPass->resolvedMipLevelLimit > 0)
+			mipLevelCount = (std::min)(mipLevelCount, mipPass.renderPass->resolvedMipLevelLimit);
 		const DXGI_FORMAT format = static_cast<DXGI_FORMAT>(mipPass.sourceMetadata.resourceFormat);
 		if (format == DXGI_FORMAT_UNKNOWN)
 		{
@@ -560,11 +667,14 @@ namespace RenderPassMipChain
 		{
 			D3D12_FEATURE_DATA_FORMAT_SUPPORT formatSupport{format};
 			const bool formatQueried = SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &formatSupport, sizeof(formatSupport)));
+			D3D12_FEATURE_DATA_FORMAT_INFO formatInfo{format};
+			const bool formatInfoQueried = SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_INFO, &formatInfo, sizeof(formatInfo)));
+			const bool singlePlaneFormat = formatInfoQueried && formatInfo.PlaneCount == 1;
 			const bool texture2DSupported = (formatSupport.Support1 & D3D12_FORMAT_SUPPORT1_TEXTURE2D) != 0;
 			bool pipelineFormatSupported = (formatSupport.Support1 & D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE) != 0 && (formatSupport.Support1 & D3D12_FORMAT_SUPPORT1_RENDER_TARGET) != 0;
 			if (computePipeline)
 				pipelineFormatSupported = (formatSupport.Support1 & D3D12_FORMAT_SUPPORT1_SHADER_LOAD) != 0 && (formatSupport.Support1 & D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW) != 0 && (formatSupport.Support2 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE) != 0;
-			formatSupported = formatQueried && texture2DSupported && pipelineFormatSupported;
+			formatSupported = formatQueried && singlePlaneFormat && texture2DSupported && pipelineFormatSupported;
 			if (formatIndex < formatSupportCache->size())
 			{
 				(*formatSupportCache)[formatIndex].store(static_cast<int8_t>(formatSupported), std::memory_order_release);
@@ -586,7 +696,9 @@ namespace RenderPassMipChain
 										  resources.computePipeline == computePipeline;
 		if (!configurationMatches)
 		{
+			const UINT descriptorRegionCount = (std::max)(1u, resources.descriptorRegionCount);
 			resources = {};
+			resources.descriptorRegionCount = descriptorRegionCount;
 			resources.width = width;
 			resources.height = height;
 			resources.mipLevelCount = mipLevelCount;
@@ -605,11 +717,14 @@ namespace RenderPassMipChain
 			textureDescription.SampleDesc = {1, 0};
 			textureDescription.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
 			textureDescription.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
-			D3D12_RESOURCE_STATES initialTextureState = D3D12_RESOURCE_STATE_RENDER_TARGET;
+			//created in the resting (shader-readable) state that every generation also ends in, so each
+			//recording starts with the same transitions whatever order command lists were recorded in.
+			//This is what lets one texture serve every command list.
+			D3D12_RESOURCE_STATES initialTextureState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
 			if (computePipeline)
 			{
 				textureDescription.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-				initialTextureState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+				initialTextureState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 			}
 
 			D3D12_HEAP_PROPERTIES heapProperties{};
@@ -631,12 +746,15 @@ namespace RenderPassMipChain
 				outError = "Mip texture creation failed with " + StringHelper::FormatHRESULT(result);
 				return false;
 			}
+			resources.allSubresourcesShaderReadable = true;
+			resources.allocationBytes = device->GetResourceAllocationInfo(0, 1, &textureDescription).SizeInBytes;
 
+			resources.descriptorRegionSize = mipLevelCount;
+			if (computePipeline)
+				resources.descriptorRegionSize *= 2;
 			D3D12_DESCRIPTOR_HEAP_DESC sourceHeapDescription{};
 			sourceHeapDescription.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-			sourceHeapDescription.NumDescriptors = mipLevelCount;
-			if (computePipeline)
-				sourceHeapDescription.NumDescriptors *= 2;
+			sourceHeapDescription.NumDescriptors = resources.descriptorRegionSize * resources.descriptorRegionCount;
 			sourceHeapDescription.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
 			result = device->CreateDescriptorHeap(&sourceHeapDescription, IID_PPV_ARGS(&resources.sourceHeap));
 			if (FAILED(result) || !resources.sourceHeap)
@@ -687,36 +805,39 @@ namespace RenderPassMipChain
 			}
 
 			const UINT sourceIncrement = deviceResources.shaderResourceDescriptorIncrement;
-			D3D12_CPU_DESCRIPTOR_HANDLE sourceDescriptor =
-				resources.sourceHeap->GetCPUDescriptorHandleForHeapStart();
-			for (UINT destinationMip = 1; destinationMip < mipLevelCount; ++destinationMip)
+			for (UINT region = 0; region < resources.descriptorRegionCount; ++region)
 			{
-				sourceDescriptor.ptr += sourceIncrement;
-				D3D12_SHADER_RESOURCE_VIEW_DESC sourceView{};
-				sourceView.Format = format;
-				sourceView.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-				sourceView.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-				sourceView.Texture2D.MostDetailedMip = destinationMip - 1;
-				sourceView.Texture2D.MipLevels = 1;
-				device->CreateShaderResourceView(resources.texture.Get(), &sourceView, sourceDescriptor);
-			}
-			if (computePipeline)
-			{
-				D3D12_CPU_DESCRIPTOR_HANDLE unorderedAccessDescriptor =
-					resources.sourceHeap->GetCPUDescriptorHandleForHeapStart();
-				unorderedAccessDescriptor.ptr += static_cast<SIZE_T>(mipLevelCount) * sourceIncrement;
-				for (UINT mipLevel = 0; mipLevel < mipLevelCount; ++mipLevel)
+				D3D12_CPU_DESCRIPTOR_HANDLE regionStart = resources.sourceHeap->GetCPUDescriptorHandleForHeapStart();
+				regionStart.ptr += static_cast<SIZE_T>(region) * resources.descriptorRegionSize * sourceIncrement;
+				D3D12_CPU_DESCRIPTOR_HANDLE sourceDescriptor = regionStart;
+				for (UINT destinationMip = 1; destinationMip < mipLevelCount; ++destinationMip)
 				{
-					D3D12_UNORDERED_ACCESS_VIEW_DESC view{};
-					view.Format = format;
-					view.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
-					view.Texture2D.MipSlice = mipLevel;
-					device->CreateUnorderedAccessView(
-						resources.texture.Get(),
-						nullptr,
-						&view,
-						unorderedAccessDescriptor);
-					unorderedAccessDescriptor.ptr += sourceIncrement;
+					sourceDescriptor.ptr += sourceIncrement;
+					D3D12_SHADER_RESOURCE_VIEW_DESC sourceView{};
+					sourceView.Format = format;
+					sourceView.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+					sourceView.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+					sourceView.Texture2D.MostDetailedMip = destinationMip - 1;
+					sourceView.Texture2D.MipLevels = 1;
+					device->CreateShaderResourceView(resources.texture.Get(), &sourceView, sourceDescriptor);
+				}
+				if (computePipeline)
+				{
+					D3D12_CPU_DESCRIPTOR_HANDLE unorderedAccessDescriptor = regionStart;
+					unorderedAccessDescriptor.ptr += static_cast<SIZE_T>(mipLevelCount) * sourceIncrement;
+					for (UINT mipLevel = 0; mipLevel < mipLevelCount; ++mipLevel)
+					{
+						D3D12_UNORDERED_ACCESS_VIEW_DESC view{};
+						view.Format = format;
+						view.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+						view.Texture2D.MipSlice = mipLevel;
+						device->CreateUnorderedAccessView(
+							resources.texture.Get(),
+							nullptr,
+							&view,
+							unorderedAccessDescriptor);
+						unorderedAccessDescriptor.ptr += sourceIncrement;
+					}
 				}
 			}
 
@@ -761,12 +882,77 @@ namespace RenderPassMipChain
 		}
 
 		D3D12_CPU_DESCRIPTOR_HANDLE sourceDescriptor = resources.sourceHeap->GetCPUDescriptorHandleForHeapStart();
+		sourceDescriptor.ptr += static_cast<SIZE_T>(mipPass.descriptorRegion % resources.descriptorRegionCount) *
+								resources.descriptorRegionSize * deviceResources.shaderResourceDescriptorIncrement;
 		device->CopyDescriptorsSimple(
 			1,
 			sourceDescriptor,
 			mipPass.sourceDescriptor,
 			D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 		return true;
+	}
+
+	//the chain extent and format EnsureMipTextureResources will create for this source.
+	bool ExpectedMipConfiguration(const ResolvedMipPass& mipPass, UINT& outWidth, UINT& outHeight, UINT& outMipLevelCount, DXGI_FORMAT& outFormat)
+	{
+		const UINT mostDetailedMip = mipPass.sourceMetadata.descriptorMostDetailedMip;
+		if (mostDetailedMip >= mipPass.sourceMetadata.resourceMipLevels || mostDetailedMip >= 32 ||
+			!mipPass.sourceMetadata.resourceWidth || !mipPass.sourceMetadata.resourceHeight)
+			return false;
+		outWidth = static_cast<UINT>((std::max<UINT64>)(1, mipPass.sourceMetadata.resourceWidth >> mostDetailedMip));
+		outHeight = (std::max)(1u, mipPass.sourceMetadata.resourceHeight >> mostDetailedMip);
+		outMipLevelCount = CalculateMipLevelCount(outWidth, outHeight);
+		if (mipPass.renderPass->resolvedMipLevelLimit > 0)
+			outMipLevelCount = (std::min)(outMipLevelCount, mipPass.renderPass->resolvedMipLevelLimit);
+		outFormat = static_cast<DXGI_FORMAT>(mipPass.sourceMetadata.resourceFormat);
+		return true;
+	}
+
+	void PurgeRetiredMipTexturesLocked()
+	{
+		const ULONGLONG now = GetTickCount64();
+		gRetiredMipTextures.erase(
+			std::remove_if(gRetiredMipTextures.begin(), gRetiredMipTextures.end(), [&](const RetiredMipTexture& retired)
+						   { return now - retired.retiredTick >= retiredMipTextureLifetimeMilliseconds; }),
+			gRetiredMipTextures.end());
+	}
+
+	//resolves the pass's shared chain, recreating it (and retiring the old one) when the source changed.
+	//Runs once per pass per recording; the lock is uncontended in practice (a handful of calls per frame).
+	MipTextureResources* AcquireSharedMipTextureResources(
+		DeviceResources& deviceResources,
+		ResolvedMipPass& mipPass,
+		bool computePipeline,
+		std::string& outError)
+	{
+		std::lock_guard<std::mutex> lock(gSharedMipTextureMutex);
+		if (!gRetiredMipTextures.empty())
+			PurgeRetiredMipTexturesLocked();
+
+		std::unique_ptr<MipTextureResources>& owner =
+			gSharedMipTextures[deviceResources.device.Get()][mipPass.renderPass->id];
+		UINT width = 0;
+		UINT height = 0;
+		UINT mipLevelCount = 0;
+		DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+		if (owner && owner->texture && ExpectedMipConfiguration(mipPass, width, height, mipLevelCount, format) &&
+			(owner->width != width || owner->height != height || owner->mipLevelCount != mipLevelCount ||
+			 owner->format != format || owner->computePipeline != computePipeline))
+		{
+			gRetiredMipTextures.push_back({std::move(owner), GetTickCount64()});
+		}
+		if (!owner)
+		{
+			owner = std::make_unique<MipTextureResources>();
+			owner->descriptorRegionCount = sharedMipDescriptorRegionCount;
+		}
+
+		mipPass.resources = owner.get();
+		mipPass.descriptorRegion = owner->nextDescriptorRegion;
+		if (!EnsureMipTextureResources(deviceResources, mipPass, *owner, computePipeline, outError))
+			return nullptr;
+		owner->nextDescriptorRegion = (owner->nextDescriptorRegion + 1) % (std::max)(1u, owner->descriptorRegionCount);
+		return owner.get();
 	}
 
 	void RestoreRootArguments(
@@ -871,39 +1057,225 @@ namespace RenderPassMipChain
 		RestoreRootArguments(commandList, gameState, computePipeline, true);
 	}
 
+	//fusing is bit-exact only where every level the old path re-read from the texture can be reproduced in group
+	//memory: float formats (16-bit ones are rounded through half precision exactly like a store and reload).
+	bool IsExactMultiLevelFormat(DXGI_FORMAT format, bool& outQuantizeToHalf)
+	{
+		outQuantizeToHalf = false;
+		switch (format)
+		{
+		case DXGI_FORMAT_R16G16B16A16_FLOAT:
+		case DXGI_FORMAT_R16G16_FLOAT:
+		case DXGI_FORMAT_R16_FLOAT:
+			outQuantizeToHalf = true;
+			return true;
+		case DXGI_FORMAT_R32G32B32A32_FLOAT:
+		case DXGI_FORMAT_R32G32_FLOAT:
+		case DXGI_FORMAT_R32_FLOAT:
+			return true;
+		default:
+			return false;
+		}
+	}
+
+	UINT CoveredSourceExtent(UINT sourceWidth, UINT sourceHeight, const RenderPass::ActiveViewRegion& activeRegion)
+	{
+		if (activeRegion.IsFull())
+			return 0u;
+		const UINT activeSourceWidth = (std::min)(sourceWidth, (std::max)(1u, static_cast<UINT>(
+			std::ceil(static_cast<double>(sourceWidth) * activeRegion.fractionX - 1.0e-3))));
+		const UINT activeSourceHeight = (std::min)(sourceHeight, (std::max)(1u, static_cast<UINT>(
+			std::ceil(static_cast<double>(sourceHeight) * activeRegion.fractionY - 1.0e-3))));
+		if (activeSourceWidth > 0xFFFFu || activeSourceHeight > 0xFFFFu)
+			return 0u;
+		return activeSourceWidth | (activeSourceHeight << 16);
+	}
+
+	//the multi-level generator contract (see MultiLevelDestinationCount). Each dispatch reads one level (the game
+	//texture for the base copy) and writes its first reduction from texture loads, then further 2x2 reductions
+	//from group memory. A reduction after the first is fused only while its source level has even dimensions, so
+	//every footprint stays inside one thread group's tile (filters such as the velocity foreground select use
+	//wider footprints on odd sizes). Dynamic resolution and inexact formats generate one level per dispatch.
+	bool RecordMultiLevelMipGeneration(
+		const ResolvedMipPass& mipPass,
+		ID3D12GraphicsCommandList* commandList,
+		DeviceResources& deviceResources,
+		ID3D12PipelineState* pipeline,
+		const RenderPass::ActiveViewRegion& activeRegion)
+	{
+		MipTextureResources& resources = *mipPass.resources;
+		const D3D12_RESOURCE_STATES shaderReadableState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+		const D3D12_RESOURCE_STATES generationWriteState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+
+		if (resources.allSubresourcesShaderReadable)
+		{
+			D3D12_RESOURCE_BARRIER barrier{};
+			barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+			barrier.Transition.pResource = resources.texture.Get();
+			barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+			barrier.Transition.StateBefore = shaderReadableState;
+			barrier.Transition.StateAfter = generationWriteState;
+			commandList->ResourceBarrier(1, &barrier);
+		}
+
+		bool quantizeToHalf = false;
+		const bool fuse = activeRegion.IsFull() && IsExactMultiLevelFormat(resources.format, quantizeToHalf);
+		const UINT sourceIncrement = deviceResources.shaderResourceDescriptorIncrement;
+		D3D12_GPU_DESCRIPTOR_HANDLE regionStart = resources.sourceHeap->GetGPUDescriptorHandleForHeapStart();
+		regionStart.ptr += static_cast<UINT64>(mipPass.descriptorRegion % resources.descriptorRegionCount) *
+						   resources.descriptorRegionSize * sourceIncrement;
+		//region layout: [0] the game source SRV, [1 + level] an SRV of level, [mipLevelCount + level] a UAV of level.
+		const auto sourceView = [&](UINT index)
+		{
+			D3D12_GPU_DESCRIPTOR_HANDLE handle = regionStart;
+			handle.ptr += static_cast<UINT64>(index) * sourceIncrement;
+			return handle;
+		};
+		const auto levelUnorderedAccessView = [&](UINT level)
+		{
+			D3D12_GPU_DESCRIPTOR_HANDLE handle = regionStart;
+			handle.ptr += static_cast<UINT64>(resources.mipLevelCount + level) * sourceIncrement;
+			return handle;
+		};
+		const auto levelWidth = [&](UINT level) { return (std::max)(1u, resources.width >> level); };
+		const auto levelHeight = [&](UINT level) { return (std::max)(1u, resources.height >> level); };
+
+		ID3D12DescriptorHeap* sourceHeap = resources.sourceHeap.Get();
+		commandList->SetDescriptorHeaps(1, &sourceHeap);
+		commandList->SetComputeRootSignature(deviceResources.multiLevelRootSignature.Get());
+		commandList->SetPipelineState(pipeline);
+
+		uint64_t generatedTexels = 0;
+		UINT dispatchCount = 0;
+		UINT nextLevel = 0;
+		while (nextLevel < resources.mipLevelCount)
+		{
+			const bool copyBaseLevel = nextLevel == 0;
+			const UINT firstDownsampleLevel = copyBaseLevel ? 1u : nextLevel;
+			UINT downsampleCount = 0;
+			if (firstDownsampleLevel < resources.mipLevelCount && (!copyBaseLevel || fuse))
+			{
+				downsampleCount = 1;
+				while (fuse && downsampleCount < MultiLevelMaximumDownsamples &&
+					   firstDownsampleLevel + downsampleCount < resources.mipLevelCount)
+				{
+					const UINT stageSourceLevel = firstDownsampleLevel + downsampleCount - 1;
+					if ((levelWidth(stageSourceLevel) & 1u) || (levelHeight(stageSourceLevel) & 1u))
+						break;
+					++downsampleCount;
+				}
+			}
+
+			const UINT sourceLevel = copyBaseLevel ? 0u : nextLevel - 1;
+			const UINT sourceWidth = levelWidth(sourceLevel);
+			const UINT sourceHeight = levelHeight(sourceLevel);
+			//the base copy reads the game texture ([0]); a reduction reads the SRV of the level above ([1 + level]).
+			const D3D12_GPU_DESCRIPTOR_HANDLE source = sourceView(copyBaseLevel ? 0u : sourceLevel + 1u);
+			const UINT firstWrittenLevel = copyBaseLevel ? 0u : nextLevel;
+			//only a base copy can run without a reduction (one-level-per-dispatch mode, or a one-level chain).
+			const UINT lastWrittenLevel = downsampleCount ? firstDownsampleLevel + downsampleCount - 1u : 0u;
+
+			UINT groupCountX = 0;
+			UINT groupCountY = 0;
+			if (copyBaseLevel)
+			{
+				//each thread copies a 2x2 block of the base level; the generated part follows the active view.
+				const UINT generatedWidth = activeRegion.IsFull() ? sourceWidth : RenderPass::ScaleExtentToActiveRegion(sourceWidth, activeRegion.fractionX);
+				const UINT generatedHeight = activeRegion.IsFull() ? sourceHeight : RenderPass::ScaleExtentToActiveRegion(sourceHeight, activeRegion.fractionY);
+				groupCountX = (generatedWidth + 15u) / 16u;
+				groupCountY = (generatedHeight + 15u) / 16u;
+			}
+			else
+			{
+				const UINT destinationWidth = levelWidth(firstDownsampleLevel);
+				const UINT destinationHeight = levelHeight(firstDownsampleLevel);
+				const UINT generatedWidth = activeRegion.IsFull() ? destinationWidth : RenderPass::ScaleExtentToActiveRegion(destinationWidth, activeRegion.fractionX);
+				const UINT generatedHeight = activeRegion.IsFull() ? destinationHeight : RenderPass::ScaleExtentToActiveRegion(destinationHeight, activeRegion.fractionY);
+				groupCountX = (generatedWidth + 7u) / 8u;
+				groupCountY = (generatedHeight + 7u) / 8u;
+			}
+
+			const UINT constants[MultiLevelConstantCount] = {
+				copyBaseLevel ? 1u : 0u,
+				sourceWidth,
+				sourceHeight,
+				copyBaseLevel ? 0u : CoveredSourceExtent(sourceWidth, sourceHeight, activeRegion),
+				downsampleCount,
+				quantizeToHalf ? 1u : 0u,
+				0u,
+				0u};
+			commandList->SetComputeRootDescriptorTable(0, source);
+			commandList->SetComputeRoot32BitConstants(1, MultiLevelConstantCount, constants, 0);
+			//slot s writes level firstWrittenLevel + s; unused slots repeat the last written level (never stored to).
+			for (UINT slot = 0; slot < MultiLevelDestinationCount; ++slot)
+			{
+				const UINT level = (std::min)(firstWrittenLevel + slot, lastWrittenLevel);
+				commandList->SetComputeRootDescriptorTable(2 + slot, levelUnorderedAccessView(level));
+			}
+			commandList->Dispatch((std::max)(groupCountX, 1u), (std::max)(groupCountY, 1u), 1);
+			++dispatchCount;
+
+			std::array<D3D12_RESOURCE_BARRIER, MultiLevelDestinationCount> barriers{};
+			UINT barrierCount = 0;
+			for (UINT level = firstWrittenLevel; level <= lastWrittenLevel; ++level)
+			{
+				generatedTexels += static_cast<uint64_t>(levelWidth(level)) * levelHeight(level);
+				D3D12_RESOURCE_BARRIER& barrier = barriers[barrierCount++];
+				barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+				barrier.Transition.pResource = resources.texture.Get();
+				barrier.Transition.Subresource = level;
+				barrier.Transition.StateBefore = generationWriteState;
+				barrier.Transition.StateAfter = shaderReadableState;
+			}
+			commandList->ResourceBarrier(barrierCount, barriers.data());
+			nextLevel = lastWrittenLevel + 1;
+		}
+
+		PerformanceMetrics::Increment(PerformanceMetrics::Counter::MipLevelDraw, dispatchCount);
+		PerformanceMetrics::Increment(PerformanceMetrics::Counter::MipTexels, generatedTexels);
+		resources.allSubresourcesShaderReadable = true;
+		return true;
+	}
+
 	bool RecordMipGeneration(
 		const ResolvedMipPass& mipPass,
 		ID3D12GraphicsCommandList* commandList,
 		DeviceResources& deviceResources,
 		ID3D12PipelineState* pipeline,
 		bool computePipeline,
-		std::string& outError)
+		bool multiLevel,
+		std::string& outError,
+		const RenderPass::ActiveViewRegion& activeRegion = {})
 	{
 		PerformanceMetrics::ScopedTimer timer(PerformanceMetrics::Timing::RecordMipGeneration);
+		if (computePipeline && multiLevel)
+			return RecordMultiLevelMipGeneration(mipPass, commandList, deviceResources, pipeline, activeRegion);
 		MipTextureResources& resources = *mipPass.resources;
+		D3D12_RESOURCE_STATES shaderReadableState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+		D3D12_RESOURCE_STATES generationWriteState = D3D12_RESOURCE_STATE_RENDER_TARGET;
+
+		if (computePipeline)
+		{
+			shaderReadableState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+			generationWriteState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+		}
+
 		if (resources.allSubresourcesShaderReadable)
 		{
-			std::array<D3D12_RESOURCE_BARRIER, sizeof(UINT) * 8> barriers{};
-			for (UINT mipLevel = 0; mipLevel < resources.mipLevelCount; ++mipLevel)
-			{
-				D3D12_RESOURCE_BARRIER& barrier = barriers[mipLevel];
-				barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-				barrier.Transition.pResource = resources.texture.Get();
-				barrier.Transition.Subresource = mipLevel;
-				barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-				barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
-				if (computePipeline)
-				{
-					barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-					barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-				}
-			}
-			commandList->ResourceBarrier(resources.mipLevelCount, barriers.data());
+			D3D12_RESOURCE_BARRIER barrier{};
+			barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+			barrier.Transition.pResource = resources.texture.Get();
+			barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+			barrier.Transition.StateBefore = shaderReadableState;
+			barrier.Transition.StateAfter = generationWriteState;
+			commandList->ResourceBarrier(1, &barrier);
 		}
 
 		const UINT sourceIncrement = deviceResources.shaderResourceDescriptorIncrement;
 		const UINT renderTargetIncrement = deviceResources.renderTargetDescriptorIncrement;
 		D3D12_GPU_DESCRIPTOR_HANDLE source = resources.sourceHeap->GetGPUDescriptorHandleForHeapStart();
+		source.ptr += static_cast<UINT64>(mipPass.descriptorRegion % resources.descriptorRegionCount) *
+					  resources.descriptorRegionSize * sourceIncrement;
 		D3D12_GPU_DESCRIPTOR_HANDLE unorderedAccess = source;
 		unorderedAccess.ptr += static_cast<UINT64>(resources.mipLevelCount) * sourceIncrement;
 		D3D12_CPU_DESCRIPTOR_HANDLE renderTarget{};
@@ -934,15 +1306,32 @@ namespace RenderPassMipChain
 				sourceHeight = (std::max)(1u, resources.height >> (destinationMip - 1));
 				sourceIsOriginalTexture = 0;
 			}
-			const UINT constants[4] = {sourceIsOriginalTexture, sourceWidth, sourceHeight, 0u};
+			//under dynamic resolution only the active view of each level holds this frame's image. the fourth
+			//constant packs the source level's covered extent (width | height << 16, zero = whole level) so
+			//filters can clamp their taps inside it; levels are generated only over the covered part.
+			UINT activeSource = 0u;
+			UINT generatedWidth = destinationWidth;
+			UINT generatedHeight = destinationHeight;
+			if (!activeRegion.IsFull())
+			{
+				const UINT activeSourceWidth = (std::min)(sourceWidth, (std::max)(1u, static_cast<UINT>(
+					std::ceil(static_cast<double>(sourceWidth) * activeRegion.fractionX - 1.0e-3))));
+				const UINT activeSourceHeight = (std::min)(sourceHeight, (std::max)(1u, static_cast<UINT>(
+					std::ceil(static_cast<double>(sourceHeight) * activeRegion.fractionY - 1.0e-3))));
+				if (activeSourceWidth <= 0xFFFFu && activeSourceHeight <= 0xFFFFu)
+					activeSource = activeSourceWidth | (activeSourceHeight << 16);
+				generatedWidth = RenderPass::ScaleExtentToActiveRegion(destinationWidth, activeRegion.fractionX);
+				generatedHeight = RenderPass::ScaleExtentToActiveRegion(destinationHeight, activeRegion.fractionY);
+			}
+			const UINT constants[4] = {sourceIsOriginalTexture, sourceWidth, sourceHeight, activeSource};
 			if (computePipeline)
 			{
 				commandList->SetComputeRootDescriptorTable(0, source);
 				commandList->SetComputeRoot32BitConstants(1, 4, constants, 0);
 				commandList->SetComputeRootDescriptorTable(2, unorderedAccess);
 				commandList->Dispatch(
-					(destinationWidth + 7u) / 8u,
-					(destinationHeight + 7u) / 8u,
+					(generatedWidth + 7u) / 8u,
+					(generatedHeight + 7u) / 8u,
 					1);
 			}
 			else
@@ -951,7 +1340,8 @@ namespace RenderPassMipChain
 				viewport.Width = static_cast<float>(destinationWidth);
 				viewport.Height = static_cast<float>(destinationHeight);
 				viewport.MaxDepth = 1.0f;
-				const D3D12_RECT scissor{0, 0, static_cast<LONG>(destinationWidth), static_cast<LONG>(destinationHeight)};
+				//the viewport keeps the level's full size so UVs are unchanged; the scissor skips the uncovered part.
+				const D3D12_RECT scissor{0, 0, static_cast<LONG>(generatedWidth), static_cast<LONG>(generatedHeight)};
 
 				commandList->SetGraphicsRootDescriptorTable(0, source);
 				commandList->SetGraphicsRoot32BitConstants(1, 4, constants, 0);
@@ -961,28 +1351,13 @@ namespace RenderPassMipChain
 				commandList->DrawInstanced(3, 1, 0, 0);
 			}
 
-			if (computePipeline)
-			{
-				D3D12_RESOURCE_BARRIER barriers[2]{};
-				barriers[0].Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
-				barriers[0].UAV.pResource = resources.texture.Get();
-				barriers[1].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-				barriers[1].Transition.pResource = resources.texture.Get();
-				barriers[1].Transition.Subresource = destinationMip;
-				barriers[1].Transition.StateBefore = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-				barriers[1].Transition.StateAfter = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-				commandList->ResourceBarrier(2, barriers);
-			}
-			else
-			{
-				D3D12_RESOURCE_BARRIER barrier{};
-				barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-				barrier.Transition.pResource = resources.texture.Get();
-				barrier.Transition.Subresource = destinationMip;
-				barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
-				barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-				commandList->ResourceBarrier(1, &barrier);
-			}
+			D3D12_RESOURCE_BARRIER barrier{};
+			barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+			barrier.Transition.pResource = resources.texture.Get();
+			barrier.Transition.Subresource = destinationMip;
+			barrier.Transition.StateBefore = generationWriteState;
+			barrier.Transition.StateAfter = shaderReadableState;
+			commandList->ResourceBarrier(1, &barrier);
 
 			source.ptr += sourceIncrement;
 			if (computePipeline)
@@ -1179,7 +1554,8 @@ namespace RenderPassMipChain
 		const GraphicsStateSnapshot& oppositePipelineState,
 		bool computePipeline,
 		RenderPassTexturePool::TextureView& outTexture,
-		std::string& outError)
+		std::string& outError,
+		const RenderPass::ActiveViewRegion& activeRegion)
 	{
 		outTexture = {};
 		outError.clear();
@@ -1224,15 +1600,14 @@ namespace RenderPassMipChain
 
 		HookD3D12::ScopedRenderPassInjection injectionScope;
 		DeviceResources* deviceResources = GetDeviceResources(device, outError);
-		mipPass.resources = &slot->mipTexturesByRenderPassId[renderPass.id];
-		if (!deviceResources || !EnsureMipTextureResources(
-									*deviceResources, mipPass, *mipPass.resources, computePipeline, outError))
+		if (!deviceResources || !AcquireSharedMipTextureResources(*deviceResources, mipPass, computePipeline, outError))
 		{
 			DiscardUnusedExecutionSlot(commandList, slot);
 			return false;
 		}
+		bool multiLevel = false;
 		ID3D12PipelineState* pipeline = GetGeneratorPipeline(
-			*deviceResources, renderPass, mipPass.resources->format, computePipeline, outError);
+			*deviceResources, renderPass, mipPass.resources->format, computePipeline, multiLevel, outError);
 		if (!pipeline)
 		{
 			DiscardUnusedExecutionSlot(commandList, slot);
@@ -1244,15 +1619,15 @@ namespace RenderPassMipChain
 		commandList->BeginEvent(0, resources.eventName.c_str(),
 								static_cast<UINT>((resources.eventName.size() + 1) * sizeof(wchar_t)));
 		const bool succeeded = RecordMipGeneration(
-			mipPass, commandList, *deviceResources, pipeline, computePipeline, outError);
+			mipPass, commandList, *deviceResources, pipeline, computePipeline, multiLevel, outError, activeRegion);
 		RestoreGameState(commandList, gameState, computePipeline);
 		RestoreRootArguments(commandList, oppositePipelineState, !computePipeline, true);
 		commandList->EndEvent();
 		if (!succeeded)
 			return false;
 
-		//The fenced execution slot owns the allocation until all recorded GPU uses
-		//finish. Consumers only borrow its read-only view for this graph execution.
+		//The shared store owns the allocation (a replaced chain is retired for a few seconds, longer than
+		//any GPU use). Consumers only borrow its read-only view for this graph execution.
 		outTexture.resource = resources.texture;
 		outTexture.shaderViewHeap = resources.fullMipChainHeap;
 		outTexture.shaderResourceView = resources.fullMipChainDescriptor;
@@ -1367,11 +1742,13 @@ namespace RenderPassMipChain
 						result.error))
 					continue;
 
+				bool multiLevel = false;
 				ID3D12PipelineState* pipeline = GetGeneratorPipeline(
 					*deviceResources,
 					*mipPass.renderPass,
 					mipPass.resources->format,
 					computePipeline,
+					multiLevel,
 					result.error);
 				if (!pipeline)
 					continue;
@@ -1383,6 +1760,7 @@ namespace RenderPassMipChain
 						*deviceResources,
 						pipeline,
 						computePipeline,
+						multiLevel,
 						result.error))
 				{
 					continue;
@@ -1567,6 +1945,11 @@ namespace RenderPassMipChain
 			gQueueFences.clear();
 			gRecordedCommandListCount.store(0, std::memory_order_release);
 		}
+		{
+			std::lock_guard<std::mutex> lock(gSharedMipTextureMutex);
+			gSharedMipTextures.clear();
+			gRetiredMipTextures.clear();
+		}
 		std::lock_guard<std::mutex> lock(gDeviceResourcesMutex);
 		gDeviceResources.clear();
 		gThreadDeviceResourcesLookup = {};
@@ -1574,5 +1957,57 @@ namespace RenderPassMipChain
 		gNextThreadGeneratorPipelineLookup = 0;
 		gThreadMipBindingLookups = {};
 		gNextThreadMipBindingLookup = 0;
+	}
+
+	MipChainMemoryStatistics GetMemoryStatistics()
+	{
+		static MipChainMemoryStatistics last{};
+		MipChainMemoryStatistics statistics{};
+		{
+			std::unique_lock<std::mutex> lock(gSharedMipTextureMutex, std::try_to_lock);
+			if (!lock.owns_lock())
+				return last;
+			for (const auto& device : gSharedMipTextures)
+			{
+				for (const auto& entry : device.second)
+				{
+					if (entry.second && entry.second->texture)
+					{
+						++statistics.sharedTextures;
+						statistics.sharedBytes += entry.second->allocationBytes;
+					}
+				}
+			}
+			for (const RetiredMipTexture& retired : gRetiredMipTextures)
+			{
+				if (retired.resources && retired.resources->texture)
+				{
+					++statistics.retiredTextures;
+					statistics.retiredBytes += retired.resources->allocationBytes;
+				}
+			}
+		}
+		{
+			std::unique_lock<std::mutex> lock(gExecutionPoolMutex, std::try_to_lock);
+			if (!lock.owns_lock())
+				return last;
+			for (const auto& pool : gCommandListPools)
+			{
+				statistics.executionSlots += pool.second.slots.size();
+				for (const std::unique_ptr<ExecutionSlot>& slot : pool.second.slots)
+				{
+					for (const auto& entry : slot->mipTexturesByRenderPassId)
+					{
+						if (entry.second.texture)
+						{
+							++statistics.slotTextures;
+							statistics.slotBytes += entry.second.allocationBytes;
+						}
+					}
+				}
+			}
+		}
+		last = statistics;
+		return statistics;
 	}
 } //namespace RenderPassMipChain

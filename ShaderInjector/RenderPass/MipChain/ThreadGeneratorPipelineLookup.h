@@ -15,5 +15,6 @@ namespace RenderPassMipChain
 		DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
 		bool computePipeline = false;
 		ID3D12PipelineState* pipelineState = nullptr;
+		bool multiLevel = false;
 	};
 } //namespace RenderPassMipChain

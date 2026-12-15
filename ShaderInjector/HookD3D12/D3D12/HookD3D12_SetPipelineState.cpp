@@ -44,18 +44,19 @@ namespace HookD3D12
 			commandListState.boundPipelineState.store(boundPipelineState, std::memory_order_release);
 
 			if (boundPipelineState != pipelineState)
-				RecordReplacementBinding(boundPipelineState, commandList);
+				RecordReplacementBinding(boundPipelineState, commandList, commandListState);
 
 			Original_SetPipelineState(commandList, boundPipelineState);
 			return;
 		}
 
+		PerformanceMetrics::Increment(PerformanceMetrics::Counter::SetPipelineStateSlowPath);
+
 		{
 			std::lock_guard<std::mutex> lock(gPipelineMutex);
 
-			if (gPipelineStateOverridesDirty.load(std::memory_order_acquire))
-				RebuildPipelineStateOverrideMap();
-
+			//the override map is republished on the present thread (PublishPipelineStateOverridesIfDirty);
+			//rebuilding it here stalled every recording thread behind an O(all PSOs) walk.
 			if (!IsKnownPipelineStateLocked(pipelineState))
 			{
 				ID3D12RootSignature* observedGraphicsRootSignature = commandListState.graphicsRootSignature.load(std::memory_order_acquire);
@@ -87,7 +88,7 @@ namespace HookD3D12
 		commandListState.boundPipelineState.store(boundPipelineState, std::memory_order_release);
 
 		if (boundPipelineState != pipelineState)
-			RecordReplacementBinding(boundPipelineState, commandList);
+			RecordReplacementBinding(boundPipelineState, commandList, commandListState);
 
 		Original_SetPipelineState(commandList, boundPipelineState);
 	}
