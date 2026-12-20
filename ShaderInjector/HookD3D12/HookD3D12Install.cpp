@@ -70,6 +70,42 @@ namespace HookD3D12
 		return true;
 	}
 
+	// Callers hold hookInstallationMutex. A wrapper and its underlying device can
+	// expose different targets for the same method. Each detour has one original
+	// callback, so replacing it would send native calls back through the wrapper.
+	static bool InstallMethodOnce(void* target, void* detour, void** original)
+	{
+		if (*original)
+			return true;
+
+		void* trampoline = nullptr;
+		if (MH_CreateHook(target, detour, &trampoline) != MH_OK)
+			return false;
+
+		// Publish the original before any thread can enter the hook.
+		*original = trampoline;
+		const MH_STATUS status = MH_EnableHook(target);
+		if (status == MH_OK || status == MH_ERROR_ENABLED)
+			return true;
+
+		MH_RemoveHook(target);
+		*original = nullptr;
+		return false;
+	}
+
+	template<class Method>
+	static void InstallPipelineMethod(void* target, Method hook, Method& original, const char* name)
+	{
+		if (original)
+			return;
+
+		const std::string message = std::string("HookD3D12Install->InstallPipelineHooksForDevice: ") + name;
+		if (InstallMethodOnce(target, reinterpret_cast<void*>(hook), reinterpret_cast<void**>(&original)))
+			ShaderInjectorGUI::WriteToRuntimeLog(message + " hook installed");
+		else
+			ShaderInjectorGUI::WriteToRuntimeLogError(message + " hook failed");
+	}
+
 	void InstallPipelineHooksForDevice(ID3D12Device* device)
 	{
 		if (!device)
@@ -83,63 +119,25 @@ namespace HookD3D12
 		if (!graphicsPipelineHookedDeviceVTables.insert(deviceVTableKey).second)
 			return;
 
-		MH_STATUS statusGraphicsPipelineCreate = MH_CreateHook(deviceVTable[VTableIndex::indexCreateGraphicsPipelineState], &Hook_CreateGraphicsPipelineState, reinterpret_cast<void**>(&Original_CreateGraphicsPipelineState));
-		MH_STATUS statusGraphicsPipelineEnable = MH_EnableHook(deviceVTable[VTableIndex::indexCreateGraphicsPipelineState]);
-
-		MH_STATUS statusComputePipelineCreate = MH_CreateHook(deviceVTable[VTableIndex::indexCreateComputePipelineState], &Hook_CreateComputePipelineState, reinterpret_cast<void**>(&Original_CreateComputePipelineState));
-		MH_STATUS statusComputePipelineEnable = MH_EnableHook(deviceVTable[VTableIndex::indexCreateComputePipelineState]);
-
-		MH_STATUS statusRootSignatureCreate = MH_CreateHook(deviceVTable[VTableIndex::indexCreateRootSignature], &Hook_CreateRootSignature, reinterpret_cast<void**>(&Original_CreateRootSignature));
-		MH_STATUS statusRootSignatureEnable = MH_EnableHook(deviceVTable[VTableIndex::indexCreateRootSignature]);
+		InstallPipelineMethod(deviceVTable[VTableIndex::indexCreateGraphicsPipelineState], &Hook_CreateGraphicsPipelineState, Original_CreateGraphicsPipelineState, "CreateGraphicsPipelineState");
+		InstallPipelineMethod(deviceVTable[VTableIndex::indexCreateComputePipelineState], &Hook_CreateComputePipelineState, Original_CreateComputePipelineState, "CreateComputePipelineState");
+		InstallPipelineMethod(deviceVTable[VTableIndex::indexCreateRootSignature], &Hook_CreateRootSignature, Original_CreateRootSignature, "CreateRootSignature");
 
 		ID3D12Device2* device2 = nullptr;
-
 		if (SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&device2))))
 		{
 			void** device2VTable = *reinterpret_cast<void***>(device2);
-
-			MH_STATUS statusCreatePipelineStateCreate = MH_CreateHook(device2VTable[VTableIndex::indexCreatePipelineState], &Hook_CreatePipelineState, reinterpret_cast<void**>(&Original_CreatePipelineState));
-			MH_STATUS statusCreatePipelineStateEnable = MH_EnableHook(device2VTable[VTableIndex::indexCreatePipelineState]);
-
-			if (statusCreatePipelineStateCreate == MH_OK && statusCreatePipelineStateEnable == MH_OK)
-				ShaderInjectorGUI::WriteToRuntimeLog("HookD3D12Install->InstallPipelineHooksForDevice: CreatePipelineState hook installed");
-			else
-				ShaderInjectorGUI::WriteToRuntimeLogError("HookD3D12Install->InstallPipelineHooksForDevice: CreatePipelineState hook failed");
-
+			InstallPipelineMethod(device2VTable[VTableIndex::indexCreatePipelineState], &Hook_CreatePipelineState, Original_CreatePipelineState, "CreatePipelineState");
 			device2->Release();
 		}
 
 		ID3D12Device1* device1 = nullptr;
-
 		if (SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&device1))))
 		{
 			void** device1VTable = *reinterpret_cast<void***>(device1);
-
-			MH_STATUS statusCreatePipelineLibraryCreate = MH_CreateHook(device1VTable[VTableIndex::indexCreatePipelineLibrary], &Hook_CreatePipelineLibrary, reinterpret_cast<void**>(&Original_CreatePipelineLibrary));
-			MH_STATUS statusCreatePipelineLibraryEnable = MH_EnableHook(device1VTable[VTableIndex::indexCreatePipelineLibrary]);
-
+			InstallPipelineMethod(device1VTable[VTableIndex::indexCreatePipelineLibrary], &Hook_CreatePipelineLibrary, Original_CreatePipelineLibrary, "CreatePipelineLibrary");
 			device1->Release();
-
-			if (statusCreatePipelineLibraryCreate == MH_OK && statusCreatePipelineLibraryEnable == MH_OK)
-				ShaderInjectorGUI::WriteToRuntimeLog("HookD3D12Install->InstallPipelineHooksForDevice: CreatePipelineLibrary hook installed");
-			else
-				ShaderInjectorGUI::WriteToRuntimeLogError("HookD3D12Install->InstallPipelineHooksForDevice: CreatePipelineLibrary hook failed");
 		}
-
-		if (statusGraphicsPipelineCreate == MH_OK && statusGraphicsPipelineEnable == MH_OK)
-			ShaderInjectorGUI::WriteToRuntimeLog("HookD3D12Install->InstallPipelineHooksForDevice: CreateGraphicsPipelineState hook installed");
-		else
-			ShaderInjectorGUI::WriteToRuntimeLogError("HookD3D12Install->InstallPipelineHooksForDevice: CreateGraphicsPipelineState hook failed");
-
-		if (statusComputePipelineCreate == MH_OK && statusComputePipelineEnable == MH_OK)
-			ShaderInjectorGUI::WriteToRuntimeLog("HookD3D12Install->InstallPipelineHooksForDevice: CreateComputePipelineState hook installed");
-		else
-			ShaderInjectorGUI::WriteToRuntimeLogError("HookD3D12Install->InstallPipelineHooksForDevice: CreateComputePipelineState hook failed");
-
-		if (statusRootSignatureCreate == MH_OK && statusRootSignatureEnable == MH_OK)
-			ShaderInjectorGUI::WriteToRuntimeLog("HookD3D12Install->InstallPipelineHooksForDevice: CreateRootSignature hook installed");
-		else
-			ShaderInjectorGUI::WriteToRuntimeLogError("HookD3D12Install->InstallPipelineHooksForDevice: CreateRootSignature hook failed");
 	}
 
 	static void InstallMeshDispatchHookForCommandList(ID3D12GraphicsCommandList* commandList)
@@ -154,9 +152,7 @@ namespace HookD3D12
 			std::lock_guard<std::mutex> installationLock(hookInstallationMutex);
 			if (meshCommandListHookedVTables.find(meshVTable) == meshCommandListHookedVTables.end())
 			{
-				const MH_STATUS createStatus = MH_CreateHook(meshVTable[VTableIndex::indexDispatchMesh], &Hook_DispatchMesh, reinterpret_cast<void**>(&Original_DispatchMesh));
-				const MH_STATUS enableStatus = MH_EnableHook(meshVTable[VTableIndex::indexDispatchMesh]);
-				if ((createStatus == MH_OK || createStatus == MH_ERROR_ALREADY_CREATED) && (enableStatus == MH_OK || enableStatus == MH_ERROR_ENABLED) && Original_DispatchMesh)
+				if (InstallMethodOnce(meshVTable[VTableIndex::indexDispatchMesh], reinterpret_cast<void*>(&Hook_DispatchMesh), reinterpret_cast<void**>(&Original_DispatchMesh)))
 				{
 					meshCommandListHookedVTables.insert(meshVTable);
 					fastMeshCommandListHookedVTable.store(meshVTable, std::memory_order_release);
@@ -197,41 +193,36 @@ namespace HookD3D12
 			return;
 		}
 
-		MH_STATUS resetCreate = MH_CreateHook(commandListVTable[VTableIndex::indexResetGraphicsCommandList], &Hook_ResetGraphicsCommandList, reinterpret_cast<void**>(&Original_ResetGraphicsCommandList));
-		MH_STATUS resetEnable = MH_EnableHook(commandListVTable[VTableIndex::indexResetGraphicsCommandList]);
+		const bool resetInstalled = InstallMethodOnce(commandListVTable[VTableIndex::indexResetGraphicsCommandList], reinterpret_cast<void*>(&Hook_ResetGraphicsCommandList), reinterpret_cast<void**>(&Original_ResetGraphicsCommandList));
 
-		MH_STATUS setPipelineCreate = MH_CreateHook(commandListVTable[VTableIndex::indexSetPipelineState], &Hook_SetPipelineState, reinterpret_cast<void**>(&Original_SetPipelineState));
-		MH_STATUS setPipelineEnable = MH_EnableHook(commandListVTable[VTableIndex::indexSetPipelineState]);
-		MH_STATUS executeIndirectCreate = MH_CreateHook(commandListVTable[VTableIndex::indexExecuteIndirect], &Hook_ExecuteIndirect, reinterpret_cast<void**>(&Original_ExecuteIndirect));
-		MH_STATUS executeIndirectEnable = MH_EnableHook(commandListVTable[VTableIndex::indexExecuteIndirect]);
+		const bool setPipelineInstalled = InstallMethodOnce(commandListVTable[VTableIndex::indexSetPipelineState], reinterpret_cast<void*>(&Hook_SetPipelineState), reinterpret_cast<void**>(&Original_SetPipelineState));
+		const bool executeIndirectInstalled = InstallMethodOnce(commandListVTable[VTableIndex::indexExecuteIndirect], reinterpret_cast<void*>(&Hook_ExecuteIndirect), reinterpret_cast<void**>(&Original_ExecuteIndirect));
 
-		MH_STATUS setComputeRootCreate = MH_CreateHook(commandListVTable[VTableIndex::indexSetComputeRootSignature], &Hook_SetComputeRootSignature, reinterpret_cast<void**>(&Original_SetComputeRootSignature));
-		MH_STATUS setComputeRootEnable = MH_EnableHook(commandListVTable[VTableIndex::indexSetComputeRootSignature]);
+		const bool setComputeRootInstalled = InstallMethodOnce(commandListVTable[VTableIndex::indexSetComputeRootSignature], reinterpret_cast<void*>(&Hook_SetComputeRootSignature), reinterpret_cast<void**>(&Original_SetComputeRootSignature));
 
-		MH_STATUS setGraphicsRootCreate = MH_CreateHook(commandListVTable[VTableIndex::indexSetGraphicsRootSignature], &Hook_SetGraphicsRootSignature, reinterpret_cast<void**>(&Original_SetGraphicsRootSignature));
-		MH_STATUS setGraphicsRootEnable = MH_EnableHook(commandListVTable[VTableIndex::indexSetGraphicsRootSignature]);
+		const bool setGraphicsRootInstalled = InstallMethodOnce(commandListVTable[VTableIndex::indexSetGraphicsRootSignature], reinterpret_cast<void*>(&Hook_SetGraphicsRootSignature), reinterpret_cast<void**>(&Original_SetGraphicsRootSignature));
 
-		if (resetCreate == MH_OK && resetEnable == MH_OK)
+		if (resetInstalled)
 			ShaderInjectorGUI::WriteToRuntimeLog("HookD3D12Install->InstallCommandListHooksForCommandList: CommandList Reset hook installed");
 		else
 			ShaderInjectorGUI::WriteToRuntimeLogError("HookD3D12Install->InstallCommandListHooksForCommandList: CommandList Reset hook failed");
 
-		if (setPipelineCreate == MH_OK && setPipelineEnable == MH_OK)
+		if (setPipelineInstalled)
 			ShaderInjectorGUI::WriteToRuntimeLog("HookD3D12Install->InstallCommandListHooksForCommandList: SetPipelineState hook installed");
 		else
 			ShaderInjectorGUI::WriteToRuntimeLogError("HookD3D12Install->InstallCommandListHooksForCommandList: SetPipelineState hook failed");
 
-		if ((executeIndirectCreate == MH_OK || executeIndirectCreate == MH_ERROR_ALREADY_CREATED) && (executeIndirectEnable == MH_OK || executeIndirectEnable == MH_ERROR_ENABLED))
+		if (executeIndirectInstalled)
 			ShaderInjectorGUI::WriteToRuntimeLog("HookD3D12Install->InstallCommandListHooksForCommandList: ExecuteIndirect hook installed");
 		else
 			ShaderInjectorGUI::WriteToRuntimeLogError("HookD3D12Install->InstallCommandListHooksForCommandList: ExecuteIndirect hook failed");
 
-		if (setComputeRootCreate == MH_OK && setComputeRootEnable == MH_OK)
+		if (setComputeRootInstalled)
 			ShaderInjectorGUI::WriteToRuntimeLog("HookD3D12Install->InstallCommandListHooksForCommandList: SetComputeRootSignature hook installed");
 		else
 			ShaderInjectorGUI::WriteToRuntimeLogError("HookD3D12Install->InstallCommandListHooksForCommandList: SetComputeRootSignature hook failed");
 
-		if (setGraphicsRootCreate == MH_OK && setGraphicsRootEnable == MH_OK)
+		if (setGraphicsRootInstalled)
 			ShaderInjectorGUI::WriteToRuntimeLog("HookD3D12Install->InstallCommandListHooksForCommandList: SetGraphicsRootSignature hook installed");
 		else
 			ShaderInjectorGUI::WriteToRuntimeLogError("HookD3D12Install->InstallCommandListHooksForCommandList: SetGraphicsRootSignature hook failed");
@@ -274,11 +265,8 @@ namespace HookD3D12
 
 		for (const HookDefinition& hook : resourceHooks)
 		{
-			const MH_STATUS createStatus = MH_CreateHook(deviceVTable[hook.vTableIndex], hook.hookFunction, hook.originalFunction);
-			const MH_STATUS enableStatus = MH_EnableHook(deviceVTable[hook.vTableIndex]);
-			const bool createSucceeded = createStatus == MH_OK || createStatus == MH_ERROR_ALREADY_CREATED;
-			const bool enableSucceeded = enableStatus == MH_OK || enableStatus == MH_ERROR_ENABLED;
-			resourceHooksInstalled = resourceHooksInstalled && createSucceeded && enableSucceeded;
+			if (!InstallMethodOnce(deviceVTable[hook.vTableIndex], hook.hookFunction, hook.originalFunction))
+				resourceHooksInstalled = false;
 		}
 
 		if (resourceHooksInstalled)
@@ -312,46 +300,6 @@ namespace HookD3D12
 
 		void** deviceVTable = *reinterpret_cast<void***>(device);
 		void* deviceVTableKey = deviceVTable;
-
-		if (renderPassHookedDeviceVTables.find(deviceVTableKey) == renderPassHookedDeviceVTables.end())
-		{
-			const HookDefinition resourceHooks[] =
-			{
-				{VTableIndex::indexCreateDescriptorHeap, reinterpret_cast<void*>(&Hook_CreateDescriptorHeap), reinterpret_cast<void**>(&Original_CreateDescriptorHeap)},
-				{VTableIndex::indexCreateConstantBufferView, reinterpret_cast<void*>(&Hook_CreateConstantBufferView), reinterpret_cast<void**>(&Original_CreateConstantBufferView)},
-				{VTableIndex::indexCreateShaderResourceView, reinterpret_cast<void*>(&Hook_CreateShaderResourceView), reinterpret_cast<void**>(&Original_CreateShaderResourceView)},
-				{VTableIndex::indexCreateUnorderedAccessView, reinterpret_cast<void*>(&Hook_CreateUnorderedAccessView), reinterpret_cast<void**>(&Original_CreateUnorderedAccessView)},
-				{VTableIndex::indexCreateRenderTargetView, reinterpret_cast<void*>(&Hook_CreateRenderTargetView), reinterpret_cast<void**>(&Original_CreateRenderTargetView)},
-				{VTableIndex::indexCreateDepthStencilView, reinterpret_cast<void*>(&Hook_CreateDepthStencilView), reinterpret_cast<void**>(&Original_CreateDepthStencilView)},
-				{VTableIndex::indexCreateSampler, reinterpret_cast<void*>(&Hook_CreateSampler), reinterpret_cast<void**>(&Original_CreateSampler)},
-				{VTableIndex::indexCopyDescriptors, reinterpret_cast<void*>(&Hook_CopyDescriptors), reinterpret_cast<void**>(&Original_CopyDescriptors)},
-				{VTableIndex::indexCopyDescriptorsSimple, reinterpret_cast<void*>(&Hook_CopyDescriptorsSimple), reinterpret_cast<void**>(&Original_CopyDescriptorsSimple)},
-				{VTableIndex::indexCreateCommittedResource, reinterpret_cast<void*>(&Hook_CreateCommittedResource), reinterpret_cast<void**>(&Original_CreateCommittedResource)},
-				{VTableIndex::indexCreatePlacedResource, reinterpret_cast<void*>(&Hook_CreatePlacedResource), reinterpret_cast<void**>(&Original_CreatePlacedResource)},
-				{VTableIndex::indexCreateReservedResource, reinterpret_cast<void*>(&Hook_CreateReservedResource), reinterpret_cast<void**>(&Original_CreateReservedResource)},
-			};
-
-			bool resourceHooksInstalled = true;
-
-			for (const HookDefinition& hook : resourceHooks)
-			{
-				const MH_STATUS createStatus = MH_CreateHook(deviceVTable[hook.vTableIndex], hook.hookFunction, hook.originalFunction);
-				const MH_STATUS enableStatus = MH_EnableHook(deviceVTable[hook.vTableIndex]);
-				const bool createSucceeded = createStatus == MH_OK || createStatus == MH_ERROR_ALREADY_CREATED;
-				const bool enableSucceeded = enableStatus == MH_OK || enableStatus == MH_ERROR_ENABLED;
-				resourceHooksInstalled = resourceHooksInstalled && createSucceeded && enableSucceeded;
-			}
-
-			if (resourceHooksInstalled)
-			{
-				renderPassHookedDeviceVTables.insert(deviceVTableKey);
-				ShaderInjectorIO::WriteToLogFileSuccess("HookD3D12Install->InstallDeferredRenderPassHooks: resource hooks installed after overlay readiness");
-			}
-			else
-			{
-				ShaderInjectorIO::WriteToLogFileError("HookD3D12Install->InstallDeferredRenderPassHooks: one or more deferred resource hooks failed");
-			}
-		}
 
 		void** commandListVTable = capturedGraphicsCommandListVTable;
 		void* commandListVTableKey = commandListVTable;
@@ -389,11 +337,8 @@ namespace HookD3D12
 
 			for (const HookDefinition& hook : commandListHooks)
 			{
-				const MH_STATUS createStatus = MH_CreateHook(commandListVTable[hook.vTableIndex], hook.hookFunction, hook.originalFunction);
-				const MH_STATUS enableStatus = MH_EnableHook(commandListVTable[hook.vTableIndex]);
-				const bool createSucceeded = createStatus == MH_OK || createStatus == MH_ERROR_ALREADY_CREATED;
-				const bool enableSucceeded = enableStatus == MH_OK || enableStatus == MH_ERROR_ENABLED;
-				commandListHooksInstalled = commandListHooksInstalled && createSucceeded && enableSucceeded;
+				if (!InstallMethodOnce(commandListVTable[hook.vTableIndex], hook.hookFunction, hook.originalFunction))
+					commandListHooksInstalled = false;
 			}
 
 			if (commandListHooksInstalled)
