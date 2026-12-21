@@ -62,6 +62,21 @@ You will see a ```D3DDriverByteCodeBlob``` file, **simply delete it!**
 
 # Step 2: Install the Mod
 
+Choose **one** ZIP for your preferred preset.
+
+- **Standalone** (`-standalone.zip`) works without a mod manager. Extract
+  the ZIP contents beside `ff7rebirth_.exe` in `End/Binaries/Win64` as
+  shown below.
+- **reLink** (`-reLink.zip`) requires a version of
+  [reLink](https://github.com/SkylerWallace/reLink) that supports
+  the `loadLibrary` adapter. Extract this ZIP at the game root, the folder
+  containing `End`. It places `dsound.dll` and `reFramework.json` under
+  `End/Mods/ShaderInjector` and shader data under `End/Binaries/Win64`.
+  Skip the standalone copy instructions and continue to [Step 3](#step-3-boot-into-the-game).
+  Use **Options → Mods** to enable or disable Shader Injector, then restart.
+
+When switching installations, [remove the previous copy first](UPDATE.md#switching-installation-methods).
+
 #### Steam Quick Tip
 If you are on steam a quick shortcut to the game directory is by right-clicking on the game, and clicking ```Manage > Browse Local Files```.
 

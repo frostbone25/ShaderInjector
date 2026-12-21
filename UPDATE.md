@@ -2,6 +2,22 @@
 
 For existing users who already have the mod installed and want to learn how to update...
 
+## Switching installation methods
+
+Keep the same preset and installation method for routine updates.
+Extract the standalone ZIP into `End/Binaries/Win64` or the reLink ZIP
+into the game root containing `End`. Install only one ZIP per update.
+
+To switch, close the game and back up your settings. Uninstall the old
+package through the same method you used to install it. For manual installs,
+remove only Shader Injector's previous `dsound.dll` and accompanying
+`.sha256` and `.release.json` files. The standalone copy lives in
+`End/Binaries/Win64`. The managed copy lives in `End/Mods/ShaderInjector`
+alongside its `reFramework.json`, which should also be removed when
+switching to standalone. Both layouts use the shader data and settings in
+`End/Binaries/Win64`. Follow [Step 2](INSTALL.md#step-2-install-the-mod)
+for the new layout.
+
 # Updating from 1.5.1
 
 **For users who are updating from an older version i.e. before 2.0 I highly recomend nuking the original Shader Injector installation completely.** This is so that way you can start completely clean without any residual files. So in your directory game directory delete everything...
