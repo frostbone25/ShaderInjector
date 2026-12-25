@@ -8,6 +8,7 @@
 
 #include "Enum/ShaderSignaturePacking.h"
 #include "Enum/RegistryHive.h"
+#include "IO/FileSystemPath.h"
 #include "IO/ProcessResult.h"
 
 namespace ShaderConfiguration
@@ -24,6 +25,22 @@ namespace ShaderInjectorIO
 	std::string GetEnvironmentVariable(const std::string& variableName);
 	std::string GetCurrentExecutablePath();
 	std::string GetLoadedModulePath(const std::string& loadedModuleName);
+
+	//CPU and memory figures that size background worker pools.
+	struct SystemCapabilities
+	{
+		//logical processors this process may run on (its affinity).
+		unsigned int logicalProcessors = 0;
+		//physical cores inside the process affinity.
+		unsigned int physicalCores = 0;
+		//cores in the highest efficiency class (P-cores on hybrid CPUs); equals physicalCores otherwise.
+		unsigned int performanceCores = 0;
+		uint64_t totalPhysicalMemoryBytes = 0;
+		uint64_t availablePhysicalMemoryBytes = 0;
+	};
+
+	//queries fresh values on every call (memory availability changes); not for hot paths.
+	SystemCapabilities QuerySystemCapabilities();
 
 	//capture executable, system, and D3D12 details in the log.
 	void LogProcessAndSystemInfo();
@@ -43,6 +60,8 @@ namespace ShaderInjectorIO
 	//convert path strings at the filesystem boundary so callers can use UTF-8 consistently.
 	std::filesystem::path PathFromUTF8(const std::string& pathString);
 	std::string PathToUTF8(const std::filesystem::path& fileSystemPath);
+	//the form to hand to the OS: extended-length on Windows so paths past MAX_PATH still open (see FileSystemPath.h).
+	std::filesystem::path FileSystemPath(const std::string& pathString);
 	bool PathExists(const std::string& pathString);
 	bool FileExists(const std::string& filePath);
 	void DeleteFileIfExists(const std::string& filePath);

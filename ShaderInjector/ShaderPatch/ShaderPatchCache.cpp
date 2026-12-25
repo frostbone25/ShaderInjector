@@ -44,7 +44,7 @@ namespace ShaderPatchCache
 
 		bool ReadBytes(const std::string& path, std::vector<uint8_t>& bytes)
 		{
-			std::ifstream file(ShaderInjectorIO::PathFromUTF8(path), std::ios::binary | std::ios::ate);
+			std::ifstream file(ShaderInjectorIO::FileSystemPath(path), std::ios::binary | std::ios::ate);
 			if (!file)
 				return false;
 			const auto size = file.tellg();
@@ -62,7 +62,7 @@ namespace ShaderPatchCache
 			const std::string temporaryPath = path + "." + std::to_string(GetCurrentProcessId()) + ".tmp";
 			if (!ShaderInjectorIO::WriteBinaryFile(temporaryPath, bytes.data(), bytes.size()))
 				return false;
-			if (MoveFileExW(ShaderInjectorIO::PathFromUTF8(temporaryPath).c_str(), ShaderInjectorIO::PathFromUTF8(path).c_str(), MOVEFILE_REPLACE_EXISTING))
+			if (MoveFileExW(ShaderInjectorIO::FileSystemPath(temporaryPath).c_str(), ShaderInjectorIO::FileSystemPath(path).c_str(), MOVEFILE_REPLACE_EXISTING))
 				return true;
 			ShaderInjectorIO::DeleteFileIfExists(temporaryPath);
 			return false;
@@ -78,7 +78,7 @@ namespace ShaderPatchCache
 
 		//earlier builds kept one file per shader in this folder.
 		std::error_code error;
-		std::filesystem::remove_all(ShaderInjectorIO::PathFromUTF8(ShaderInjectorIO::JoinPath(GetCacheDirectory(), "ShaderPatches")), error);
+		std::filesystem::remove_all(ShaderInjectorIO::FileSystemPath(ShaderInjectorIO::JoinPath(GetCacheDirectory(), "ShaderPatches")), error);
 
 		std::vector<uint8_t> bytes;
 		if (!ReadBytes(GetCachePath(), bytes))

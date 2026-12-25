@@ -368,6 +368,16 @@ namespace ShaderInjectorIO
 	void DeleteFileIfExists(const std::string&)
 	{
 	}
+
+	SystemCapabilities QuerySystemCapabilities()
+	{
+		return {};
+	}
+}
+
+namespace Globals
+{
+	int gShaderCompileWorkerThreads = 0;
 }
 
 namespace DatabaseModifiedShaders::Detail

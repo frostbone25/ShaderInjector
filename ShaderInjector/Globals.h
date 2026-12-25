@@ -65,6 +65,10 @@ namespace Globals
 	//in original game PSOs. The per-stage values below remain manual fallbacks.
 	extern bool gAutoDetectShaderModels;
 
+	//Shader compile worker threads. 0 sizes the pool from the CPU and free memory
+	//(ModifiedShader::GetCompileWorkerCount); a positive value overrides it.
+	extern int gShaderCompileWorkerThreads;
+
 	//Overlay scale. The overlay is drawn inside the game's swapchain at a fixed pixel size, so it
 	//does not follow Windows display scaling and gets harder to read as display resolution rises.
 	//1.0 is the original size, 2.0 is comfortable at 4K. Applied once during ImGui setup.

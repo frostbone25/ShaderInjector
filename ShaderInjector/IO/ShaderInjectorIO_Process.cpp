@@ -104,7 +104,7 @@ namespace ShaderInjectorIO
 
 			//send both streams to one file so compiler diagnostics stay together.
 			standardOutputHandle = CreateFileW(
-				StringHelper::Utf8ToWide(standardOutputPath).c_str(),
+				FileSystemPath(standardOutputPath).c_str(),
 				GENERIC_WRITE,
 				FILE_SHARE_READ,
 				&securityAttributes,

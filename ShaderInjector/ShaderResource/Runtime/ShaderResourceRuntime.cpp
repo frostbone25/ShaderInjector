@@ -1863,7 +1863,7 @@ namespace ShaderResourceRuntime
 			commandList->ResourceBarrier(1, &barrier);
 
 			std::error_code fileError;
-			const std::filesystem::path path = ShaderInjectorIO::PathFromUTF8(disk->filePath);
+			const std::filesystem::path path = ShaderInjectorIO::FileSystemPath(disk->filePath);
 			texture->fileTime = static_cast<uint64_t>(std::filesystem::last_write_time(path, fileError).time_since_epoch().count());
 			texture->fileSize = static_cast<uint64_t>(std::filesystem::file_size(path, fileError));
 			textures.push_back(texture);
@@ -1912,7 +1912,7 @@ namespace ShaderResourceRuntime
 				{
 					const ShaderResource::TextureDisk* disk = DatabaseShaderResources::FindShaderResourceById(texture->first);
 					std::error_code fileError;
-					const std::filesystem::path path = disk ? ShaderInjectorIO::PathFromUTF8(disk->filePath) : std::filesystem::path();
+					const std::filesystem::path path = disk ? ShaderInjectorIO::FileSystemPath(disk->filePath) : std::filesystem::path();
 					const bool unchanged = disk && disk->validationError.empty() && texture->second->uploaded &&
 										   texture->second->fileTime == static_cast<uint64_t>(std::filesystem::last_write_time(path, fileError).time_since_epoch().count()) &&
 										   texture->second->fileSize == static_cast<uint64_t>(std::filesystem::file_size(path, fileError));

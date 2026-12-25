@@ -392,7 +392,6 @@ namespace ShaderInjectorIO
 		{
 			std::atomic<ULONG> referenceCount{ 1 };
 			IDxcUtils* utilities = nullptr;
-			IDxcIncludeHandler* defaultHandler = nullptr;
 			std::shared_ptr<const ShaderConfiguration::CompileConfiguration> configuration;
 			std::filesystem::path sourceDirectory;
 			std::filesystem::path sharedIncludesDirectory;
@@ -402,23 +401,19 @@ namespace ShaderInjectorIO
 		  public:
 			ConfiguredDXCIncludeHandler(
 				IDxcUtils* compilerUtilities,
-				IDxcIncludeHandler* compilerDefaultHandler,
 				std::shared_ptr<const ShaderConfiguration::CompileConfiguration> configurationSnapshot,
 				std::filesystem::path sourceDirectoryPath,
 				std::filesystem::path sharedIncludesDirectoryPath)
 				: utilities(compilerUtilities),
-				  defaultHandler(compilerDefaultHandler),
 				  configuration(std::move(configurationSnapshot)),
 				  sourceDirectory(std::move(sourceDirectoryPath)),
 				  sharedIncludesDirectory(std::move(sharedIncludesDirectoryPath))
 			{
 				utilities->AddRef();
-				defaultHandler->AddRef();
 			}
 
 			~ConfiguredDXCIncludeHandler()
 			{
-				defaultHandler->Release();
 				utilities->Release();
 			}
 
@@ -460,11 +455,39 @@ namespace ShaderInjectorIO
 					return E_INVALIDARG;
 
 				*outputIncludeSource = nullptr;
-				IDxcBlob* loadedInclude = nullptr;
-				const HRESULT loadResult = defaultHandler->LoadSource(fileName, &loadedInclude);
+
+				//read includes ourselves: DXC's default include handler opens files with plain Win32 paths and
+				//fails past MAX_PATH. DXC also probes candidate paths here, so a missing file is a normal result.
+				std::string includeBytes;
+
+				if (!ReadTextFile(PathToUTF8(std::filesystem::path(fileName)), includeBytes))
+					return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+
+				if (includeBytes.size() > (std::numeric_limits<UINT32>::max)())
+					return E_FAIL;
+
+				//match the default handler's encoding detection for the BOMs a shader source can carry.
+				UINT32 includeCodePage = DXC_CP_UTF8;
+				size_t includeTextOffset = 0;
+
+				if (includeBytes.size() >= 3 && static_cast<unsigned char>(includeBytes[0]) == 0xEF &&
+					static_cast<unsigned char>(includeBytes[1]) == 0xBB && static_cast<unsigned char>(includeBytes[2]) == 0xBF)
+					includeTextOffset = 3;
+				else if (includeBytes.size() >= 2 && static_cast<unsigned char>(includeBytes[0]) == 0xFF && static_cast<unsigned char>(includeBytes[1]) == 0xFE)
+				{
+					includeCodePage = DXC_CP_UTF16;
+					includeTextOffset = 2;
+				}
+
+				IDxcBlobEncoding* loadedInclude = nullptr;
+				const HRESULT loadResult = utilities->CreateBlob(
+					includeBytes.data() + includeTextOffset,
+					static_cast<UINT32>(includeBytes.size() - includeTextOffset),
+					includeCodePage,
+					&loadedInclude);
 
 				if (FAILED(loadResult) || !loadedInclude)
-					return loadResult;
+					return FAILED(loadResult) ? loadResult : E_FAIL;
 
 				if (!configuration)
 				{
@@ -592,22 +615,11 @@ namespace ShaderInjectorIO
 			for (const std::wstring& argument : wideArguments)
 				argumentPointers.push_back(argument.c_str());
 
-			IDxcIncludeHandler* defaultIncludeHandler = nullptr;
-			HRESULT result = compilerRuntime.utilities->CreateDefaultIncludeHandler(&defaultIncludeHandler);
-
-			if (FAILED(result) || !defaultIncludeHandler)
-			{
-				compilerErrorOutput = "Could not create DXC's default include handler: " + StringHelper::FormatHRESULT(result);
-				return false;
-			}
-
 			auto* includeHandler = new (std::nothrow) ConfiguredDXCIncludeHandler(
 				compilerRuntime.utilities,
-				defaultIncludeHandler,
 				configuration,
 				PathFromUTF8(shaderSourceDirectory),
 				PathFromUTF8(sharedIncludesDirectory));
-			defaultIncludeHandler->Release();
 
 			if (!includeHandler)
 			{
@@ -620,7 +632,7 @@ namespace ShaderInjectorIO
 			sourceBuffer.Size = sourceText.size();
 			sourceBuffer.Encoding = DXC_CP_UTF8;
 			IDxcResult* compileResult = nullptr;
-			result = compilerRuntime.compiler->Compile(
+			HRESULT result = compilerRuntime.compiler->Compile(
 				&sourceBuffer,
 				argumentPointers.data(),
 				static_cast<UINT32>(argumentPointers.size()),
@@ -865,8 +877,8 @@ namespace ShaderInjectorIO
 
 		std::error_code replaceError;
 		std::filesystem::copy_file(
-			PathFromUTF8(temporaryBlobFilePath),
-			PathFromUTF8(compiledBlobFilePath),
+			FileSystemPath(temporaryBlobFilePath),
+			FileSystemPath(compiledBlobFilePath),
 			std::filesystem::copy_options::overwrite_existing,
 			replaceError);
 
@@ -1085,8 +1097,8 @@ namespace ShaderInjectorIO
 			{
 				const auto now = std::filesystem::file_time_type::clock::now();
 				PruneTotals totals{};
-				PruneRenderPassBlobs(PathFromUTF8(GetRenderPassesDirectory()), now, totals);
-				PruneVariantCacheBlobs(PathFromUTF8(GetModifiedShadersDirectory()), now, totals);
+				PruneRenderPassBlobs(FileSystemPath(GetRenderPassesDirectory()), now, totals);
+				PruneVariantCacheBlobs(FileSystemPath(GetModifiedShadersDirectory()), now, totals);
 
 				WriteToLogFile("ShaderInjectorIO->PruneStaleCompiledBlobs: removed files=" + std::to_string(totals.files) +
 							   " MB=" + std::to_string(totals.bytes / (1024 * 1024)));
@@ -1108,7 +1120,7 @@ namespace ShaderInjectorIO
 				return;
 
 			std::error_code error;
-			const std::filesystem::path path = PathFromUTF8(shaderBlobFilePath);
+			const std::filesystem::path path = FileSystemPath(shaderBlobFilePath);
 			const auto now = std::filesystem::file_time_type::clock::now();
 			const auto writeTime = std::filesystem::last_write_time(path, error);
 
@@ -1137,7 +1149,7 @@ namespace ShaderInjectorIO
 		//clear previous bytes so a failed load cannot leave stale shader data behind.
 		shaderBlobBytes.clear();
 
-		std::ifstream shaderBlobFile(PathFromUTF8(shaderBlobFilePath), std::ios::binary | std::ios::ate);
+		std::ifstream shaderBlobFile(FileSystemPath(shaderBlobFilePath), std::ios::binary | std::ios::ate);
 
 		if (!shaderBlobFile.is_open())
 			return false;

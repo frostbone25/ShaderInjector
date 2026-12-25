@@ -11,12 +11,48 @@
 
 namespace ModifiedShader
 {
-	inline unsigned int GetBoundedCompileWorkerCount(unsigned int hardwareConcurrency)
+	//the subset of ShaderInjectorIO::SystemCapabilities that sizes the compile pool (kept here so tests need no IO).
+	struct CompileHostResources
 	{
-		if (hardwareConcurrency <= 2)
+		unsigned int logicalProcessors = 0;
+		unsigned int physicalCores = 0;
+		unsigned int performanceCores = 0;
+		uint64_t availablePhysicalMemoryBytes = 0;
+	};
+
+	constexpr unsigned int maximumAutomaticCompileWorkers = 8;
+	constexpr unsigned int maximumConfiguredCompileWorkers = 32;
+	//peak DXC working set for the largest pass sources is a few hundred MB; leave room for the game.
+	constexpr uint64_t compileWorkerMemoryBudgetBytes = 768ull * 1024ull * 1024ull;
+
+	//configuredWorkers > 0 is the INI override ([ShaderCompiler] CompileWorkerThreads); 0 sizes from the host.
+	inline unsigned int GetCompileWorkerCount(const CompileHostResources& host, int configuredWorkers)
+	{
+		if (configuredWorkers > 0)
+			return (std::min)(static_cast<unsigned int>(configuredWorkers), maximumConfiguredCompileWorkers);
+
+		if (host.logicalProcessors != 0 && host.logicalProcessors <= 2)
 			return 1;
 
-		return 2;
+		//size from fast cores: on hybrid CPUs the game's render threads live there, and E-cores absorb its background work.
+		unsigned int cores = host.performanceCores;
+
+		if (cores == 0)
+			cores = host.physicalCores;
+
+		if (cores == 0)
+			cores = host.logicalProcessors / 2;
+
+		//half the cores compile, half stay free for the game; the lowered thread priority covers the overlap.
+		unsigned int workers = (std::clamp)(cores / 2, 2u, maximumAutomaticCompileWorkers);
+
+		if (host.availablePhysicalMemoryBytes != 0)
+		{
+			const uint64_t memoryWorkers = std::max<uint64_t>(1, host.availablePhysicalMemoryBytes / compileWorkerMemoryBudgetBytes);
+			workers = static_cast<unsigned int>(std::min<uint64_t>(workers, memoryWorkers));
+		}
+
+		return workers;
 	}
 
 	inline bool CanWorkerStartNormalCompile(bool priorityOnly, bool urgentWorkPending)

@@ -12,12 +12,7 @@ namespace
 	bool WriteSourceFixture(const std::filesystem::path& rootDirectory, const std::string& relativePath, const std::string& sourceText)
 	{
 		const std::filesystem::path sourcePath = rootDirectory / std::filesystem::u8path(relativePath);
-		std::error_code error;
-		std::filesystem::create_directories(sourcePath.parent_path(), error);
-
-		if (error)
-			return false;
-
+		ShaderInjectorIO::DirectoryCreate(ShaderInjectorIO::PathToUTF8(sourcePath.parent_path()));
 		return ShaderInjectorIO::WriteTextFile(ShaderInjectorIO::PathToUTF8(sourcePath), sourceText);
 	}
 

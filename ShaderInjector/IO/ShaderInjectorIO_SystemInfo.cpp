@@ -6,6 +6,7 @@
 #include <intrin.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <iomanip>
@@ -228,6 +229,85 @@ namespace ShaderInjectorIO
 		}
 	}
 
+	static unsigned int CountSetBits(KAFFINITY mask)
+	{
+		unsigned int count = 0;
+
+		for (; mask != 0; mask &= mask - 1)
+			++count;
+
+		return count;
+	}
+
+	SystemCapabilities QuerySystemCapabilities()
+	{
+		SystemCapabilities capabilities;
+
+		//with one processor group the affinity mask is exact; beyond that windows schedules across groups.
+		const WORD processorGroupCount = GetActiveProcessorGroupCount();
+		DWORD_PTR processAffinityMask = 0;
+		DWORD_PTR systemAffinityMask = 0;
+		const bool singleGroupAffinity = processorGroupCount <= 1 && GetProcessAffinityMask(GetCurrentProcess(), &processAffinityMask, &systemAffinityMask) && processAffinityMask != 0;
+
+		if (singleGroupAffinity)
+			capabilities.logicalProcessors = CountSetBits(static_cast<KAFFINITY>(processAffinityMask));
+		else
+			capabilities.logicalProcessors = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+
+		//one RelationProcessorCore record per physical core; EfficiencyClass is higher for faster cores.
+		DWORD processorInformationBytes = 0;
+		GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &processorInformationBytes);
+
+		if (processorInformationBytes > 0)
+		{
+			std::vector<BYTE> processorInformation(processorInformationBytes);
+
+			if (GetLogicalProcessorInformationEx(
+					RelationProcessorCore,
+					reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(processorInformation.data()),
+					&processorInformationBytes))
+			{
+				std::array<unsigned int, 256> coresPerEfficiencyClass{};
+				BYTE highestEfficiencyClass = 0;
+
+				for (DWORD offset = 0; offset < processorInformationBytes;)
+				{
+					const auto* record = reinterpret_cast<const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*>(processorInformation.data() + offset);
+
+					if (record->Size == 0)
+						break;
+
+					offset += record->Size;
+
+					if (record->Relationship != RelationProcessorCore)
+						continue;
+
+					if (singleGroupAffinity && (record->Processor.GroupMask[0].Mask & static_cast<KAFFINITY>(processAffinityMask)) == 0)
+						continue;
+
+					const BYTE efficiencyClass = record->Processor.EfficiencyClass;
+					++capabilities.physicalCores;
+					++coresPerEfficiencyClass[efficiencyClass];
+					highestEfficiencyClass = (std::max)(highestEfficiencyClass, efficiencyClass);
+				}
+
+				capabilities.performanceCores = coresPerEfficiencyClass[highestEfficiencyClass];
+			}
+		}
+
+		//GlobalMemoryStatusEx needs its size set before it fills the available physical and virtual memory values.
+		MEMORYSTATUSEX memoryStatus{};
+		memoryStatus.dwLength = sizeof(memoryStatus);
+
+		if (GlobalMemoryStatusEx(&memoryStatus))
+		{
+			capabilities.totalPhysicalMemoryBytes = memoryStatus.ullTotalPhys;
+			capabilities.availablePhysicalMemoryBytes = memoryStatus.ullAvailPhys;
+		}
+
+		return capabilities;
+	}
+
 	static void LogSystemInfo()
 	{
 		//capture one system snapshot so hardware and memory details share the same startup timestamp.
@@ -241,6 +321,11 @@ namespace ShaderInjectorIO
 		ShaderInjectorIO::WriteToLogFile("ShaderInjectorIO->System: LogicalProcessors = " + std::to_string(systemInformation.dwNumberOfProcessors));
 		ShaderInjectorIO::WriteToLogFile("ShaderInjectorIO->System: ProcessorGroups = " + std::to_string(GetActiveProcessorGroupCount()));
 		ShaderInjectorIO::WriteToLogFile("ShaderInjectorIO->System: ActiveProcessorsAllGroups = " + std::to_string(GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)));
+
+		const SystemCapabilities capabilities = QuerySystemCapabilities();
+		ShaderInjectorIO::WriteToLogFile("ShaderInjectorIO->System: ProcessLogicalProcessors = " + std::to_string(capabilities.logicalProcessors));
+		ShaderInjectorIO::WriteToLogFile("ShaderInjectorIO->System: PhysicalCores = " + std::to_string(capabilities.physicalCores));
+		ShaderInjectorIO::WriteToLogFile("ShaderInjectorIO->System: PerformanceCores = " + std::to_string(capabilities.performanceCores));
 		ShaderInjectorIO::WriteToLogFile("ShaderInjectorIO->System: PageSize = " + std::to_string(systemInformation.dwPageSize));
 		ShaderInjectorIO::WriteToLogFile("ShaderInjectorIO->System: AllocationGranularity = " + std::to_string(systemInformation.dwAllocationGranularity));
 

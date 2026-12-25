@@ -205,14 +205,19 @@ namespace PerformanceMetrics
 			{
 				for (size_t counterIndex = 0; counterIndex < counterCount; ++counterIndex)
 				{
-					counters[counterIndex] += thread->counters[counterIndex].exchange(0, std::memory_order_relaxed);
+					//each counter only grows on its owning thread. unsigned subtraction also handles wraparound.
+					const uint64_t current = thread->counters[counterIndex].load(std::memory_order_relaxed);
+					counters[counterIndex] += current - thread->reportedCounters[counterIndex];
+					thread->reportedCounters[counterIndex] = current;
 				}
 
 				for (size_t timingIndex = 0; timingIndex < timingCount; ++timingIndex)
 				{
 					TimingAccumulator& source = thread->timings[timingIndex];
 					TimingSnapshot& destination = timings[timingIndex];
-					destination.invocations += source.invocations.exchange(0, std::memory_order_relaxed);
+					const uint64_t currentInvocations = source.invocations.load(std::memory_order_relaxed);
+					destination.invocations += currentInvocations - thread->reportedInvocations[timingIndex];
+					thread->reportedInvocations[timingIndex] = currentInvocations;
 					destination.samples += source.samples.exchange(0, std::memory_order_relaxed);
 					destination.totalTicks += source.totalTicks.exchange(0, std::memory_order_relaxed);
 					destination.maximumTicks = (std::max)(destination.maximumTicks, source.maximumTicks.exchange(0, std::memory_order_relaxed));
@@ -303,7 +308,9 @@ namespace PerformanceMetrics
 		if (!Globals::gPerformanceTelemetryEnabled)
 			return;
 
-		CurrentThreadMetrics().counters[static_cast<size_t>(counter)].fetch_add(amount, std::memory_order_relaxed);
+		auto& value = CurrentThreadMetrics().counters[static_cast<size_t>(counter)];
+		//only this thread writes the counter; reporters read its cumulative value.
+		value.store(value.load(std::memory_order_relaxed) + amount, std::memory_order_relaxed);
 	}
 
 	PerformanceSnapshot GetSnapshot()
@@ -319,8 +326,15 @@ namespace PerformanceMetrics
 
 		TimingAccumulator& accumulator = CurrentThreadMetrics().timings[static_cast<size_t>(timing)];
 		timingAccumulator = &accumulator;
-		const uint64_t sequence = accumulator.invocations.fetch_add(1, std::memory_order_relaxed);
-		sampled = sampleEvery <= 1 || sequence % sampleEvery == 0;
+		const uint64_t sequence = accumulator.invocations.load(std::memory_order_relaxed);
+		accumulator.invocations.store(sequence + 1, std::memory_order_relaxed);
+
+		if (sampleEvery <= 1)
+			sampled = true;
+		else if ((sampleEvery & (sampleEvery - 1)) == 0)
+			sampled = (sequence & (sampleEvery - 1)) == 0;
+		else
+			sampled = sequence % sampleEvery == 0;
 
 		if (sampled)
 			startTicks = QueryCounter();

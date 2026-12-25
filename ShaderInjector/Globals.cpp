@@ -41,6 +41,7 @@ namespace Globals
 	bool gVerboseLog = true;
 	bool gLogModifiedShaderNames = true;
 	bool gAutoDetectShaderModels = true;
+	int gShaderCompileWorkerThreads = 0;
 
 	float gShaderInjectorGUIScale = 1.0f;
 

@@ -1,4 +1,5 @@
 #include "ShaderConfiguration/ShaderSourceDependencies.h"
+#include "IO/FileSystemPath.h"
 
 #include <algorithm>
 #include <cctype>
@@ -35,7 +36,7 @@ namespace ShaderConfiguration
 			if (error)
 				return path.lexically_normal();
 
-			std::filesystem::path canonicalPath = std::filesystem::weakly_canonical(absolutePath, error);
+			std::filesystem::path canonicalPath = ShaderInjectorIO::WeaklyCanonicalPath(absolutePath, error);
 
 			if (error)
 				return absolutePath.lexically_normal();
@@ -153,7 +154,7 @@ namespace ShaderConfiguration
 
 		bool ReadIncludes(const std::filesystem::path& sourcePath, std::vector<std::string>& outIncludeNames)
 		{
-			std::ifstream sourceFile(sourcePath, std::ios::binary);
+			std::ifstream sourceFile(ShaderInjectorIO::ExtendedLengthPath(sourcePath), std::ios::binary);
 
 			if (!sourceFile)
 				return false;
@@ -290,7 +291,7 @@ namespace ShaderConfiguration
 			for (const std::filesystem::path& candidate : candidates)
 			{
 				std::error_code error;
-				if (std::filesystem::is_regular_file(candidate, error) && !error)
+				if (std::filesystem::is_regular_file(ShaderInjectorIO::ExtendedLengthPath(candidate), error) && !error)
 				{
 					outIncludePath = CanonicalizeCachedPath(candidate, cache);
 					cache.resolvedIncludesByRequest[requestKey] = outIncludePath.generic_u8string();

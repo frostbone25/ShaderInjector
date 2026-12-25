@@ -39,6 +39,7 @@ namespace ShaderInjectorIO
 	static const char* const settingsNameComputeShaderModel = "ComputeShaderModel";
 	static const char* const settingsNameAmplificationShaderModel = "AmplificationShaderModel";
 	static const char* const settingsNameMeshShaderModel = "MeshShaderModel";
+	static const char* const settingsNameCompileWorkerThreads = "CompileWorkerThreads";
 
 	static const char* const settingsNameEnabled = "Enabled";
 	static const char* const settingsNameAutoAttach = "AutoAttach";
@@ -133,6 +134,7 @@ namespace ShaderInjectorIO
 		injectorSettingsINI[settingsSectionShaderCompiler][settingsNameComputeShaderModel] = static_cast<int>(Globals::gComputeShaderModel);
 		injectorSettingsINI[settingsSectionShaderCompiler][settingsNameAmplificationShaderModel] = static_cast<int>(Globals::gAmplificationShaderModel);
 		injectorSettingsINI[settingsSectionShaderCompiler][settingsNameMeshShaderModel] = static_cast<int>(Globals::gMeshShaderModel);
+		injectorSettingsINI[settingsSectionShaderCompiler][settingsNameCompileWorkerThreads] = Globals::gShaderCompileWorkerThreads;
 
 		//render doc settings control capture integration and automatic attachment.
 		injectorSettingsINI[settingsSectionRenderDoc][settingsNameEnabled] = Globals::gRenderDocIntegrationEnabled;
@@ -225,6 +227,7 @@ namespace ShaderInjectorIO
 			const int computeShaderModel = ReadIniValueOrDefault(injectorSettingsINI, settingsSectionShaderCompiler, settingsNameComputeShaderModel, static_cast<int>(Globals::gComputeShaderModel));
 			const int amplificationShaderModel = ReadIniValueOrDefault(injectorSettingsINI, settingsSectionShaderCompiler, settingsNameAmplificationShaderModel, static_cast<int>(Globals::gAmplificationShaderModel));
 			const int meshShaderModel = ReadIniValueOrDefault(injectorSettingsINI, settingsSectionShaderCompiler, settingsNameMeshShaderModel, static_cast<int>(Globals::gMeshShaderModel));
+			const int shaderCompileWorkerThreads = ReadIniValueOrDefault(injectorSettingsINI, settingsSectionShaderCompiler, settingsNameCompileWorkerThreads, Globals::gShaderCompileWorkerThreads);
 
 			//apply values as a snapshot so other startup code never observes a half-loaded configuration.
 			Globals::keyOpenShaderInjectorGUI = keyOpenShaderInjectorGUI;
@@ -266,6 +269,8 @@ namespace ShaderInjectorIO
 			Globals::gComputeShaderModel = StringHelper::ShaderModelFromValue(computeShaderModel, Globals::gComputeShaderModel);
 			Globals::gAmplificationShaderModel = StringHelper::ShaderModelFromValue(amplificationShaderModel, Globals::gAmplificationShaderModel);
 			Globals::gMeshShaderModel = StringHelper::ShaderModelFromValue(meshShaderModel, Globals::gMeshShaderModel);
+			//0 = automatic; read once when the compile pool starts.
+			Globals::gShaderCompileWorkerThreads = (std::clamp)(shaderCompileWorkerThreads, 0, 32);
 
 			WriteToLogFile(
 				"ShaderInjectorIO->ReadInjectorSettings: parsed injector settings"
@@ -289,6 +294,7 @@ namespace ShaderInjectorIO
 				" shaderResourceMaximumTextureDimension=" + std::to_string(Globals::gShaderResourceMaximumTextureDimension) +
 				" selectedPreset=" + (Globals::gSelectedPreset.empty() ? std::string("(unset)") : Globals::gSelectedPreset) +
 				" autoDetectShaderModels=" + std::to_string(Globals::gAutoDetectShaderModels) +
+				" compileWorkerThreads=" + std::to_string(Globals::gShaderCompileWorkerThreads) +
 				" vertexShaderProfile=" + StringHelper::ShaderProfileForType(ShaderTarget::VertexShader) +
 				" hullShaderProfile=" + StringHelper::ShaderProfileForType(ShaderTarget::HullShader) +
 				" domainShaderProfile=" + StringHelper::ShaderProfileForType(ShaderTarget::DomainShader) +
