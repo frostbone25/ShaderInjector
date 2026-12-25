@@ -601,7 +601,6 @@ namespace HookD3D12
 
 					if (subobj->payloadData.pShaderBytecode && subobj->payloadData.BytecodeLength)
 					{
-						ShaderModelDetector::ObserveShaderBytecode(ShaderTarget::AmplificationShader, subobj->payloadData.pShaderBytecode, subobj->payloadData.BytecodeLength);
 						ShaderModelDetector::ObserveShaderBytecode(ShaderTarget::VertexShader, subobj->payloadData.pShaderBytecode, subobj->payloadData.BytecodeLength);
 						info.vertexShaderHash = Hash::HashMemory(subobj->payloadData.pShaderBytecode, subobj->payloadData.BytecodeLength);
 						info.vertexShaderBytecodeSize = subobj->payloadData.BytecodeLength;
@@ -697,6 +696,7 @@ namespace HookD3D12
 
 					if (subobj->payloadData.pShaderBytecode && subobj->payloadData.BytecodeLength)
 					{
+						ShaderModelDetector::ObserveShaderBytecode(ShaderTarget::AmplificationShader, subobj->payloadData.pShaderBytecode, subobj->payloadData.BytecodeLength);
 						info.amplificationShaderHash = Hash::HashMemory(subobj->payloadData.pShaderBytecode, subobj->payloadData.BytecodeLength);
 						info.amplificationShaderBytecodeSize = subobj->payloadData.BytecodeLength;
 						info.amplificationShaderBytecode.assign((const uint8_t*)subobj->payloadData.pShaderBytecode, (const uint8_t*)subobj->payloadData.pShaderBytecode + subobj->payloadData.BytecodeLength);
