@@ -150,4 +150,6 @@ namespace RenderPassResourceRegistry
 	//run one complete collection cycle now, ignoring the interval (tests). A record unreachable since
 	//cycle N is deleted at the end of cycle N + 2, so three calls reclaim everything already dropped.
 	void RunDescriptorMetadataCollectionCycle();
+	//suppresses DescriptorHeapFinalizer teardown work once DLL_PROCESS_DETACH begins.
+	void NotifyProcessDetaching();
 } //namespace RenderPassResourceRegistry

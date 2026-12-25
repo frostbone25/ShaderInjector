@@ -709,4 +709,7 @@ namespace HookD3D12
 	void STDMETHODCALLTYPE Handle_IASetVertexBuffers(ID3D12GraphicsCommandList*, UINT, UINT, const D3D12_VERTEX_BUFFER_VIEW*);
 	void STDMETHODCALLTYPE Handle_OMSetRenderTargets(ID3D12GraphicsCommandList*, UINT, const D3D12_CPU_DESCRIPTOR_HANDLE*, BOOL, const D3D12_CPU_DESCRIPTOR_HANDLE*);
 	void STDMETHODCALLTYPE Handle_ExecuteIndirect(ID3D12GraphicsCommandList*, ID3D12CommandSignature*, UINT, ID3D12Resource*, UINT64, ID3D12Resource*, UINT64);
+
+	//Suppresses CommandListStateFinalizer teardown work once DLL_PROCESS_DETACH begins.
+	void NotifyProcessDetaching();
 } //namespace HookD3D12

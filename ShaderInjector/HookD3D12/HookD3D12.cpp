@@ -414,6 +414,33 @@ namespace HookD3D12
 
 	namespace
 	{
+		using RtlDllShutdownInProgressFn = BOOLEAN(NTAPI*)();
+		std::atomic<bool> gProcessDetaching{false};
+		std::atomic<RtlDllShutdownInProgressFn> gRtlDllShutdownInProgress{nullptr};
+		std::atomic<bool> gRtlDllShutdownInProgressResolved{false};
+
+		void EnsureProcessShutdownQueryInitialized()
+		{
+			if (gRtlDllShutdownInProgressResolved.load(std::memory_order_acquire))
+				return;
+
+			RtlDllShutdownInProgressFn shutdownFn = nullptr;
+			if (HMODULE ntdll = GetModuleHandleW(L"ntdll.dll"))
+				shutdownFn = reinterpret_cast<RtlDllShutdownInProgressFn>(GetProcAddress(ntdll, "RtlDllShutdownInProgress"));
+
+			gRtlDllShutdownInProgress.store(shutdownFn, std::memory_order_release);
+			gRtlDllShutdownInProgressResolved.store(true, std::memory_order_release);
+		}
+
+		bool IsProcessShuttingDown()
+		{
+			if (gProcessDetaching.load(std::memory_order_acquire))
+				return true;
+
+			const RtlDllShutdownInProgressFn shutdownFn = gRtlDllShutdownInProgress.load(std::memory_order_acquire);
+			return shutdownFn && shutdownFn() != 0;
+		}
+
 		//erases the list's registry entry when D3D12 destroys the list.
 		class CommandListStateFinalizer final : public IUnknown
 		{
@@ -447,6 +474,11 @@ namespace HookD3D12
 
 				if (remaining == 0)
 				{
+					//skip mutex/container access and heap free during process teardown: ExitProcess may have
+					//terminated threads holding locks, or static globals / CRT heap state may already be torn down.
+					if (IsProcessShuttingDown())
+						return 0;
+
 					if (m_commandList)
 						EraseCommandListPipelineState(m_commandList);
 
@@ -475,6 +507,8 @@ namespace HookD3D12
 			if (!finalizer)
 				return false;
 
+			EnsureProcessShutdownQueryInitialized();
+
 			static const GUID finalizerGuid = {0x7f3b2c41, 0x9d84, 0x4e57, {0x8a, 0x16, 0x2c, 0x9b, 0x51, 0x0d, 0x74, 0x38}};
 			const HRESULT result = commandList->SetPrivateDataInterface(finalizerGuid, finalizer);
 
@@ -487,6 +521,11 @@ namespace HookD3D12
 			return SUCCEEDED(result);
 		}
 	} //namespace
+
+	void NotifyProcessDetaching()
+	{
+		gProcessDetaching.store(true, std::memory_order_release);
+	}
 
 	CommandListPipelineState& GetCommandListPipelineState(ID3D12GraphicsCommandList* commandList)
 	{
