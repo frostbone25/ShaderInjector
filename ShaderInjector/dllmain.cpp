@@ -11,6 +11,7 @@
 #include "ModifiedShader/DatabaseModifiedShaders.h"
 #include "ShaderTarget/DatabaseShaderTargets.h"
 #include "RenderPass/DatabaseRenderPasses.h"
+#include "RenderPass/RenderPassResourceRegistry.h"
 #include "RenderDoc/RenderDocIntegration.h"
 #include "ShaderInjectorVersion.h"
 #include "ShaderInjectorInternalResources.h"
@@ -121,6 +122,8 @@ BOOL APIENTRY DllMain(HMODULE dllModule, DWORD callReason, LPVOID)
 		break;
 
 	case DLL_PROCESS_DETACH:
+		HookD3D12::NotifyProcessDetaching();
+		RenderPassResourceRegistry::NotifyProcessDetaching();
 		//a clean exit is the shader patch cache's only save point; a crash keeps the previous file.
 		ShaderPatchCache::Save();
 		DebugBridge::Stop();

@@ -343,6 +343,37 @@ namespace RenderPassResourceRegistry
 	std::mutex gDestroyedDescriptorHeapMutex;
 	std::vector<DestroyedDescriptorHeap> gDestroyedDescriptorHeaps;
 	std::atomic<uint64_t> gReleasedDestroyedDescriptorHeapCount{0};
+	using RtlDllShutdownInProgressFn = BOOLEAN(NTAPI*)();
+	std::atomic<bool> gProcessDetaching{false};
+	std::atomic<RtlDllShutdownInProgressFn> gRtlDllShutdownInProgress{nullptr};
+	std::atomic<bool> gRtlDllShutdownInProgressResolved{false};
+
+	void EnsureProcessShutdownQueryInitialized()
+	{
+		if (gRtlDllShutdownInProgressResolved.load(std::memory_order_acquire))
+			return;
+
+		RtlDllShutdownInProgressFn shutdownFn = nullptr;
+		if (HMODULE ntdll = GetModuleHandleW(L"ntdll.dll"))
+			shutdownFn = reinterpret_cast<RtlDllShutdownInProgressFn>(GetProcAddress(ntdll, "RtlDllShutdownInProgress"));
+
+		gRtlDllShutdownInProgress.store(shutdownFn, std::memory_order_release);
+		gRtlDllShutdownInProgressResolved.store(true, std::memory_order_release);
+	}
+
+	bool IsProcessShuttingDown()
+	{
+		if (gProcessDetaching.load(std::memory_order_acquire))
+			return true;
+
+		const RtlDllShutdownInProgressFn shutdownFn = gRtlDllShutdownInProgress.load(std::memory_order_acquire);
+		return shutdownFn && shutdownFn() != 0;
+	}
+
+	void NotifyProcessDetaching()
+	{
+		gProcessDetaching.store(true, std::memory_order_release);
+	}
 
 	class DescriptorHeapFinalizer final : public IUnknown
 	{
@@ -376,6 +407,11 @@ namespace RenderPassResourceRegistry
 
 			if (remaining == 0)
 			{
+				//skip mutex/container access and heap free during process teardown: ExitProcess may have
+				//terminated threads holding locks, or static globals / CRT heap state may already be torn down.
+				if (IsProcessShuttingDown())
+					return 0;
+
 				//runs on whichever thread released the heap: queue only, the collector thread does the removal.
 				if (m_descriptorHeap)
 				{
@@ -413,6 +449,8 @@ namespace RenderPassResourceRegistry
 		DescriptorHeapFinalizer* finalizer = new (std::nothrow) DescriptorHeapFinalizer(descriptorHeap);
 		if (!finalizer)
 			return;
+
+		EnsureProcessShutdownQueryInitialized();
 
 		if (FAILED(descriptorHeap->SetPrivateDataInterface(finalizerGuid, finalizer)))
 			finalizer->Disarm();
