@@ -130,6 +130,20 @@
             "sourceOrder": 8
         },
         {
+            "id": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl::AMBIENT_DIFFUSE_ENERGY_PRESERVING::0",
+            "name": "AMBIENT_DIFFUSE_ENERGY_PRESERVING",
+            "sourceFile": "ComputeShaderPass_ReflectionEnvironment.hlsl",
+            "sourcePath": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl",
+            "comment": "rough surfaces send evenly spread (ambient) light back out in full, roughness only changes the direction it goes (energy preserving rough diffuse)\nwithout it rough materials lose up to a third of their ambient light (the 1 / (1 + roughness / 2) term below), most of all where they face the camera",
+            "type": "bool",
+            "defaultValue": "true",
+            "value": "true",
+            "range": "",
+            "booleanUsesDefinitionPresence": true,
+            "definitionIndex": 0,
+            "sourceOrder": 9
+        },
+        {
             "id": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl::SSAO_POWER::0",
             "name": "SSAO_POWER",
             "sourceFile": "ComputeShaderPass_ReflectionEnvironment.hlsl",
@@ -141,7 +155,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": false,
             "definitionIndex": 0,
-            "sourceOrder": 9
+            "sourceOrder": 10
         },
         {
             "id": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl::SSAO_BRIGHTNESS::0",
@@ -155,7 +169,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": false,
             "definitionIndex": 0,
-            "sourceOrder": 10
+            "sourceOrder": 11
         },
         {
             "id": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl::RANDOM_ANIMATE_NOISE::0",
@@ -169,7 +183,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 11
+            "sourceOrder": 12
         },
         {
             "id": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl::SSGI_RAY_COUNT::0",
@@ -183,7 +197,7 @@
             "range": "[1, 32]",
             "booleanUsesDefinitionPresence": false,
             "definitionIndex": 0,
-            "sourceOrder": 12
+            "sourceOrder": 13
         },
         {
             "id": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl::SSGI_RAYMARCHING_STEP_COUNT::0",
@@ -197,7 +211,7 @@
             "range": "[1, 128]",
             "booleanUsesDefinitionPresence": false,
             "definitionIndex": 0,
-            "sourceOrder": 13
+            "sourceOrder": 14
         },
         {
             "id": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl::SSGI_RAYMARCHING_WIDTH::0",
@@ -211,7 +225,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": false,
             "definitionIndex": 0,
-            "sourceOrder": 14
+            "sourceOrder": 15
         },
         {
             "id": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl::SSGI_THICKNESS::0",
@@ -225,7 +239,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": false,
             "definitionIndex": 0,
-            "sourceOrder": 15
+            "sourceOrder": 16
         },
         {
             "id": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl::SSGI_NORMAL_BIAS::0",
@@ -239,7 +253,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": false,
             "definitionIndex": 0,
-            "sourceOrder": 16
+            "sourceOrder": 17
         },
         {
             "id": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl::SSGI_NORMAL_BIAS_HAIR::0",
@@ -253,7 +267,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": false,
             "definitionIndex": 0,
-            "sourceOrder": 17
+            "sourceOrder": 18
         },
         {
             "id": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl::AO_HAIR::0",
@@ -267,7 +281,7 @@
             "range": "[0, 1]",
             "booleanUsesDefinitionPresence": false,
             "definitionIndex": 0,
-            "sourceOrder": 18
+            "sourceOrder": 19
         },
         {
             "id": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl::SSGI_AMBIENT_OCCLUSION::0",
@@ -281,7 +295,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 19
+            "sourceOrder": 20
         },
         {
             "id": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl::SSGI_BOUNCE_LIGHT::0",
@@ -295,7 +309,49 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 20
+            "sourceOrder": 21
+        },
+        {
+            "id": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl::SSGI_COSINE_WEIGHTED_VISIBILITY::0",
+            "name": "SSGI_COSINE_WEIGHTED_VISIBILITY",
+            "sourceFile": "ComputeShaderPass_ReflectionEnvironment.hlsl",
+            "sourcePath": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl",
+            "comment": "(SSGI_AMBIENT_OCCLUSION / SSGI_BOUNCE_LIGHT) weights the visibility bitmask by how much light each direction actually delivers to the surface (cosine weighted, like GTAO)\nwithout it every direction counts the same, so low obstacles near the horizon (cobble bumps, curbs, far walls) block as much ambient light as ones straight overhead and open ground goes too dark\nthis also drops the old x PI boost on the bounce light, which only made up for that extra darkness",
+            "type": "bool",
+            "defaultValue": "true",
+            "value": "true",
+            "range": "",
+            "booleanUsesDefinitionPresence": true,
+            "definitionIndex": 0,
+            "sourceOrder": 22
+        },
+        {
+            "id": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl::SSGI_BOUNCE_OCCLUDER_AMBIENT::0",
+            "name": "SSGI_BOUNCE_OCCLUDER_AMBIENT",
+            "sourceFile": "ComputeShaderPass_ReflectionEnvironment.hlsl",
+            "sourcePath": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl",
+            "comment": "(SSGI_AMBIENT_OCCLUSION + SSGI_BOUNCE_LIGHT) a surface that blocks the ambient light also reflects the ambient light that reaches it, not only its direct light\n(ground in shade still reflects the sky): without this, everything standing on shaded ground (characters, walls, barrels) loses the light the ground sends back up,\nlight the baked lighting already had in it before the AO took it away",
+            "type": "bool",
+            "defaultValue": "true",
+            "value": "true",
+            "range": "",
+            "booleanUsesDefinitionPresence": true,
+            "definitionIndex": 0,
+            "sourceOrder": 23
+        },
+        {
+            "id": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl::SSGI_DIRECTIONAL_OCCLUSION::0",
+            "name": "SSGI_DIRECTIONAL_OCCLUSION",
+            "sourceFile": "ComputeShaderPass_ReflectionEnvironment.hlsl",
+            "sourcePath": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl",
+            "comment": "(SSGI_COSINE_WEIGHTED_VISIBILITY ONLY) the baked light is brighter from the sky than from the ground, so a surface that blocks a low direction (the ground below a wall or a character)\ntakes away less of it than one that blocks the sky. without this the AO removes the average baked light for every blocked direction, and walls and characters standing on\nthe ground lose light the baked lighting never gave them (needs AMBIENT_SKY_GROUND_GRADIENT in the SampleGI shader, otherwise it treats the sky and ground as equally bright)",
+            "type": "bool",
+            "defaultValue": "true",
+            "value": "true",
+            "range": "",
+            "booleanUsesDefinitionPresence": true,
+            "definitionIndex": 0,
+            "sourceOrder": 24
         },
         {
             "id": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl::SSGI_CHECKERBOARD::0",
@@ -309,7 +365,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 21
+            "sourceOrder": 25
         },
         {
             "id": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl::SSGI_CHECKERBOARD_QUAD_RECONSTRUCTION::0",
@@ -323,7 +379,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 22
+            "sourceOrder": 26
         },
         {
             "id": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl::SSGI_BASIC_QUAD_DENOISE::0",
@@ -337,7 +393,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 23
+            "sourceOrder": 27
         },
         {
             "id": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl::DISABLE_RADIANCE::0",
@@ -351,7 +407,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 24
+            "sourceOrder": 28
         },
         {
             "id": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl::REFLECTIONS_DISABLE_CUBEMAP::0",
@@ -365,7 +421,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 25
+            "sourceOrder": 29
         },
         {
             "id": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl::REFLECTIONS_DISABLE_RADIANCE_VOLUME::0",
@@ -379,7 +435,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 26
+            "sourceOrder": 30
         },
         {
             "id": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl::DISABLE_SSR::0",
@@ -393,7 +449,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 27
+            "sourceOrder": 31
         },
         {
             "id": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl::CORRECT_REFLECTION_DIRECTION::0",
@@ -407,7 +463,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 28
+            "sourceOrder": 32
         },
         {
             "id": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl::RADIANCE_BLENDING_DEFAULT::0",
@@ -421,7 +477,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 29
+            "sourceOrder": 33
         },
         {
             "id": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl::RADIANCE_CUBEMAP_MAX_SATURATION::0",
@@ -435,7 +491,7 @@
             "range": "[0, 1]",
             "booleanUsesDefinitionPresence": false,
             "definitionIndex": 0,
-            "sourceOrder": 30
+            "sourceOrder": 34
         },
         {
             "id": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl::RADIANCE_CUBEMAP_MAX_SATURATION_ROUGHNESS::0",
@@ -449,7 +505,7 @@
             "range": "[0, 1]",
             "booleanUsesDefinitionPresence": false,
             "definitionIndex": 0,
-            "sourceOrder": 31
+            "sourceOrder": 35
         },
         {
             "id": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl::RADIANCE_CUBEMAP_FULL_RADIANCE_TINT_ROUGHNESS::0",
@@ -463,7 +519,7 @@
             "range": "[0, 1]",
             "booleanUsesDefinitionPresence": false,
             "definitionIndex": 0,
-            "sourceOrder": 32
+            "sourceOrder": 36
         },
         {
             "id": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl::RADIANCE_SPECULAR_HIGHLIGHT_FORCE_VOLUME_TINT::0",
@@ -477,7 +533,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 33
+            "sourceOrder": 37
         },
         {
             "id": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl::RADIANCE_SPECULAR_HIGHLIGHT_VOLUME_TINT_STRENGTH::0",
@@ -491,7 +547,7 @@
             "range": "[0, 1]",
             "booleanUsesDefinitionPresence": false,
             "definitionIndex": 0,
-            "sourceOrder": 34
+            "sourceOrder": 38
         },
         {
             "id": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl::SSR_CONTRIBUTION_MULTIPLIER::0",
@@ -505,7 +561,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": false,
             "definitionIndex": 0,
-            "sourceOrder": 35
+            "sourceOrder": 39
         },
         {
             "id": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl::SPECULAR_OCCLUSION_DIRECT_LIGHT_SHADOW::0",
@@ -519,7 +575,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 36
+            "sourceOrder": 40
         },
         {
             "id": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl::SPECULAR_OCCLUSION_DIRECT_LIGHT_SHADOW_FACTOR::0",
@@ -533,7 +589,7 @@
             "range": "[0, 1]",
             "booleanUsesDefinitionPresence": false,
             "definitionIndex": 0,
-            "sourceOrder": 37
+            "sourceOrder": 41
         },
         {
             "id": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl::SPECULAR_EYE_HIGHLIGHT::0",
@@ -547,7 +603,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 38
+            "sourceOrder": 42
         },
         {
             "id": "Includes\\ComputeShaderPass_ReflectionEnvironment.hlsl::SPECULAR_EYE_HIGHLIGHT_BOOST::0",
@@ -561,7 +617,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": false,
             "definitionIndex": 0,
-            "sourceOrder": 39
+            "sourceOrder": 43
         },
         {
             "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::DEFAULT_GAME_SHADING::0",
@@ -592,6 +648,20 @@
             "sourceOrder": 1
         },
         {
+            "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::GAME_AMBIENT_CUBE_IRRADIANCE::0",
+            "name": "GAME_AMBIENT_CUBE_IRRADIANCE",
+            "sourceFile": "ComputeShaderPass_SampleGI.hlsl",
+            "sourcePath": "Includes\\ComputeShaderPass_SampleGI.hlsl",
+            "comment": "evaluates the diffuse (irradiance) light straight from the game's baked ambient cube, the form the lighting was baked in\nthe spherical harmonics conversion keeps only 4 of the cube's 6 values, which loses light (about 15% darker on average in a daytime town)\nthe spherical harmonics are still used for the dominant light direction and the specular side\nNOTE: takes priority over SPHERICAL_HARMONICS_IRRADIANCE_ZH3",
+            "type": "bool",
+            "defaultValue": "true",
+            "value": "true",
+            "range": "",
+            "booleanUsesDefinitionPresence": true,
+            "definitionIndex": 0,
+            "sourceOrder": 2
+        },
+        {
             "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::CHARACTER_DOMINANT_DIRECTION_SHADING::0",
             "name": "CHARACTER_DOMINANT_DIRECTION_SHADING",
             "sourceFile": "ComputeShaderPass_SampleGI.hlsl",
@@ -603,7 +673,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 2
+            "sourceOrder": 3
         },
         {
             "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::CHARACTER_DOMINANT_DIRECTION_SHADING_AMOUNT::0",
@@ -617,7 +687,35 @@
             "range": "[0, 1]",
             "booleanUsesDefinitionPresence": false,
             "definitionIndex": 0,
-            "sourceOrder": 3
+            "sourceOrder": 4
+        },
+        {
+            "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::CHARACTER_DOMINANT_DIRECTION_SHADING_NEUTRAL::0",
+            "name": "CHARACTER_DOMINANT_DIRECTION_SHADING_NEUTRAL",
+            "sourceFile": "ComputeShaderPass_SampleGI.hlsl",
+            "sourcePath": "Includes\\ComputeShaderPass_SampleGI.hlsl",
+            "comment": "(CHARACTER_DOMINANT_DIRECTION_SHADING ONLY) brightens the side facing the dominant light as much as it darkens the far side, so characters keep their overall ambient brightness",
+            "type": "bool",
+            "defaultValue": "true",
+            "value": "true",
+            "range": "",
+            "booleanUsesDefinitionPresence": true,
+            "definitionIndex": 0,
+            "sourceOrder": 5
+        },
+        {
+            "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::AMBIENT_SKY_GROUND_GRADIENT::0",
+            "name": "AMBIENT_SKY_GROUND_GRADIENT",
+            "sourceFile": "ComputeShaderPass_SampleGI.hlsl",
+            "sourcePath": "Includes\\ComputeShaderPass_SampleGI.hlsl",
+            "comment": "stores how much brighter the baked light is from the sky than from the ground (in the irradiance alpha) for the ReflectionEnvironment's SSGI_DIRECTIONAL_OCCLUSION",
+            "type": "bool",
+            "defaultValue": "true",
+            "value": "true",
+            "range": "",
+            "booleanUsesDefinitionPresence": true,
+            "definitionIndex": 0,
+            "sourceOrder": 6
         },
         {
             "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::SPHERICAL_HARMONICS_DOMINANT_DIRECTION_DIFFUSE::0",
@@ -631,7 +729,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 4
+            "sourceOrder": 7
         },
         {
             "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::RANDOM_ANIMATE_NOISE::0",
@@ -645,7 +743,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 5
+            "sourceOrder": 8
         },
         {
             "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::ENABLE_CONTACT_SHADOWS::0",
@@ -659,7 +757,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 6
+            "sourceOrder": 9
         },
         {
             "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::CONTACT_SHADOWS_SAMPLES::0",
@@ -673,7 +771,7 @@
             "range": "[4, 128]",
             "booleanUsesDefinitionPresence": false,
             "definitionIndex": 0,
-            "sourceOrder": 7
+            "sourceOrder": 10
         },
         {
             "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::CONTACT_SHADOWS_RAY_LENGTH::0",
@@ -687,7 +785,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": false,
             "definitionIndex": 0,
-            "sourceOrder": 8
+            "sourceOrder": 11
         },
         {
             "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::CONTACT_SHADOWS_THICKNESS::0",
@@ -701,7 +799,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": false,
             "definitionIndex": 0,
-            "sourceOrder": 9
+            "sourceOrder": 12
         },
         {
             "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::CONTACT_SHADOWS_BIAS::0",
@@ -715,7 +813,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": false,
             "definitionIndex": 0,
-            "sourceOrder": 10
+            "sourceOrder": 13
         },
         {
             "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::CONTACT_SHADOWS_BIAS_HAIR::0",
@@ -729,7 +827,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": false,
             "definitionIndex": 0,
-            "sourceOrder": 11
+            "sourceOrder": 14
         },
         {
             "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::CONTACT_SHADOWS_NORMAL_BIAS::0",
@@ -743,7 +841,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": false,
             "definitionIndex": 0,
-            "sourceOrder": 12
+            "sourceOrder": 15
         },
         {
             "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::CONTACT_SHADOW_EARLY_SKY_OUT::0",
@@ -757,7 +855,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 13
+            "sourceOrder": 16
         },
         {
             "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::CONTACT_SHADOW_CHECKERBOARD::0",
@@ -771,7 +869,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 14
+            "sourceOrder": 17
         },
         {
             "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::CONTACT_SHADOW_CHECKERBOARD_QUAD_RECONSTRUCTION::0",
@@ -785,7 +883,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 15
+            "sourceOrder": 18
         },
         {
             "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::CONTACT_SHADOW_CHECKERBOARD_QUAD_RECONSTRUCTION_TYPE_MIN::0",
@@ -799,7 +897,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 16
+            "sourceOrder": 19
         },
         {
             "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::CONTACT_SHADOW_CHECKERBOARD_QUAD_RECONSTRUCTION_TYPE_AVG::0",
@@ -813,7 +911,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 17
+            "sourceOrder": 20
         },
         {
             "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::CONTACT_SHADOWS_STRENGTH::0",
@@ -827,7 +925,7 @@
             "range": "[0, 1]",
             "booleanUsesDefinitionPresence": false,
             "definitionIndex": 0,
-            "sourceOrder": 18
+            "sourceOrder": 21
         },
         {
             "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::DISABLE_CONTACT_SHADOWS_FOR_DEFAULT_LIT::0",
@@ -841,7 +939,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 19
+            "sourceOrder": 22
         },
         {
             "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::DISABLE_CONTACT_SHADOWS_FOR_CLOTH::0",
@@ -855,7 +953,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 20
+            "sourceOrder": 23
         },
         {
             "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::DISABLE_CONTACT_SHADOWS_FOR_PREINTEGRATED_SKIN::0",
@@ -869,7 +967,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 21
+            "sourceOrder": 24
         },
         {
             "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::DISABLE_CONTACT_SHADOWS_FOR_SUBSURFACE_PROFILE::0",
@@ -883,7 +981,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 22
+            "sourceOrder": 25
         },
         {
             "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::DISABLE_CONTACT_SHADOWS_FOR_HAIR::0",
@@ -897,7 +995,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 23
+            "sourceOrder": 26
         },
         {
             "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::DISABLE_CONTACT_SHADOWS_FOR_EYE::0",
@@ -911,7 +1009,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 24
+            "sourceOrder": 27
         },
         {
             "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::CONTACT_SHADOWS_FALLOFF::0",
@@ -925,7 +1023,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 25
+            "sourceOrder": 28
         },
         {
             "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::CONTACT_SHADOWS_FALLOFF_CONTRAST::0",
@@ -939,7 +1037,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": false,
             "definitionIndex": 0,
-            "sourceOrder": 26
+            "sourceOrder": 29
         },
         {
             "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::CORRECT_REFLECTION_DIRECTION::0",
@@ -953,7 +1051,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 27
+            "sourceOrder": 30
         },
         {
             "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::SPHERICAL_HARMONICS_DOMINANT_SPECULAR_HIGHLIGHT::0",
@@ -967,7 +1065,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 28
+            "sourceOrder": 31
         },
         {
             "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::SPHERICAL_HARMONICS_DOMINANT_SPECULAR_HIGHLIGHT_BOOST::0",
@@ -981,7 +1079,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": false,
             "definitionIndex": 0,
-            "sourceOrder": 29
+            "sourceOrder": 32
         },
         {
             "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::SPHERICAL_HARMONICS_DOMINANT_SPECULAR_HIGHLIGHT_DUAL::0",
@@ -995,7 +1093,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 30
+            "sourceOrder": 33
         },
         {
             "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::SPHERICAL_HARMONICS_DOMINANT_SPECULAR_HIGHLIGHT_DUAL_BOOST::0",
@@ -1009,7 +1107,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": false,
             "definitionIndex": 0,
-            "sourceOrder": 31
+            "sourceOrder": 34
         },
         {
             "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::CAMERA_VIEW_SPECULAR_HIGHLIGHT::0",
@@ -1023,7 +1121,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 32
+            "sourceOrder": 35
         },
         {
             "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::SPHERICAL_HARMONICS_DOMINANT_DIRECTION_SPECULAR_OCCLUSION::0",
@@ -1037,7 +1135,7 @@
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
-            "sourceOrder": 33
+            "sourceOrder": 36
         },
         {
             "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::SPHERICAL_HARMONICS_DOMINANT_DIRECTION_SPECULAR_OCCLUSION_FACTOR::0",
@@ -1051,7 +1149,35 @@
             "range": "[0, 1]",
             "booleanUsesDefinitionPresence": false,
             "definitionIndex": 0,
-            "sourceOrder": 34
+            "sourceOrder": 37
+        },
+        {
+            "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::SPHERICAL_HARMONICS_DOMINANT_DIRECTION_SPECULAR_OCCLUSION_NEUTRAL::0",
+            "name": "SPHERICAL_HARMONICS_DOMINANT_DIRECTION_SPECULAR_OCCLUSION_NEUTRAL",
+            "sourceFile": "ComputeShaderPass_SampleGI.hlsl",
+            "sourcePath": "Includes\\ComputeShaderPass_SampleGI.hlsl",
+            "comment": "(SPHERICAL_HARMONICS_DOMINANT_DIRECTION_SPECULAR_OCCLUSION ONLY) brightens reflections toward the dominant light as much as it darkens the ones facing away, so reflections keep their overall brightness",
+            "type": "bool",
+            "defaultValue": "true",
+            "value": "true",
+            "range": "",
+            "booleanUsesDefinitionPresence": true,
+            "definitionIndex": 0,
+            "sourceOrder": 38
+        },
+        {
+            "id": "Includes\\ComputeShaderPass_SampleGI.hlsl::SPHERICAL_HARMONICS_RADIANCE_GAME_UNITS::0",
+            "name": "SPHERICAL_HARMONICS_RADIANCE_GAME_UNITS",
+            "sourceFile": "ComputeShaderPass_SampleGI.hlsl",
+            "sourcePath": "Includes\\ComputeShaderPass_SampleGI.hlsl",
+            "comment": "the game stores its baked light the way unreal does (irradiance already divided by PI, so diffuse = color x value),\nso turning it back into reflected radiance must not divide by PI again: without this the baked reflections come out PI times (3.14x) too dark",
+            "type": "bool",
+            "defaultValue": "true",
+            "value": "true",
+            "range": "",
+            "booleanUsesDefinitionPresence": true,
+            "definitionIndex": 0,
+            "sourceOrder": 39
         },
         {
             "id": "Includes\\LibraryTonemaps.hlsl::TONEMAP_GRAN_TURISMO_7_SDR_PAPER_WHITE::0",
@@ -1268,10 +1394,10 @@
             "name": "ENABLE_MICRO_SHADOWS",
             "sourceFile": "PixelShaderPass_DirectionalLight.hlsl",
             "sourcePath": "Includes\\PixelShaderPass_DirectionalLight.hlsl",
-            "comment": "simulates micro-level shadowing on materials (using material ao) super cheap and performant! (from uncharted 4)\nbut this can lead to some materials/objects looking much darker than usual.\nif this is not desired you can just disable to revert to (mostly) original shading",
+            "comment": "simulates micro-level shadowing on materials (using material ao) super cheap and performant! (from uncharted 4)\nbut this can lead to some materials/objects looking much darker than usual.\nif this is not desired you can just disable to revert to (mostly) original shading\nNOTE: off by default: the uncharted 4 term darkens light even when it comes straight down the open part of a crevice (material AO 0.5 halves sunlight hitting it head on)\nthe game's own micro shadowing (used when this is off) keeps full light inside the open cone and fades it only toward the edge",
             "type": "bool",
-            "defaultValue": "true",
-            "value": "true",
+            "defaultValue": "false",
+            "value": "false",
             "range": "",
             "booleanUsesDefinitionPresence": true,
             "definitionIndex": 0,
