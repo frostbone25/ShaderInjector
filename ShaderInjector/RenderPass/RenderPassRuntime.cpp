@@ -2613,6 +2613,62 @@ namespace RenderPassRuntime
 			state.scissorRectangles.clear();
 	}
 
+	//patches only change the native root while hook tracking is suspended.
+	//read the recorded arguments directly on each side of the draw to avoid copying heaps and constant arrays.
+	void ReplayShaderPatchArguments(ID3D12GraphicsCommandList* commandList, const CommandListRenderState& state, bool computePipeline)
+	{
+		const auto& bindings = RootBindings(state, computePipeline);
+
+		for (UINT index = 0; index < bindings.size(); ++index)
+		{
+			const auto& binding = bindings[index];
+
+			switch (binding.type)
+			{
+			case RootBindingType::DescriptorTable:
+				if (computePipeline)
+					commandList->SetComputeRootDescriptorTable(index, {binding.value});
+				else
+					commandList->SetGraphicsRootDescriptorTable(index, {binding.value});
+				break;
+
+			case RootBindingType::ConstantBufferView:
+				if (computePipeline)
+					commandList->SetComputeRootConstantBufferView(index, binding.value);
+				else
+					commandList->SetGraphicsRootConstantBufferView(index, binding.value);
+				break;
+
+			case RootBindingType::ShaderResourceView:
+				if (computePipeline)
+					commandList->SetComputeRootShaderResourceView(index, binding.value);
+				else
+					commandList->SetGraphicsRootShaderResourceView(index, binding.value);
+				break;
+
+			case RootBindingType::UnorderedAccessView:
+				if (computePipeline)
+					commandList->SetComputeRootUnorderedAccessView(index, binding.value);
+				else
+					commandList->SetGraphicsRootUnorderedAccessView(index, binding.value);
+				break;
+
+			case RootBindingType::Constants:
+				if (binding.constants.empty())
+					break;
+
+				if (computePipeline)
+					commandList->SetComputeRoot32BitConstants(index, static_cast<UINT>(binding.constants.size()), binding.constants.data(), 0);
+				else
+					commandList->SetGraphicsRoot32BitConstants(index, static_cast<UINT>(binding.constants.size()), binding.constants.data(), 0);
+				break;
+
+			case RootBindingType::None:
+				break;
+			}
+		}
+	}
+
 	//bind a texture shader patch for the following game draw or dispatch, like a replacement pass.
 	//on failure the game's own pipeline and bindings stay in place for this call.
 	void RecordShaderPatchBoundary(
@@ -2686,17 +2742,16 @@ namespace RenderPassRuntime
 
 		//a root-signature change drops every root argument, so the game's are replayed on the expanded root.
 		HookD3D12::ScopedRenderPassInjection injectionScope;
-		BuildShaderResourceState(state, computePipeline, gShaderResourceState);
 		if (computePipeline)
 		{
 			commandList->SetComputeRootSignature(binding.rootSignature);
-			RenderPassMipChain::RestoreRootArguments(commandList, gShaderResourceState, true, true);
+			ReplayShaderPatchArguments(commandList, state, true);
 			commandList->SetComputeRootDescriptorTable(binding.appendedTableIndex, addedTable);
 		}
 		else
 		{
 			commandList->SetGraphicsRootSignature(binding.rootSignature);
-			RenderPassMipChain::RestoreRootArguments(commandList, gShaderResourceState, false, true);
+			ReplayShaderPatchArguments(commandList, state, false);
 			commandList->SetGraphicsRootDescriptorTable(binding.appendedTableIndex, addedTable);
 		}
 		//the hook returns early inside the injection scope, so record this bind here; recording it first
@@ -2715,12 +2770,11 @@ namespace RenderPassRuntime
 			return;
 
 		state.shaderPatchActive = false;
-		BuildShaderResourceState(state, computePipeline, gShaderResourceState);
 		if (computePipeline)
 			commandList->SetComputeRootSignature(state.computeRootSignature);
 		else
 			commandList->SetGraphicsRootSignature(state.graphicsRootSignature);
-		RenderPassMipChain::RestoreRootArguments(commandList, gShaderResourceState, computePipeline, true);
+		ReplayShaderPatchArguments(commandList, state, computePipeline);
 	}
 
 	//match this draw or dispatch against the published graph and record eligible passes.

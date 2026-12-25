@@ -692,6 +692,9 @@
     <ClInclude Include="IO\ProcessResult.h">
       <Filter>IO</Filter>
     </ClInclude>
+    <ClInclude Include="IO\FileSystemPath.h">
+      <Filter>IO</Filter>
+    </ClInclude>
     <ClInclude Include="IO\ShaderInjectorIO.h">
       <Filter>IO</Filter>
     </ClInclude>

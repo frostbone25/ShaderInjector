@@ -2297,10 +2297,16 @@ namespace RenderPassResourceRegistry
 
 		PerformanceMetrics::ScopedTimer mirrorTimer(PerformanceMetrics::Timing::UpdateDescriptorMirrors, 256);
 
-		batch.destinationLocks.reserve(batch.destinationPages.size());
-
-		for (DescriptorPage* page : batch.destinationPages)
-			batch.destinationLocks.emplace_back(page->mirrorMutex);
+		std::unique_lock<std::shared_mutex> singlePageLock;
+		const bool singlePage = batch.destinationPages.size() == 1;
+		if (singlePage)
+			singlePageLock = std::unique_lock<std::shared_mutex>(batch.destinationPages.front()->mirrorMutex);
+		else
+		{
+			batch.destinationLocks.reserve(batch.destinationPages.size());
+			for (DescriptorPage* page : batch.destinationPages)
+				batch.destinationLocks.emplace_back(page->mirrorMutex);
+		}
 
 		if (DescriptorCopyBatchIsActive(batch, destinationHeap))
 		{
@@ -2313,6 +2319,16 @@ namespace RenderPassResourceRegistry
 			device->CopyDescriptors(1, &mirrorDestination, &destinationDescriptorCount, sourceRangeCount, sourceStarts, sourceSizes, destinationHeap.type);
 
 			UINT copiedDescriptors = 0;
+
+			//the common table fits one page, so its locked page is already available.
+			if (singlePage)
+			{
+				DescriptorPage& page = *batch.destinationPages.front();
+				const size_t pageOffset = destinationFirstDescriptor % descriptorPageSize;
+				std::fill_n(page.mirrorDescriptorsWritten.begin() + pageOffset, destinationDescriptorCount, true);
+				std::fill_n(page.mirrorDescriptorsUnobserved.begin() + pageOffset, destinationDescriptorCount, false);
+				copiedDescriptors = destinationDescriptorCount;
+			}
 
 			while (copiedDescriptors < destinationDescriptorCount)
 			{

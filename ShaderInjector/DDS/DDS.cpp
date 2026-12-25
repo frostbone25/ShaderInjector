@@ -7,6 +7,7 @@
 #include <limits>
 
 #include "DDS/DDSHeader.h"
+#include "IO/FileSystemPath.h"
 #include "DDS/DDSHeaderDX10.h"
 
 namespace DDS
@@ -259,7 +260,7 @@ namespace DDS
 	bool OpenAndReadDDSHeader(const std::string& filePath, std::ifstream& ddsFile, Metadata& outMetadata, std::streamoff& outPixelDataOffset, std::string& outError)
 	{
 		outError.clear();
-		ddsFile.open(std::filesystem::u8path(filePath), std::ios::binary);
+		ddsFile.open(ShaderInjectorIO::ExtendedLengthPath(std::filesystem::u8path(filePath)), std::ios::binary);
 
 		if (!ddsFile)
 		{

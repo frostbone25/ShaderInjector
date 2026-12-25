@@ -68,7 +68,7 @@ namespace ShaderConfiguration
 				absolutePath = sourcePath;
 			else
 			{
-				std::filesystem::path canonicalPath = std::filesystem::weakly_canonical(absolutePath, error);
+				std::filesystem::path canonicalPath = ShaderInjectorIO::WeaklyCanonicalPath(absolutePath, error);
 
 				if (!error)
 					absolutePath = std::move(canonicalPath);

@@ -254,6 +254,7 @@
     <ClInclude Include="HooksDummyObjectCleanupGuard.h" />
     <ClInclude Include="Input\HookInput.h" />
     <ClInclude Include="IO\ProcessResult.h" />
+    <ClInclude Include="IO\FileSystemPath.h" />
     <ClInclude Include="IO\ShaderInjectorIO.h" />
     <ClInclude Include="IO\LegacyShaderIncludeHandler.h" />
     <ClInclude Include="JsonHelper.h" />

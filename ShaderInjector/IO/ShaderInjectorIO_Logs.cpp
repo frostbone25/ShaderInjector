@@ -53,10 +53,10 @@ namespace ShaderInjectorIO
 	{
 		//rotation can happen before Initialize, so create its directory as part of rotation.
 		std::error_code error;
-		std::filesystem::create_directories(PathFromUTF8(GetLogsDirectory()), error);
+		std::filesystem::create_directories(FileSystemPath(GetLogsDirectory()), error);
 
-		const std::filesystem::path currentLogPath = PathFromUTF8(GetLogFilePath());
-		const std::filesystem::path previousLogPath = PathFromUTF8(GetPreviousLogFilePath());
+		const std::filesystem::path currentLogPath = FileSystemPath(GetLogFilePath());
+		const std::filesystem::path previousLogPath = FileSystemPath(GetPreviousLogFilePath());
 
 		//keep only one previous log by removing the older copy first.
 		error.clear();
@@ -121,8 +121,8 @@ namespace ShaderInjectorIO
 			return false;
 
 		std::error_code error;
-		std::filesystem::create_directories(PathFromUTF8(GetLogsDirectory()), error);
-		gLogStream.open(PathFromUTF8(GetLogFilePath()), std::ios::app);
+		std::filesystem::create_directories(FileSystemPath(GetLogsDirectory()), error);
+		gLogStream.open(FileSystemPath(GetLogFilePath()), std::ios::app);
 		gLogStreamOpenFailed = !gLogStream.is_open();
 		return gLogStream.is_open();
 	}

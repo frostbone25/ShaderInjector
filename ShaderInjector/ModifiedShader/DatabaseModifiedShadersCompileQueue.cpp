@@ -22,6 +22,7 @@
 #include <Windows.h>
 #endif
 
+#include "Globals.h"
 #include "GUI/ShaderInjectorGUI.h"
 #include "Hash/Hash.h"
 #include "HookD3D12/HookD3D12.h"
@@ -460,8 +461,28 @@ namespace DatabaseModifiedShaders
 		if (gCompileStopRequested || !gCompileWorkers.empty())
 			return;
 
-		const unsigned int workerCount = ModifiedShader::GetBoundedCompileWorkerCount(std::thread::hardware_concurrency());
+		//runs once per session; the query is a few syscalls.
+		const ShaderInjectorIO::SystemCapabilities capabilities = ShaderInjectorIO::QuerySystemCapabilities();
+		ModifiedShader::CompileHostResources host;
+		host.logicalProcessors = capabilities.logicalProcessors;
+		host.physicalCores = capabilities.physicalCores;
+		host.performanceCores = capabilities.performanceCores;
+		host.availablePhysicalMemoryBytes = capabilities.availablePhysicalMemoryBytes;
 
+		if (host.logicalProcessors == 0)
+			host.logicalProcessors = std::thread::hardware_concurrency();
+
+		const unsigned int workerCount = ModifiedShader::GetCompileWorkerCount(host, Globals::gShaderCompileWorkerThreads);
+
+		ShaderInjectorGUI::WriteToRuntimeLog(
+			"DatabaseModifiedShaders: starting " + std::to_string(workerCount) + " shader compile worker(s)" +
+			(Globals::gShaderCompileWorkerThreads > 0 ? std::string(" (CompileWorkerThreads override)") : std::string(" (automatic)")) +
+			" logicalProcessors=" + std::to_string(host.logicalProcessors) +
+			" physicalCores=" + std::to_string(host.physicalCores) +
+			" performanceCores=" + std::to_string(host.performanceCores) +
+			" availableMemoryMB=" + std::to_string(host.availablePhysicalMemoryBytes / (1024ull * 1024ull)));
+
+		//one worker is reserved for urgent work (active variants, enabled passes, urgent PSO tickets); the rest are general.
 		if (workerCount > 1)
 			gCompileWorkers.emplace_back(CompileWorker, true);
 

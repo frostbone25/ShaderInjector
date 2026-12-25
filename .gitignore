@@ -463,3 +463,7 @@ ShaderInjector/DirectionalLightShadows_BounceExperiment.hlsl
 CLAUDE.md
 .mcp.json
 /Tools
+/PerformanceShaders
+/PerformanceShaders
+/ShaderInjector/x64
+/x64

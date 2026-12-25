@@ -34,22 +34,28 @@ namespace ShaderInjectorIO
 		return std::filesystem::u8path(normalizedPath);
 	}
 
+	//strip the extended-length prefix so paths read back from the OS match the plain paths used as keys and in logs.
 	std::string PathToUTF8(const std::filesystem::path& fileSystemPath)
 	{
-		return fileSystemPath.u8string();
+		return WithoutExtendedLengthPrefix(fileSystemPath).u8string();
+	}
+
+	std::filesystem::path FileSystemPath(const std::string& pathString)
+	{
+		return ExtendedLengthPath(PathFromUTF8(pathString));
 	}
 
 	//use error_code overloads so missing paths simply report false instead of throwing.
 	bool PathExists(const std::string& pathString)
 	{
 		std::error_code error;
-		return !pathString.empty() && std::filesystem::exists(PathFromUTF8(pathString), error);
+		return !pathString.empty() && std::filesystem::exists(FileSystemPath(pathString), error);
 	}
 
 	bool FileExists(const std::string& filePath)
 	{
 		std::error_code error;
-		return !filePath.empty() && std::filesystem::is_regular_file(PathFromUTF8(filePath), error);
+		return !filePath.empty() && std::filesystem::is_regular_file(FileSystemPath(filePath), error);
 	}
 
 	//remove is safe to call before creating a generated file, even when no previous copy exists.
@@ -58,7 +64,7 @@ namespace ShaderInjectorIO
 		std::error_code error;
 
 		if (!filePath.empty())
-			std::filesystem::remove(PathFromUTF8(filePath), error);
+			std::filesystem::remove(FileSystemPath(filePath), error);
 	}
 
 	bool CopyFileIfMissing(const std::string& sourcePath, const std::string& destinationPath)
@@ -73,8 +79,8 @@ namespace ShaderInjectorIO
 		std::error_code error;
 
 		return std::filesystem::copy_file(
-			PathFromUTF8(sourcePath),
-			PathFromUTF8(destinationPath),
+			FileSystemPath(sourcePath),
+			FileSystemPath(destinationPath),
 			std::filesystem::copy_options::none,
 			error);
 	}
@@ -84,7 +90,7 @@ namespace ShaderInjectorIO
 		if (!fileData || dataByteCount == 0)
 			return false;
 
-		std::ofstream binaryFile(PathFromUTF8(filePath), std::ios::binary | std::ios::trunc);
+		std::ofstream binaryFile(FileSystemPath(filePath), std::ios::binary | std::ios::trunc);
 
 		if (!binaryFile.is_open())
 			return false;
@@ -96,8 +102,8 @@ namespace ShaderInjectorIO
 
 	bool CommitStagedFile(const std::string& stagedPath, const std::string& destinationPath)
 	{
-		const std::filesystem::path stagedFilePath = PathFromUTF8(stagedPath);
-		const std::filesystem::path destinationFilePath = PathFromUTF8(destinationPath);
+		const std::filesystem::path stagedFilePath = FileSystemPath(stagedPath);
+		const std::filesystem::path destinationFilePath = FileSystemPath(destinationPath);
 
 #if defined(_WIN32)
 		//replacement is one metadata operation; do not pre-delete the working file or request a synchronous flush.
@@ -112,7 +118,7 @@ namespace ShaderInjectorIO
 	bool ReadTextFile(const std::string& filePath, std::string& fileText)
 	{
 		fileText.clear();
-		std::ifstream textFile(PathFromUTF8(filePath), std::ios::in | std::ios::binary);
+		std::ifstream textFile(FileSystemPath(filePath), std::ios::in | std::ios::binary);
 
 		if (!textFile.is_open())
 			return false;
@@ -124,7 +130,7 @@ namespace ShaderInjectorIO
 
 	bool WriteTextFile(const std::string& filePath, const std::string& fileText)
 	{
-		std::ofstream textFile(PathFromUTF8(filePath), std::ios::out | std::ios::trunc | std::ios::binary);
+		std::ofstream textFile(FileSystemPath(filePath), std::ios::out | std::ios::trunc | std::ios::binary);
 
 		if (!textFile.is_open())
 			return false;
@@ -145,7 +151,7 @@ namespace ShaderInjectorIO
 	bool DirectoryExists(const std::string& directoryPath)
 	{
 		std::error_code error;
-		return !directoryPath.empty() && std::filesystem::is_directory(PathFromUTF8(directoryPath), error);
+		return !directoryPath.empty() && std::filesystem::is_directory(FileSystemPath(directoryPath), error);
 	}
 
 	void DirectoryCreate(const std::string& directoryPath)
@@ -154,7 +160,7 @@ namespace ShaderInjectorIO
 			return;
 
 		std::error_code error;
-		std::filesystem::create_directories(PathFromUTF8(directoryPath), error);
+		std::filesystem::create_directories(FileSystemPath(directoryPath), error);
 	}
 
 	bool DeleteDirectoryRecursively(const std::string& directoryPath)
@@ -164,7 +170,7 @@ namespace ShaderInjectorIO
 
 		//remove_all deletes the directory tree; check both the error and final path state before reporting success.
 		std::error_code error;
-		std::filesystem::remove_all(PathFromUTF8(directoryPath), error);
+		std::filesystem::remove_all(FileSystemPath(directoryPath), error);
 
 		return !error && !PathExists(directoryPath);
 	}
@@ -174,8 +180,8 @@ namespace ShaderInjectorIO
 		if (sourcePath.empty() || destinationPath.empty())
 			return false;
 
-		const std::filesystem::path sourceFileSystemPath = PathFromUTF8(sourcePath);
-		const std::filesystem::path destinationFileSystemPath = PathFromUTF8(destinationPath);
+		const std::filesystem::path sourceFileSystemPath = FileSystemPath(sourcePath);
+		const std::filesystem::path destinationFileSystemPath = FileSystemPath(destinationPath);
 
 		if (sourceFileSystemPath == destinationFileSystemPath)
 			return true;
@@ -295,7 +301,7 @@ namespace ShaderInjectorIO
 			return {};
 
 		std::error_code error;
-		const std::filesystem::path relativePath = std::filesystem::relative(PathFromUTF8(filePath), PathFromUTF8(baseDirectory), error);
+		const std::filesystem::path relativePath = std::filesystem::relative(FileSystemPath(filePath), FileSystemPath(baseDirectory), error);
 
 		if (error)
 			return {};
@@ -445,7 +451,7 @@ namespace ShaderInjectorIO
 		//walk either this folder or its whole tree, clearing iterator errors so later files can still be checked.
 		if (includeSubdirectories)
 		{
-			for (std::filesystem::recursive_directory_iterator directoryIterator(PathFromUTF8(directory), directoryIteratorOptions, directoryIterationError), endIterator; directoryIterator != endIterator; directoryIterator.increment(directoryIterationError))
+			for (std::filesystem::recursive_directory_iterator directoryIterator(FileSystemPath(directory), directoryIteratorOptions, directoryIterationError), endIterator; directoryIterator != endIterator; directoryIterator.increment(directoryIterationError))
 			{
 				if (directoryIterationError)
 				{
@@ -458,7 +464,7 @@ namespace ShaderInjectorIO
 		}
 		else
 		{
-			for (std::filesystem::directory_iterator directoryIterator(PathFromUTF8(directory), directoryIteratorOptions, directoryIterationError), endIterator; directoryIterator != endIterator; directoryIterator.increment(directoryIterationError))
+			for (std::filesystem::directory_iterator directoryIterator(FileSystemPath(directory), directoryIteratorOptions, directoryIterationError), endIterator; directoryIterator != endIterator; directoryIterator.increment(directoryIterationError))
 			{
 				if (directoryIterationError)
 				{

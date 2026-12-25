@@ -55,7 +55,7 @@ namespace ShaderInjectorIO
 
 		for (const std::filesystem::path& candidateIncludePath : candidateIncludePaths)
 		{
-			std::ifstream includeFile(candidateIncludePath, std::ios::binary | std::ios::ate);
+			std::ifstream includeFile(ExtendedLengthPath(candidateIncludePath), std::ios::binary | std::ios::ate);
 
 			if (!includeFile.is_open())
 				continue;

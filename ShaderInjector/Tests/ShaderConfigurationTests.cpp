@@ -579,7 +579,10 @@ int main()
 {
 	const auto workspaceDirectory = std::filesystem::current_path();
 	compilerDirectory = ShaderInjectorIO::PathToUTF8(workspaceDirectory / "ExternalDependencies/DirectXCompiler");
-	testDirectory = ShaderInjectorIO::PathToUTF8(workspaceDirectory / "x64/Validation/ShaderConfiguration" / std::to_string(GetTickCount64()));
+	//nest the fixtures past MAX_PATH (260) so every compile, include, staged commit and dependency scan runs on the
+	//long-path route; plain Win32 paths fail there exactly as they do in a deep game install.
+	const std::filesystem::path longPathPadding = std::filesystem::path(std::string(100, 'L')) / std::string(100, 'P');
+	testDirectory = ShaderInjectorIO::PathToUTF8(workspaceDirectory / "x64/Validation/ShaderConfiguration" / std::to_string(GetTickCount64()) / longPathPadding);
 	ShaderInjectorIO::DirectoryCreate(testDirectory);
 	CheckStagedFileCommit();
 	CheckMetadataAndSourcePreparation();

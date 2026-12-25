@@ -391,8 +391,25 @@ namespace DebugBridge
 			const std::string scope = params.value("scope", std::string("modifiedShaders"));
 			const bool force = params.value("force", false);
 
-			return RunOnPresentThread([scope, force]
+			const std::string passID = params.value("passId", std::string{});
+			if (scope == "renderPass" && passID.empty())
+				throw std::runtime_error("scope renderPass requires a nonempty passId");
+
+			if (scope != "renderPass" && params.contains("passId"))
+				throw std::runtime_error("passId requires scope renderPass");
+
+			return RunOnPresentThread([scope, force, passID]
 			{
+				//queue only the requested pass so editing one shader doesn't rebuild the entire graph.
+				if (scope == "renderPass")
+				{
+					std::string error;
+					if (!DatabaseRenderPasses::QueueRenderPassShaderCompile(passID, error))
+						throw std::runtime_error(error);
+
+					return Json{{"scope", scope}, {"passId", passID}, {"queued", 1}, {"failed", 0}};
+				}
+
 				if (scope == "modifiedShaders")
 				{
 					const ShaderInjectorGUI::ModifiedShaderBatchRecompileResult result = ShaderInjectorGUI::RecompileModifiedShaders(force);
@@ -405,7 +422,7 @@ namespace DebugBridge
 					ShaderInjectorIO::WriteToLogFileStatus("DebugBridge->Recompile: render passes queued=" + std::to_string(result.compiledRenderPassCount));
 					return Json{{"scope", scope}, {"queued", result.compiledRenderPassCount}, {"failed", result.failedRenderPassCount}, {"skipped", result.skippedRenderPassCount}, {"errors", result.errors}};
 				}
-				throw std::runtime_error("scope must be modifiedShaders or renderPasses");
+				throw std::runtime_error("scope must be modifiedShaders, renderPass or renderPasses");
 			});
 		}
 
