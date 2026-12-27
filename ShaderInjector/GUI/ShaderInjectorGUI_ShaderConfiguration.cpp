@@ -1776,8 +1776,22 @@ namespace ShaderInjectorGUI
 		ImGui::EndChild();
 		ImGui::BeginDisabled((configurationDocument.properties.empty() && !gShaderConfigurationNeedsApply) || ShaderConfigurationOperationIsRunning());
 
+		//yellow while edits have not been applied yet; saving the preset alone does not clear this.
+		const bool highlightApplyButton = gShaderConfigurationNeedsApply;
+
+		if (highlightApplyButton)
+		{
+			ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.85f, 0.68f, 0.13f, 1.0f));
+			ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.95f, 0.78f, 0.22f, 1.0f));
+			ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.75f, 0.58f, 0.08f, 1.0f));
+			ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.08f, 0.08f, 0.08f, 1.0f));
+		}
+
 		if (ImGui::Button("Apply Property Changes##ShaderConfiguration"))
 			ApplyShaderConfigurationPropertyChanges();
+
+		if (highlightApplyButton)
+			ImGui::PopStyleColor(4);
 
 		ImGui::EndDisabled();
 

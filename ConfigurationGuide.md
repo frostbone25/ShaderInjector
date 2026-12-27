@@ -217,6 +217,8 @@ Open this file in a text/code editor and you'll find the following fields...
 #define ADJUSTMENT_CONTRAST_PIVOT 0.18
 #define ADJUSTMENT_SATURATION 1.0
 #define ADJUSTMENT_VIBRANCE 0.0
+#define ADJUSTMENT_WHITE_BALANCE_TEMPERATURE 0.0 //-1 = cooler (blue), 1 = warmer (amber)
+#define ADJUSTMENT_WHITE_BALANCE_TINT 0.0 //-1 = green, 1 = magenta
 #define ADJUSTMENT_TINT_COLOR float3(1.0, 1.0, 1.0)
 #define ADJUSTMENT_TINT_FACTOR 0.0
 #define ADJUSTMENT_GAMMA 1.0
