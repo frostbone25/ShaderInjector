@@ -549,9 +549,10 @@ namespace RenderPassResourceRegistry
 
 		std::unique_ptr<DescriptorPage> newPage = std::make_unique<DescriptorPage>();
 
-		newPage->mirrorDescriptorsUnobserved.fill(
-			!heap.descriptorContentsObservedFromCreation ||
-			heap.untrackedWritesObserved.load(std::memory_order_acquire));
+		if (!heap.descriptorContentsObservedFromCreation)
+			newPage->mirrorDescriptorsUnobserved.fill(descriptorContentsUnknown);
+		else if (heap.untrackedWritesObserved.load(std::memory_order_acquire))
+			newPage->mirrorDescriptorsUnobserved.fill(descriptorSkippedWhilePaused);
 
 		DescriptorPage* expected = nullptr;
 		if (heap.pages[pageIndex].compare_exchange_strong(
@@ -843,7 +844,12 @@ namespace RenderPassResourceRegistry
 		//reuse lock storage too; no read lock may survive this immediate CPU copy.
 		thread_local std::vector<std::shared_lock<std::shared_mutex>> sourceLocks;
 
+		//destination slots whose source the game has not written since tracking resumed.
+		thread_local std::vector<UINT> skippedDestinationSlots;
+
 		sourceLocks.clear();
+
+		skippedDestinationSlots.clear();
 
 		copySources.clear();
 
@@ -916,18 +922,24 @@ namespace RenderPassResourceRegistry
 				}
 			}
 
+			UINT nextDestinationSlot = 0;
+
 			//metadata migrated from an early capture is not proof that its native view was mirrored.
 			for (UINT rangeIndex = 0; rangeIndex < sourceRangeCount; ++rangeIndex)
 			{
 				const auto& heap = sourceOwners[rangeIndex];
 
-				if (!heap->descriptorMirror)
-					continue;
-
 				UINT descriptorCount = 1;
 
 				if (sourceSizes)
 					descriptorCount = sourceSizes[rangeIndex];
+
+				const UINT firstDestinationSlot = nextDestinationSlot;
+
+				nextDestinationSlot += descriptorCount;
+
+				if (!heap->descriptorMirror)
+					continue;
 
 				const SIZE_T firstDescriptor = (originalSources[rangeIndex].ptr - heap->start) / heap->descriptorIncrementSize;
 
@@ -950,10 +962,25 @@ namespace RenderPassResourceRegistry
 					{
 						const size_t currentOffset = pageOffset + pageDescriptor;
 
+						const uint8_t unobservedState = page->mirrorDescriptorsUnobserved[currentOffset];
+
+						const UINT rangeDescriptor = inspectedDescriptors + pageDescriptor;
+
 						containsObservedDescriptor |= page->mirrorDescriptorsWritten[currentOffset];
 
+						//the game writes only the slots its shader uses, from the start of the table, while the root
+						//signature declares many more. After a resume that tail stays unwritten until the game's
+						//descriptor ring wraps (about a second), so refusing it kept every pass off that long.
+						//A table whose first slot is unwritten was built before the resume and is still refused.
+						if (unobservedState == descriptorSkippedWhilePaused && rangeDescriptor != 0)
+						{
+							skippedDestinationSlots.push_back(firstDestinationSlot + rangeDescriptor);
+
+							continue;
+						}
+
 						//an unused slot in a newly captured heap is harmless; unknown older contents are not.
-						if (page->mirrorDescriptorsUnobserved[currentOffset] || (!page->mirrorDescriptorsWritten[currentOffset] && ReadPageDescriptorIdentity(*page, currentOffset)))
+						if (unobservedState != descriptorObserved || (!page->mirrorDescriptorsWritten[currentOffset] && ReadPageDescriptorIdentity(*page, currentOffset)))
 						{
 							sourceLocks.clear();
 
@@ -989,6 +1016,28 @@ namespace RenderPassResourceRegistry
 		sourceLocks.clear();
 
 		sourceOwners.clear();
+
+		if (!skippedDestinationSlots.empty())
+		{
+			//the mirror still holds what these slots had before the pause; that view may be long gone.
+			//only CBV/SRV/UAV heaps are ever paused, so a null SRV always fits.
+			D3D12_SHADER_RESOURCE_VIEW_DESC nullDescription{};
+			nullDescription.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+			nullDescription.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+			nullDescription.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+			nullDescription.Texture2D.MipLevels = 1;
+
+			const UINT descriptorIncrement = device->GetDescriptorHandleIncrementSize(heapType);
+
+			for (const UINT destinationSlot : skippedDestinationSlots)
+			{
+				D3D12_CPU_DESCRIPTOR_HANDLE skippedDestination = destination;
+
+				skippedDestination.ptr += static_cast<SIZE_T>(destinationSlot) * descriptorIncrement;
+
+				device->CreateShaderResourceView(nullptr, &nullDescription, skippedDestination);
+			}
+		}
 
 		return true;
 	}
@@ -1087,14 +1136,29 @@ namespace RenderPassResourceRegistry
 
 				page->mirrorDescriptorsWritten.fill(false);
 
-				page->mirrorDescriptorsUnobserved.fill(true);
+				for (uint8_t& unobservedState : page->mirrorDescriptorsUnobserved)
+				{
+					if (unobservedState != descriptorContentsUnknown)
+						unobservedState = descriptorSkippedWhilePaused;
+				}
 			}
 
 			if (!page->trackedDescriptorCount.load(std::memory_order_relaxed))
 				continue;
 
-			for (size_t pageOffset = 0; pageOffset < descriptorPageSize; ++pageOffset)
-				SetPageDescriptorLocked(heap, *page, pageOffset, {});
+			//SetPageDescriptorLocked adjusts both counters for every slot. The game's ring heaps hold about a
+			//million slots and this runs on the Present thread, so the counters are settled once per page.
+			uint32_t clearedDescriptorCount = 0;
+
+			for (auto& slot : page->descriptorIdentities)
+			{
+				if (slot.load(std::memory_order_relaxed) && slot.exchange(nullptr, std::memory_order_acq_rel))
+					++clearedDescriptorCount;
+			}
+
+			page->trackedDescriptorCount.fetch_sub(clearedDescriptorCount, std::memory_order_relaxed);
+
+			heap.trackedDescriptorCount.fetch_sub(clearedDescriptorCount, std::memory_order_relaxed);
 		}
 
 		IncrementDescriptorContentRevision(heap);

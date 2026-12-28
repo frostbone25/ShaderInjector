@@ -51,6 +51,9 @@ namespace DatabaseModifiedShaders
 		bool urgent = false,
 		std::shared_ptr<ShaderConfiguration::ConfigurationProgress> progress = {});
 
+	//runs on the compile workers ahead of the compiles still queued, so finished shaders apply while a batch is going.
+	bool QueuePipelineCreation(std::function<void()> creationTask, bool urgent);
+
 	void CancelConfigurationCompiles(std::shared_ptr<ShaderConfiguration::ConfigurationProgress> progress);
 	bool HasInterruptedCompiles(const std::string& ownerID);
 	void MarkInterruptedCompile(const std::string& ownerID);

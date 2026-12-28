@@ -419,6 +419,91 @@ namespace
 		Check(lastRenderPassCompileForced, "force recompile passes a null previous configuration");
 	}
 
+	void DrawPresetPanelFrame(ImGuiID activateID = 0)
+	{
+		BeginFrame(1200.0f, 900.0f);
+		ImGui::GetStateStorage()->SetInt(ImGui::GetID("Preset##ShaderConfiguration"), 1);
+		ImGui::SetNextItemOpen(true, ImGuiCond_Always);
+		if (activateID != 0)
+			ImGui::ActivateItemByID(activateID);
+		ShaderInjectorGUI::DrawShaderConfiguration();
+		EndFrame();
+	}
+
+	//activation is delivered on the following frame.
+	void PressPresetControl(ImGuiID controlID)
+	{
+		DrawPresetPanelFrame(controlID);
+		DrawPresetPanelFrame();
+		DrawPresetPanelFrame();
+	}
+
+	ImGuiID GetPresetControlID(const char* label)
+	{
+		BeginFrame(1200.0f, 900.0f);
+		const ImGuiID treeID = ImGui::GetID("Preset##ShaderConfiguration");
+		EndFrame();
+		return ImHashStr(label, 0, treeID);
+	}
+
+	std::string ReadPresetNameField()
+	{
+		const ImGuiID fieldID = GetPresetControlID("##PresetName");
+		PressPresetControl(fieldID);
+		Check(GImGui->InputTextState.ID == fieldID, "activate the preset name field");
+		const std::string text = GImGui->InputTextState.TextA.Data;
+		ImGui::ClearActiveID();
+		return text;
+	}
+
+	std::string GetEditablePresetName()
+	{
+		const std::string presetID = DatabaseShaderConfigurations::GetEditableDocument().presetID;
+		for (const ShaderConfiguration::PresetDisk& preset : DatabaseShaderConfigurations::GetPresets())
+		{
+			if (preset.id == presetID)
+				return preset.name;
+		}
+		return {};
+	}
+
+	void ConfirmCreatePreset(const char* buttonLabel)
+	{
+		PressPresetControl(GetPresetControlID("Create New##ShaderConfigurationPreset"));
+		const ImGuiWindow* popup = ImGui::FindWindowByName("Create New Shader Configuration Preset?");
+		Check(popup && popup->Active, "Create New asks for confirmation");
+		if (popup)
+			PressPresetControl(ImHashStr(buttonLabel, 0, popup->ID));
+		Check(popup && !popup->Active, "answering the confirmation closes it");
+	}
+
+	void CheckCreateNewPreset()
+	{
+		const std::string sourceID = DatabaseShaderConfigurations::GetEditableDocument().presetID;
+		const std::string sourceName = GetEditablePresetName();
+		const size_t presetCount = DatabaseShaderConfigurations::GetPresets().size();
+		Check(ReadPresetNameField() == sourceName, "preset name field shows the active preset");
+
+		ConfirmCreatePreset("Cancel##CreatePreset");
+		Check(DatabaseShaderConfigurations::GetPresets().size() == presetCount, "cancelling creates no preset");
+		Check(DatabaseShaderConfigurations::GetEditableDocument().presetID == sourceID, "cancelling keeps the active preset");
+
+		ConfirmCreatePreset("Create New##ConfirmCreatePreset");
+		Check(DatabaseShaderConfigurations::GetPresets().size() == presetCount + 1, "confirming creates one preset");
+		Check(DatabaseShaderConfigurations::GetEditableDocument().presetID != sourceID, "the new preset becomes active");
+		Check(GetEditablePresetName() == sourceName + " (New)", "the new preset is named after its source");
+		Check(ReadPresetNameField() == sourceName + " (New)", "preset name field follows the new preset");
+
+		ConfirmCreatePreset("Create New##ConfirmCreatePreset");
+		Check(GetEditablePresetName() == sourceName + " (New) (New)", "creating from a new preset appends another suffix");
+
+		std::string error;
+		Check(DatabaseShaderConfigurations::SelectPreset(sourceID, error), "reselect the source preset");
+		Check(ReadPresetNameField() == sourceName, "preset name field follows a preset switch");
+		ConfirmCreatePreset("Create New##ConfirmCreatePreset");
+		Check(GetEditablePresetName() == sourceName + " (New) (New) (New)", "a taken name gets further suffixes");
+	}
+
 	void CheckPanelIdleAndBusyStates()
 	{
 		CheckPanelFrame(true, "open idle configuration panel");
@@ -574,6 +659,7 @@ bool RunShaderConfigurationUITests()
 	CheckPanelIdleAndBusyStates();
 	CheckFrameworkPropertyApplyRefreshesShadersAndHistory();
 	CheckPresetSelectionAppliesValues();
+	CheckCreateNewPreset();
 
 	ImGui::DestroyContext();
 	return failureCount == 0 && guiErrorCount == 0;

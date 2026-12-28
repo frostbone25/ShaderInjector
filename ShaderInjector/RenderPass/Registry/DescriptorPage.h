@@ -56,6 +56,13 @@ namespace RenderPassResourceRegistry
 
 	constexpr size_t descriptorPageSize = 512;
 
+	//values of DescriptorPage::mirrorDescriptorsUnobserved.
+	constexpr uint8_t descriptorObserved = 0;
+	//the slot may hold a view the hooks never saw: a table containing it cannot be cloned.
+	constexpr uint8_t descriptorContentsUnknown = 1;
+	//writes were skipped while the injector was disabled and nothing has written the slot since.
+	constexpr uint8_t descriptorSkippedWhilePaused = 2;
+
 	//store descriptor metadata in fixed pages so unrelated threads touch separate memory.
 	struct DescriptorPage
 	{
@@ -64,7 +71,7 @@ namespace RenderPassResourceRegistry
 		//late-observed heaps may have metadata without a native mirror write; never substitute those known views with empty descriptors.
 		std::array<bool, descriptorPageSize> mirrorDescriptorsWritten{};
 		//unknown pre-hook contents stay unsafe even when copied into a freshly captured heap.
-		std::array<bool, descriptorPageSize> mirrorDescriptorsUnobserved{};
+		std::array<uint8_t, descriptorPageSize> mirrorDescriptorsUnobserved{};
 		//one atomic pointer per slot is the whole metadata state: copies are lock-free stores. Concurrent
 		//writes to the same slot are already undefined in D3D12, so per-slot atomicity is sufficient.
 		std::array<std::atomic<const RenderPass::ResourceBindingDiagnostic*>, descriptorPageSize> descriptorIdentities{};

@@ -12,9 +12,12 @@ namespace HookD3D12
 {
 	struct DeviceRuntimeState;
 
+	//latched per recording, so one list never mixes injected and original state.
+	bool IsInjectorEnabledForNewRecordings();
+
 	struct CommandListPipelineState
 	{
-		bool injectorEnabledForRecording = Globals::gShaderInjectorEnabled.load(std::memory_order_acquire);
+		bool injectorEnabledForRecording = IsInjectorEnabledForNewRecordings();
 		DeviceRuntimeState* deviceRuntimeState = nullptr;
 		std::atomic<ID3D12RootSignature*> graphicsRootSignature = nullptr;
 		std::atomic<ID3D12RootSignature*> computeRootSignature = nullptr;

@@ -193,6 +193,7 @@ namespace HookD3D12
 	std::mutex gRTSSCompatibilityMutex;
 	thread_local bool gInsideSwapChainCompatibilityCall = false;
 	std::atomic<bool> gRuntimeReady = false;
+	std::atomic<bool> gDescriptorTrackingResumed = true;
 
 	std::vector<UncapturedPipelineStateInfo> gUncapturedPipelineStates;
 	std::unordered_map<ID3D12PipelineState*, size_t> gUncapturedPipelineStateIndexByPointer;
@@ -232,7 +233,12 @@ namespace HookD3D12
 	static std::deque<size_t> gUncapturedShaderTargetRetryQueue;
 	static constexpr size_t gMaximumCapturedReplacementAttemptsPerListPerFrame = 32;
 	static constexpr size_t gMaximumUncapturedCandidatesPerFrame = 32;
-	//count actual driver creation calls, not already-built entries or unsuccessful identity checks.
+	//looking at an uncaptured PSO that is still on a worker copies its whole rebuild template.
+	static constexpr size_t gMaximumPendingUncapturedChecksPerFrame = 8;
+	//each new request copies a pipeline description on the Present thread; the driver call itself runs on a worker.
+	static constexpr uint64_t gMaximumReplacementPSORequestsPerFrame = 4;
+	static constexpr std::chrono::microseconds gRetryQueueFrameBudget{500};
+	//count new creation requests, not already-built entries or unsuccessful identity checks.
 	static uint64_t gReplacementPSOCreateAttemptCount = 0;
 	static size_t gUncapturedCandidateAttemptCount = 0;
 	static size_t gReportedUncapturedCandidateAttemptCount = 0;
@@ -516,6 +522,12 @@ namespace HookD3D12
 			ShaderInjectorGUI::WriteToRuntimeLogError("HookD3D12->GetCommandListPipelineState: could not attach the lifetime finalizer; this list's state will never be erased");
 
 		return *gCachedCommandListState;
+	}
+
+	bool IsInjectorEnabledForNewRecordings()
+	{
+		return Globals::gShaderInjectorEnabled.load(std::memory_order_acquire) &&
+			   gDescriptorTrackingResumed.load(std::memory_order_acquire);
 	}
 
 	bool IsInjectorEnabledForCommandList(ID3D12GraphicsCommandList* commandList)
@@ -1596,6 +1608,26 @@ namespace HookD3D12
 		if (IsAppliedShaderCompilationCanceled())
 			return ShaderTargetApplyResult::Pending;
 
+		//polled before anything is copied: every PSO still on a worker comes back here each frame.
+		const std::string requestKey =
+			StringHelper::PointerToString(pipeline.pipelineState) + ":" +
+			replacement.name + ":" + std::to_string(shaderHash) + ":" +
+			std::to_string(replacement.modifiedShaderBlobGeneration) + ":" +
+			std::to_string(static_cast<int>(shaderType)) + ":" +
+			StringHelper::PointerToString(pipeline.originalDescription.pRootSignature);
+		const bool isRecentlyUsed = DatabaseModifiedShaders::GetVariantUseStamp(shaderHash) != 0;
+		AsyncPipelineCreation::TicketResult ticketResult = AsyncPipelineCreation::Poll(requestKey);
+
+		if (ticketResult.status == AsyncPipelineCreation::TicketStatus::Pending)
+		{
+			if (isRecentlyUsed)
+				AsyncPipelineCreation::Promote(requestKey);
+			return ShaderTargetApplyResult::Pending;
+		}
+
+		if (ticketResult.status == AsyncPipelineCreation::TicketStatus::Unavailable && !AsyncPipelineCreation::HasCapacity(isRecentlyUsed))
+			return ShaderTargetApplyResult::Pending;
+
 		const void* replacementBytecode = nullptr;
 		size_t replacementBytecodeSize = 0;
 		bool usedFallback = false;
@@ -1674,21 +1706,6 @@ namespace HookD3D12
 				return ShaderTargetApplyResult::RetryableFailure;
 		}
 
-		const std::string requestKey =
-			StringHelper::PointerToString(pipeline.pipelineState) + ":" +
-			replacement.name + ":" + std::to_string(shaderHash) + ":" +
-			std::to_string(replacement.modifiedShaderBlobGeneration) + ":" +
-			std::to_string(static_cast<int>(shaderType)) + ":" +
-			StringHelper::PointerToString(desc.pRootSignature);
-		AsyncPipelineCreation::TicketResult ticketResult = AsyncPipelineCreation::Poll(requestKey);
-
-		if (ticketResult.status == AsyncPipelineCreation::TicketStatus::Pending)
-		{
-			if (DatabaseModifiedShaders::GetVariantUseStamp(shaderHash) != 0)
-				AsyncPipelineCreation::Promote(requestKey);
-			return ShaderTargetApplyResult::Pending;
-		}
-
 		if (ticketResult.status == AsyncPipelineCreation::TicketStatus::Unavailable)
 		{
 			ShaderInjectorIO::WriteToLogFile(StringHelper::Format(
@@ -1710,7 +1727,6 @@ namespace HookD3D12
 			if (appliedConfiguration)
 				appliedProgress = appliedConfiguration->GetProgress();
 			bool requestQueued = false;
-			const bool isRecentlyUsed = DatabaseModifiedShaders::GetVariantUseStamp(shaderHash) != 0;
 			const bool requestAccepted = AsyncPipelineCreation::Request(
 				requestKey,
 				[ownedDescription, appliedProgress](ID3D12PipelineState** outputPipelineState)
@@ -1796,6 +1812,32 @@ namespace HookD3D12
 		if (IsAppliedShaderCompilationCanceled())
 			return ShaderTargetApplyResult::Pending;
 
+		const D3D12_PIPELINE_STATE_SUBOBJECT_TYPE targetType = SubobjectTypeForShaderType(shaderType);
+
+		if (targetType == D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_MAX_VALID)
+			return ShaderTargetApplyResult::RetryableFailure;
+
+		//polled before anything is copied: every PSO still on a worker comes back here each frame.
+		ID3D12RootSignature* selectedRootSignature = rootSignatureOverride;
+		if (!selectedRootSignature)
+			selectedRootSignature = pipeline.rootSignature;
+		const std::string requestKey =
+			StringHelper::PointerToString(pipeline.pipelineState) + ":" + replacement.name + ":" +
+			std::to_string(shaderHash) + ":" + std::to_string(replacement.modifiedShaderBlobGeneration) + ":" +
+			std::to_string(static_cast<int>(shaderType)) + ":" + StringHelper::PointerToString(selectedRootSignature);
+		const bool isRecentlyUsed = DatabaseModifiedShaders::GetVariantUseStamp(shaderHash) != 0;
+		AsyncPipelineCreation::TicketResult ticketResult = AsyncPipelineCreation::Poll(requestKey);
+
+		if (ticketResult.status == AsyncPipelineCreation::TicketStatus::Pending)
+		{
+			if (isRecentlyUsed)
+				AsyncPipelineCreation::Promote(requestKey);
+			return ShaderTargetApplyResult::Pending;
+		}
+
+		if (ticketResult.status == AsyncPipelineCreation::TicketStatus::Unavailable && !AsyncPipelineCreation::HasCapacity(isRecentlyUsed))
+			return ShaderTargetApplyResult::Pending;
+
 		const void* replacementBytecode = nullptr;
 		size_t replacementBytecodeSize = 0;
 		bool usedFallback = false;
@@ -1806,18 +1848,6 @@ namespace HookD3D12
 			return ShaderTargetApplyResult::RetryableFailure;
 		}
 
-		const D3D12_PIPELINE_STATE_SUBOBJECT_TYPE targetType = SubobjectTypeForShaderType(shaderType);
-
-		if (targetType == D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_MAX_VALID)
-			return ShaderTargetApplyResult::RetryableFailure;
-
-		ID3D12RootSignature* selectedRootSignature = rootSignatureOverride;
-		if (!selectedRootSignature)
-			selectedRootSignature = pipeline.rootSignature;
-		const std::string requestKey =
-			StringHelper::PointerToString(pipeline.pipelineState) + ":" + replacement.name + ":" +
-			std::to_string(shaderHash) + ":" + std::to_string(replacement.modifiedShaderBlobGeneration) + ":" +
-			std::to_string(static_cast<int>(shaderType)) + ":" + StringHelper::PointerToString(selectedRootSignature);
 		auto ApplyCompletedStreamPipeline = [&](ID3D12PipelineState* rebuiltPipelineState)
 		{
 			RetirePipelineState(pipeline.pipelineStateWithReplacement);
@@ -1846,14 +1876,6 @@ namespace HookD3D12
 			return ShaderTargetApplyResult::Applied;
 		};
 
-		AsyncPipelineCreation::TicketResult ticketResult = AsyncPipelineCreation::Poll(requestKey);
-
-		if (ticketResult.status == AsyncPipelineCreation::TicketStatus::Pending)
-		{
-			if (DatabaseModifiedShaders::GetVariantUseStamp(shaderHash) != 0)
-				AsyncPipelineCreation::Promote(requestKey);
-			return ShaderTargetApplyResult::Pending;
-		}
 		if (ticketResult.status == AsyncPipelineCreation::TicketStatus::Ready && ticketResult.pipelineState)
 			return ApplyCompletedStreamPipeline(ticketResult.pipelineState.Detach());
 		if (ticketResult.status == AsyncPipelineCreation::TicketStatus::Failed)
@@ -2058,7 +2080,7 @@ namespace HookD3D12
 					ScopedRenderPassInjection injectionScope;
 					return CreatePipelineStateInternal(ownedDescription->device.Get(), &ownedDescription->description, IID_PPV_ARGS(outputPipelineState));
 				},
-				DatabaseModifiedShaders::GetVariantUseStamp(shaderHash) != 0,
+				isRecentlyUsed,
 				&requestQueued,
 				true);
 
@@ -2654,8 +2676,45 @@ namespace HookD3D12
 		}
 	}
 
+	//PSOs bound in the last few seconds go first: they are what the user is waiting to see change.
+	static void QueueShaderTargetRefresh(std::deque<size_t>& retryQueue, size_t pipelineIndex, uint64_t shaderHash)
+	{
+		if (DatabaseModifiedShaders::GetVariantUseStamp(shaderHash) != 0)
+			retryQueue.push_front(pipelineIndex);
+		else
+			retryQueue.push_back(pipelineIndex);
+	}
+
+	//captured PSOs that already run this target. The capture scan would find them too, but only after walking
+	//every capture ahead of them.
+	template <typename PipelineInfo>
+	static void QueueCapturedReplacementRefreshLocked(
+		std::vector<PipelineInfo>& pipelines,
+		const std::vector<size_t>& overrideCandidates,
+		std::deque<size_t>& retryQueue,
+		const std::string& shaderTargetName)
+	{
+		for (const size_t pipelineIndex : overrideCandidates)
+		{
+			if (pipelineIndex >= pipelines.size())
+				continue;
+
+			PipelineInfo& pipeline = pipelines[pipelineIndex];
+
+			if (!pipeline.pipelineStateWithReplacement || pipeline.shaderTargetApplyRetryQueued || pipeline.activeShaderTargetName != shaderTargetName)
+				continue;
+
+			ResetShaderTargetRetryState(pipeline);
+			pipeline.shaderTargetApplyRetryQueued = true;
+			QueueShaderTargetRefresh(retryQueue, pipelineIndex, pipeline.activeShaderTargetHash);
+		}
+	}
+
 	void SwapReplacementPSOsForShaderTargetLocked(const std::string& shaderTargetName)
 	{
+		QueueCapturedReplacementRefreshLocked(gGraphicsPipelines, gGraphicsOverrideCandidates, gGraphicsShaderTargetRetryQueue, shaderTargetName);
+		QueueCapturedReplacementRefreshLocked(gPipelineStates, gStreamOverrideCandidates, gStreamShaderTargetRetryQueue, shaderTargetName);
+
 		for (size_t pipelineIndex = 0; pipelineIndex < gUncapturedPipelineStates.size(); ++pipelineIndex)
 		{
 			UncapturedPipelineStateInfo& uncaptured = gUncapturedPipelineStates[pipelineIndex];
@@ -2668,7 +2727,7 @@ namespace HookD3D12
 			uncaptured.attemptedReplacement = false;
 			ResetShaderTargetRetryState(uncaptured);
 			uncaptured.shaderTargetApplyRetryQueued = true;
-			gUncapturedShaderTargetRetryQueue.push_back(pipelineIndex);
+			QueueShaderTargetRefresh(gUncapturedShaderTargetRetryQueue, pipelineIndex, uncaptured.activeShaderTargetHash);
 		}
 
 		gPipelineStateOverridesDirty = true;
@@ -2726,6 +2785,42 @@ namespace HookD3D12
 				ContainsShaderTargetHash(sortedHashes, pipeline.meshShaderHash));
 	}
 
+	//every queued PSO gets at most one look per frame. One that is still on a worker goes to the back, so it
+	//never holds up the PSOs behind it: those may be the visible ones.
+	template <typename PipelineInfo, typename ApplyFunction, typename RequestBudgetFunction>
+	static void ProcessCapturedRetryQueueLocked(
+		std::vector<PipelineInfo>& pipelines,
+		std::deque<size_t>& retryQueue,
+		const char* pipelineKind,
+		ApplyFunction&& tryApply,
+		RequestBudgetFunction&& hasRequestBudget)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + gRetryQueueFrameBudget;
+
+		for (size_t remaining = retryQueue.size(); remaining > 0 && hasRequestBudget(); --remaining)
+		{
+			const size_t pipelineIndex = retryQueue.front();
+			retryQueue.pop_front();
+
+			if (pipelineIndex >= pipelines.size())
+				continue;
+
+			PipelineInfo& pipeline = pipelines[pipelineIndex];
+			pipeline.shaderTargetApplyRetryQueued = false;
+			const ShaderTargetApplyResult result = tryApply(pipeline);
+
+			if (result == ShaderTargetApplyResult::NoMatch || result == ShaderTargetApplyResult::Applied)
+				ResetShaderTargetRetryState(pipeline);
+			else if (result == ShaderTargetApplyResult::Pending)
+				QueueShaderTargetPendingRetry(pipeline, retryQueue, pipelineIndex);
+			else
+				QueueShaderTargetRetry(pipeline, retryQueue, pipelineIndex, pipelineKind);
+
+			if (std::chrono::steady_clock::now() >= deadline)
+				break;
+		}
+	}
+
 	void ApplyShaderTargetPSOs()
 	{
 		//finish configuration work even when the overlay menu is closed.
@@ -2756,75 +2851,31 @@ namespace HookD3D12
 
 		std::lock_guard<std::mutex> lock(gPipelineMutex);
 
-		if (gRestartShaderTargetApplyScan.exchange(false))
+		//a compile batch asks for a restart on every finished variant. The pass in progress finishes first, or
+		//the cursors would keep returning to the start and never reach the later captures until the batch ends.
+		const bool captureScanFinished =
+			gGraphicsShaderTargetApplyCursor >= gGraphicsPipelines.size() &&
+			gStreamShaderTargetApplyCursor >= gPipelineStates.size();
+
+		if (captureScanFinished && gRestartShaderTargetApplyScan.exchange(false))
 		{
 			gGraphicsShaderTargetApplyCursor = 0;
 			gStreamShaderTargetApplyCursor = 0;
 		}
 
-		bool capturedReplacementAttempted = false;
 		const uint64_t initialCreateAttemptCount = gReplacementPSOCreateAttemptCount;
-
-		while (!capturedReplacementAttempted && !gGraphicsShaderTargetRetryQueue.empty())
+		const auto hasRequestBudget = [initialCreateAttemptCount]
 		{
-			const size_t pipelineIndex = gGraphicsShaderTargetRetryQueue.front();
-			gGraphicsShaderTargetRetryQueue.pop_front();
+			return gReplacementPSOCreateAttemptCount - initialCreateAttemptCount < gMaximumReplacementPSORequestsPerFrame;
+		};
 
-			if (pipelineIndex >= gGraphicsPipelines.size())
-				continue;
+		//after a cancel every rebuild stays pending until the next apply, so there is nothing to look at each frame.
+		const bool compilationCanceled = IsAppliedShaderCompilationCanceled();
 
-			GraphicsPipelineInfo& pipeline = gGraphicsPipelines[pipelineIndex];
-			pipeline.shaderTargetApplyRetryQueued = false;
-			const ShaderTargetApplyResult result = TryApplyGraphicsReplacement(pipeline);
-
-			if (result == ShaderTargetApplyResult::NoMatch)
-			{
-				ResetShaderTargetRetryState(pipeline);
-				continue;
-			}
-
-			capturedReplacementAttempted = gReplacementPSOCreateAttemptCount != initialCreateAttemptCount;
-
-			if (result == ShaderTargetApplyResult::Applied)
-				ResetShaderTargetRetryState(pipeline);
-			else if (result == ShaderTargetApplyResult::Pending)
-			{
-				QueueShaderTargetPendingRetry(pipeline, gGraphicsShaderTargetRetryQueue, pipelineIndex);
-				capturedReplacementAttempted = true;
-			}
-			else
-				QueueShaderTargetRetry(pipeline, gGraphicsShaderTargetRetryQueue, pipelineIndex, "graphics");
-		}
-
-		while (!capturedReplacementAttempted && !gStreamShaderTargetRetryQueue.empty())
+		if (!compilationCanceled)
 		{
-			const size_t pipelineIndex = gStreamShaderTargetRetryQueue.front();
-			gStreamShaderTargetRetryQueue.pop_front();
-
-			if (pipelineIndex >= gPipelineStates.size())
-				continue;
-
-			PipelineStateInfo& pipeline = gPipelineStates[pipelineIndex];
-			pipeline.shaderTargetApplyRetryQueued = false;
-			const ShaderTargetApplyResult result = TryApplyStreamReplacement(pipeline);
-
-			if (result == ShaderTargetApplyResult::NoMatch)
-			{
-				ResetShaderTargetRetryState(pipeline);
-				continue;
-			}
-
-			capturedReplacementAttempted = gReplacementPSOCreateAttemptCount != initialCreateAttemptCount;
-
-			if (result == ShaderTargetApplyResult::Applied)
-				ResetShaderTargetRetryState(pipeline);
-			else if (result == ShaderTargetApplyResult::Pending)
-			{
-				QueueShaderTargetPendingRetry(pipeline, gStreamShaderTargetRetryQueue, pipelineIndex);
-				capturedReplacementAttempted = true;
-			}
-			else
-				QueueShaderTargetRetry(pipeline, gStreamShaderTargetRetryQueue, pipelineIndex, "stream");
+			ProcessCapturedRetryQueueLocked(gGraphicsPipelines, gGraphicsShaderTargetRetryQueue, "graphics", TryApplyGraphicsReplacement, hasRequestBudget);
+			ProcessCapturedRetryQueueLocked(gPipelineStates, gStreamShaderTargetRetryQueue, "stream", TryApplyStreamReplacement, hasRequestBudget);
 		}
 
 		//a cold shader cache makes the game precache hundreds of thousands of PSOs, and a scan restarts whenever
@@ -2859,7 +2910,7 @@ namespace HookD3D12
 
 		while (gGraphicsShaderTargetApplyCursor < gGraphicsPipelines.size() &&
 			   graphicsAttemptsThisFrame < gMaximumCapturedReplacementAttemptsPerListPerFrame &&
-			   !capturedReplacementAttempted && !skipBudgetExhausted)
+			   hasRequestBudget() && !skipBudgetExhausted)
 		{
 			const size_t pipelineIndex = gGraphicsShaderTargetApplyCursor;
 			GraphicsPipelineInfo& pipeline = gGraphicsPipelines[pipelineIndex];
@@ -2874,7 +2925,6 @@ namespace HookD3D12
 			const ShaderTargetApplyResult result = TryApplyGraphicsReplacement(pipeline);
 			++gGraphicsShaderTargetApplyCursor;
 			++graphicsAttemptsThisFrame;
-			capturedReplacementAttempted = gReplacementPSOCreateAttemptCount != initialCreateAttemptCount;
 
 			if (result == ShaderTargetApplyResult::Applied)
 				ResetShaderTargetRetryState(pipeline);
@@ -2888,7 +2938,7 @@ namespace HookD3D12
 
 		while (gStreamShaderTargetApplyCursor < gPipelineStates.size() &&
 			   streamAttemptsThisFrame < gMaximumCapturedReplacementAttemptsPerListPerFrame &&
-			   !capturedReplacementAttempted && !skipBudgetExhausted)
+			   hasRequestBudget() && !skipBudgetExhausted)
 		{
 			const size_t pipelineIndex = gStreamShaderTargetApplyCursor;
 			PipelineStateInfo& pipeline = gPipelineStates[pipelineIndex];
@@ -2903,7 +2953,6 @@ namespace HookD3D12
 			const ShaderTargetApplyResult result = TryApplyStreamReplacement(pipeline);
 			++gStreamShaderTargetApplyCursor;
 			++streamAttemptsThisFrame;
-			capturedReplacementAttempted = gReplacementPSOCreateAttemptCount != initialCreateAttemptCount;
 
 			if (result == ShaderTargetApplyResult::Applied)
 				ResetShaderTargetRetryState(pipeline);
@@ -2914,9 +2963,17 @@ namespace HookD3D12
 		}
 
 		size_t uncapturedCandidatesThisFrame = 0;
+		size_t pendingUncapturedChecksThisFrame = 0;
+		size_t maximumPendingUncapturedChecks = gMaximumPendingUncapturedChecksPerFrame;
 
-		while (!capturedReplacementAttempted && !gUncapturedShaderTargetRetryQueue.empty() &&
-			   uncapturedCandidatesThisFrame < gMaximumUncapturedCandidatesPerFrame)
+		if (compilationCanceled)
+			maximumPendingUncapturedChecks = 1;
+
+		for (size_t remaining = gUncapturedShaderTargetRetryQueue.size();
+			 remaining > 0 && hasRequestBudget() &&
+			 uncapturedCandidatesThisFrame < gMaximumUncapturedCandidatesPerFrame &&
+			 pendingUncapturedChecksThisFrame < maximumPendingUncapturedChecks;
+			 --remaining)
 		{
 			const size_t pipelineIndex = gUncapturedShaderTargetRetryQueue.front();
 			gUncapturedShaderTargetRetryQueue.pop_front();
@@ -2937,10 +2994,6 @@ namespace HookD3D12
 			++uncapturedCandidatesThisFrame;
 			++gUncapturedCandidateAttemptCount;
 
-			//a failed identity comparison is not a PSO rebuild. keep looking within
-			//the bounded candidate budget, but still rebuild at most one PSO per call.
-			capturedReplacementAttempted = gReplacementPSOCreateAttemptCount != initialCreateAttemptCount;
-
 			if (applied)
 			{
 				ResetShaderTargetRetryState(uncaptured);
@@ -2950,8 +3003,7 @@ namespace HookD3D12
 			else if (uncaptured.pendingAsyncRebuild)
 			{
 				QueueShaderTargetPendingRetry(uncaptured, gUncapturedShaderTargetRetryQueue, pipelineIndex);
-				//a pending item goes to the next frame instead of being polled repeatedly in this same retry loop.
-				capturedReplacementAttempted = true;
+				++pendingUncapturedChecksThisFrame;
 			}
 			else if (uncaptured.retryReplacementOnRootSignatureChange)
 			{
@@ -2971,7 +3023,7 @@ namespace HookD3D12
 
 		size_t uncapturedInspectionsThisFrame = 0;
 
-		while (!capturedReplacementAttempted &&
+		while (hasRequestBudget() &&
 			   gUncapturedShaderTargetApplyCursor < gUncapturedPipelineStates.size() &&
 			   uncapturedInspectionsThisFrame < 256 &&
 			   uncapturedCandidatesThisFrame < gMaximumUncapturedCandidatesPerFrame)
@@ -2995,7 +3047,6 @@ namespace HookD3D12
 
 			const bool applied = TryApplyUncapturedReplacement(uncaptured);
 			FinishUncapturedSwap(uncaptured);
-			capturedReplacementAttempted = gReplacementPSOCreateAttemptCount != initialCreateAttemptCount;
 
 			if (uncaptured.replacementPipelineState)
 				gPipelineStateOverridesDirty.store(true, std::memory_order_release);
@@ -3004,10 +3055,7 @@ namespace HookD3D12
 				ResetShaderTargetRetryState(uncaptured);
 
 			else if (uncaptured.pendingAsyncRebuild)
-			{
 				QueueShaderTargetPendingRetry(uncaptured, gUncapturedShaderTargetRetryQueue, gUncapturedShaderTargetApplyCursor - 1);
-				capturedReplacementAttempted = true;
-			}
 			else if (uncaptured.retryReplacementOnRootSignatureChange)
 			{
 				if (!uncaptured.attemptedReplacement)
@@ -3040,6 +3088,10 @@ namespace HookD3D12
 			!gGraphicsShaderTargetRetryQueue.empty() ||
 			!gStreamShaderTargetRetryQueue.empty() ||
 			!gUncapturedShaderTargetRetryQueue.empty();
+
+		//a restart can still be waiting for this pass to end, or have been asked for by a worker just now.
+		if (gRestartShaderTargetApplyScan.load())
+			gShaderTargetApplyDirty = true;
 
 		if (!gShaderTargetApplyDirty && gUncapturedCandidateAttemptCount != gReportedUncapturedCandidateAttemptCount)
 		{

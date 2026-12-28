@@ -16,7 +16,7 @@ namespace HookD3D12
 	HRESULT STDMETHODCALLTYPE Handle_ResetGraphicsCommandList(ID3D12GraphicsCommandList* commandList, ID3D12CommandAllocator* allocator, ID3D12PipelineState* initialState)
 	{
 		CommandListPipelineState& commandListState = GetCommandListPipelineState(commandList);
-		commandListState.injectorEnabledForRecording = Globals::gShaderInjectorEnabled.load(std::memory_order_acquire);
+		commandListState.injectorEnabledForRecording = IsInjectorEnabledForNewRecordings();
 		const bool injectorEnabledForRecording = IsInjectorEnabledForCommandList(commandList);
 
 		RenderPassRuntime::ResetCommandList(commandList, initialState);

@@ -60,6 +60,56 @@ namespace ModifiedShader
 		return !priorityOnly && !urgentWorkPending;
 	}
 
+	enum class CompileWorkerTask
+	{
+		None,
+		UrgentPipelineCreation,
+		UrgentCompile,
+		UrgentBackground,
+		PipelineCreation,
+		NormalCompile,
+		NormalBackground
+	};
+
+	struct CompileWorkerBacklog
+	{
+		bool urgentPipelineCreation = false;
+		bool urgentCompile = false;
+		bool urgentBackground = false;
+		bool pipelineCreation = false;
+		bool normalCompile = false;
+		bool normalBackground = false;
+		bool urgentWorkRunning = false;
+	};
+
+	//a finished shader has no effect until its PSO exists, so PSO creation goes ahead of the compiles of its own class.
+	//every worker may take it: a PSO is short next to a DXC compile, and the general workers can all be inside one.
+	inline CompileWorkerTask SelectCompileWorkerTask(bool priorityOnly, const CompileWorkerBacklog& backlog)
+	{
+		if (backlog.urgentPipelineCreation)
+			return CompileWorkerTask::UrgentPipelineCreation;
+
+		if (backlog.urgentCompile)
+			return CompileWorkerTask::UrgentCompile;
+
+		if (backlog.urgentBackground)
+			return CompileWorkerTask::UrgentBackground;
+
+		if (backlog.pipelineCreation)
+			return CompileWorkerTask::PipelineCreation;
+
+		if (!CanWorkerStartNormalCompile(priorityOnly, backlog.urgentWorkRunning))
+			return CompileWorkerTask::None;
+
+		if (backlog.normalCompile)
+			return CompileWorkerTask::NormalCompile;
+
+		if (backlog.normalBackground)
+			return CompileWorkerTask::NormalBackground;
+
+		return CompileWorkerTask::None;
+	}
+
 	inline std::string BuildCompileJobIdentity(
 		const std::string& ownerID,
 		const std::string& defineKey,

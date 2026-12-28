@@ -224,7 +224,14 @@ namespace HookD3D12
 													 !Globals::gShaderInjectorEnabled.load(std::memory_order_acquire);
 				const bool wasPaused = RenderPassResourceRegistry::IsShaderVisibleDescriptorTrackingPaused();
 				const ULONGLONG resumeStartTick = GetTickCount64();
+
+				if (pauseDescriptorTracking)
+					gDescriptorTrackingResumed.store(false, std::memory_order_release);
+
 				const size_t invalidatedHeapCount = RenderPassResourceRegistry::SetShaderVisibleDescriptorTrackingPaused(pauseDescriptorTracking);
+
+				if (!pauseDescriptorTracking)
+					gDescriptorTrackingResumed.store(true, std::memory_order_release);
 
 				if (pauseDescriptorTracking && !wasPaused)
 					ShaderInjectorIO::WriteToLogFile("HookD3D12->Present: shader-visible descriptor tracking paused (injector disabled)");

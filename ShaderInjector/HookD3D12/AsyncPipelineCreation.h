@@ -116,6 +116,9 @@ namespace HookD3D12::AsyncPipelineCreation
 		bool urgent,
 		bool* outQueued = nullptr,
 		bool queueHookApplyOnCompletion = false);
+	//lets callers skip building a description that Request would reject. Urgent work keeps slots of its own,
+	//so PSOs nobody sees can never fill the table ahead of a visible one.
+	bool HasCapacity(bool urgent);
 	bool Promote(const std::string& key);
 	TicketResult Poll(const std::string& key);
 	void QueueReleaseOnWorker(Microsoft::WRL::ComPtr<ID3D12PipelineState> pipelineState);

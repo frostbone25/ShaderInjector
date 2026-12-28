@@ -39,7 +39,7 @@
 namespace ShaderInjectorGUI
 {
 	static char gShaderConfigurationSearch[256]{};
-	static char gPresetName[128]{};
+	static char gPresetName[256]{};
 	static char gCategoryName[128]{};
 	static char gRenderPassPropertyName[128]{};
 	static char gRenderPassPropertyDescription[256]{};
@@ -53,6 +53,8 @@ namespace ShaderInjectorGUI
 	static bool gShaderConfigurationNeedsApply = false;
 	static bool gDeletePresetConfirmationOpen = false;
 	static std::string gPresetIDPendingDelete;
+	static bool gCreatePresetConfirmationOpen = false;
+	static std::string gPresetIDPendingCreate;
 	static std::string gSelectedShaderConfigurationPropertyID;
 	static std::string gEditingShaderConfigurationPropertyID;
 	static double gShaderConfigurationFinishedTime = -1.0;
@@ -397,6 +399,20 @@ namespace ShaderInjectorGUI
 		return "Unknown preset";
 	}
 
+	//appends " (New)" to the source preset's name, again while another preset already uses the result,
+	//because SelectedPreset in ShaderInjector.ini identifies presets by name.
+	std::string GetNewShaderConfigurationPresetName(const std::string& sourcePresetName)
+	{
+		const std::vector<ShaderConfiguration::PresetDisk>& presets = DatabaseShaderConfigurations::GetPresets();
+		std::string name = sourcePresetName;
+
+		do
+			name += " (New)";
+		while (std::any_of(presets.begin(), presets.end(), [&name](const ShaderConfiguration::PresetDisk& preset) { return preset.name == name; }));
+
+		return name;
+	}
+
 	void DrawShaderConfigurationDescriptionTooltip(const std::string& description)
 	{
 		if (!description.empty() && ImGui::BeginItemTooltip())
@@ -431,6 +447,8 @@ namespace ShaderInjectorGUI
 		static std::string editingPresetID;
 		static std::string savedPresetDescription;
 		static std::string presetDescriptionDraft;
+		static std::string namedPresetID;
+		static std::string namedPresetName;
 
 		const bool operationRunning = ShaderConfigurationOperationIsRunning();
 		const std::vector<ShaderConfiguration::PresetDisk>& presets = DatabaseShaderConfigurations::GetPresets();
@@ -491,8 +509,24 @@ namespace ShaderInjectorGUI
 
 		if (ImGui::TreeNode("Preset##ShaderConfiguration"))
 		{
+			std::string storedPresetName;
+
+			for (const ShaderConfiguration::PresetDisk& preset : presets)
+			{
+				if (preset.id == document.presetID)
+					storedPresetName = preset.name;
+			}
+
+			//refill only when the node opens or the active preset changes, so typing is left alone.
+			if (ImGui::IsItemToggledOpen() || namedPresetID != document.presetID || namedPresetName != storedPresetName)
+			{
+				namedPresetID = document.presetID;
+				namedPresetName = storedPresetName;
+				std::snprintf(gPresetName, sizeof(gPresetName), "%s", storedPresetName.c_str());
+			}
+
 			PropertyWidgets::PrepareRow("Preset name");
-			ImGui::InputTextWithHint("##PresetName", "Name for create or rename", gPresetName, sizeof(gPresetName));
+			ImGui::InputTextWithHint("##PresetName", "Name for rename", gPresetName, sizeof(gPresetName));
 			const std::string activeDescription = getActiveDescription();
 
 			//keep the draft tied to the preset whose text was loaded this frame.
@@ -509,19 +543,10 @@ namespace ShaderInjectorGUI
 
 			ImGui::BeginDisabled(gShaderConfigurationDirty);
 
-			if (ImGui::Button("Create##ShaderConfigurationPreset"))
+			if (ImGui::Button("Create New##ShaderConfigurationPreset"))
 			{
-				std::string error;
-
-				if (DatabaseShaderConfigurations::CreatePreset(gPresetName, error))
-				{
-					gPresetName[0] = '\0';
-					MarkShaderConfigurationEdited(false, true);
-					gShaderConfigurationDirty = false;
-					SetConfigurationManagementMessage("");
-				}
-				else
-					SetConfigurationManagementMessage(error);
+				gPresetIDPendingCreate = document.presetID;
+				gCreatePresetConfirmationOpen = true;
 			}
 
 			ImGui::SameLine();
@@ -532,7 +557,8 @@ namespace ShaderInjectorGUI
 
 				if (DatabaseShaderConfigurations::RenamePreset(document.presetID, gPresetName, error))
 				{
-					gPresetName[0] = '\0';
+					//show the stored form of the new name, which has surrounding spaces trimmed.
+					namedPresetID.clear();
 					SetConfigurationManagementMessage("");
 				}
 				else
@@ -564,7 +590,7 @@ namespace ShaderInjectorGUI
 
 			ImGui::SameLine();
 			ImGui::BeginDisabled(gShaderConfigurationDirty);
-			if (ImGui::Button("Delete##ShaderConfigurationPreset"))
+			if (ImGui::Button("Delete Preset##ShaderConfigurationPreset"))
 			{
 				gPresetIDPendingDelete = document.presetID;
 				gDeletePresetConfirmationOpen = true;
@@ -585,6 +611,49 @@ namespace ShaderInjectorGUI
 				ImGui::SetTooltip("Used when ShaderInjector.ini is missing or its [ShaderConfiguration] SelectedPreset is Default. Saved in the configuration catalog.");
 			ImGui::TreePop();
 		}
+
+		if (ImGui::BeginPopupModal("Create New Shader Configuration Preset?", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+		{
+			ImGui::TextWrapped("Create a new preset from the current preset's settings?");
+
+			if (ImGui::Button("Create New##ConfirmCreatePreset"))
+			{
+				std::string sourcePresetName;
+
+				for (const ShaderConfiguration::PresetDisk& preset : presets)
+				{
+					if (preset.id == gPresetIDPendingCreate)
+						sourcePresetName = preset.name;
+				}
+
+				std::string error;
+
+				if (DatabaseShaderConfigurations::CreatePreset(GetNewShaderConfigurationPresetName(sourcePresetName), error))
+				{
+					MarkShaderConfigurationEdited(false, true);
+					gShaderConfigurationDirty = false;
+					SetConfigurationManagementMessage("");
+				}
+				else
+					SetConfigurationManagementMessage(error);
+
+				gCreatePresetConfirmationOpen = false;
+				ImGui::CloseCurrentPopup();
+			}
+
+			ImGui::SameLine();
+
+			if (ImGui::Button("Cancel##CreatePreset"))
+			{
+				gCreatePresetConfirmationOpen = false;
+				ImGui::CloseCurrentPopup();
+			}
+
+			ImGui::EndPopup();
+		}
+
+		if (gCreatePresetConfirmationOpen)
+			ImGui::OpenPopup("Create New Shader Configuration Preset?");
 
 		if (ImGui::BeginPopupModal("Delete Shader Configuration Preset?", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
 		{

@@ -251,12 +251,25 @@ namespace
 				return E_INVALIDARG;
 			},
 			false), "service should reject work when all ticket slots are occupied");
+		Check(!HookD3D12::AsyncPipelineCreation::HasCapacity(false), "a full ticket table should report no room for background work");
+		Check(HookD3D12::AsyncPipelineCreation::HasCapacity(true), "background tickets must not use up the slots kept for visible PSOs");
+		Check(HookD3D12::AsyncPipelineCreation::Request(
+			"async-capacity-urgent",
+			[&callbackCount](ID3D12PipelineState** outputPipelineState)
+			{
+				++callbackCount;
+				*outputPipelineState = nullptr;
+				return E_INVALIDARG;
+			},
+			true), "a visible PSO should still get a ticket while background tickets fill the table");
 		Check(callbackCount == 0, "capacity rejection must not execute native work inline");
 
 		DrainWorkerQueue();
 		for (size_t index = 0; index < 64; ++index)
 			Check(HookD3D12::AsyncPipelineCreation::Poll("async-capacity-" + std::to_string(index)).status == HookD3D12::AsyncPipelineCreation::TicketStatus::Failed,
 				"each accepted ticket should finish on a worker");
+		Check(HookD3D12::AsyncPipelineCreation::Poll("async-capacity-urgent").status == HookD3D12::AsyncPipelineCreation::TicketStatus::Failed,
+			"the visible ticket should finish on a worker");
 	}
 
 	void TestCanceledTicketsFreeCapacityForActiveWork()
@@ -339,6 +352,11 @@ namespace DatabaseModifiedShaders
 		else
 			gWorkerQueue.push_back(std::move(job));
 		return true;
+	}
+
+	bool QueuePipelineCreation(std::function<void()> creationTask, bool urgent)
+	{
+		return QueueBackgroundCompile(std::move(creationTask), urgent, {});
 	}
 }
 

@@ -96,6 +96,8 @@ namespace DatabaseModifiedShaders
 	static std::deque<CompileJob> gCompileQueue;
 	static std::deque<BackgroundCompileTask> gBackgroundCompileTasks;
 	static std::deque<BackgroundCompileTask> gUrgentBackgroundCompileTasks;
+	//urgent entries first (InsertCompileJobByPriority).
+	static std::deque<BackgroundCompileTask> gPipelineCreationTasks;
 	static std::vector<CompileResult> gCompileResults;
 	static CompileProgress gCompileProgress;
 	static std::unordered_map<std::string, CompileJob> gCompileInFlightJobs;
@@ -142,6 +144,9 @@ namespace DatabaseModifiedShaders
 		if (!gCompileQueue.empty() && gCompileQueue.front().urgent)
 			return true;
 
+		if (!gPipelineCreationTasks.empty() && gPipelineCreationTasks.front().urgent)
+			return true;
+
 		if (!gUrgentBackgroundCompileTasks.empty() || gUrgentBackgroundRunningCount != 0)
 			return true;
 
@@ -149,6 +154,36 @@ namespace DatabaseModifiedShaders
 		{
 			return inFlightEntry.second.urgent;
 		});
+	}
+
+	static ModifiedShader::CompileWorkerTask SelectWorkerTaskLocked(bool priorityOnly)
+	{
+		ModifiedShader::CompileWorkerBacklog backlog;
+		backlog.urgentPipelineCreation = !gPipelineCreationTasks.empty() && gPipelineCreationTasks.front().urgent;
+		backlog.urgentCompile = !gCompileQueue.empty() && gCompileQueue.front().urgent;
+		backlog.urgentBackground = !gUrgentBackgroundCompileTasks.empty();
+		backlog.pipelineCreation = !gPipelineCreationTasks.empty() && !gPipelineCreationTasks.front().urgent;
+		backlog.normalCompile = !gCompileQueue.empty() && !gCompileQueue.front().urgent;
+		backlog.normalBackground = !gBackgroundCompileTasks.empty();
+		backlog.urgentWorkRunning = HasUrgentWorkLocked();
+		return ModifiedShader::SelectCompileWorkerTask(priorityOnly, backlog);
+	}
+
+	static CompileJob TakeNextCompileJobLocked()
+	{
+		CompileJob job = std::move(gCompileQueue.front());
+		gCompileQueue.pop_front();
+		--gCompileProgress.queued;
+		++gCompileProgress.running;
+		gCompileInFlightJobs[InFlightCompileJobKey(job)] = job;
+		return job;
+	}
+
+	static BackgroundCompileTask TakeNextBackgroundTaskLocked(std::deque<BackgroundCompileTask>& tasks)
+	{
+		BackgroundCompileTask task = std::move(tasks.front());
+		tasks.pop_front();
+		return task;
 	}
 
 	static void RecordCompileResultLocked(const CompileJob& job, CompileResult result)
@@ -334,51 +369,41 @@ namespace DatabaseModifiedShaders
 
 			{
 				std::unique_lock<std::mutex> lock(Detail::gCompileMutex);
-				gCompileCondition.wait(lock, [priorityOnly]
+				ModifiedShader::CompileWorkerTask selectedTask = ModifiedShader::CompileWorkerTask::None;
+				gCompileCondition.wait(lock, [priorityOnly, &selectedTask]
 				{
-					if (gCompileStopRequested || (!gCompileQueue.empty() && gCompileQueue.front().urgent) || !gUrgentBackgroundCompileTasks.empty())
+					if (gCompileStopRequested)
 						return true;
 
-					if (!ModifiedShader::CanWorkerStartNormalCompile(priorityOnly, HasUrgentWorkLocked()))
-						return false;
-
-					return !gCompileQueue.empty() || !gBackgroundCompileTasks.empty();
+					selectedTask = SelectWorkerTaskLocked(priorityOnly);
+					return selectedTask != ModifiedShader::CompileWorkerTask::None;
 				});
 
 				if (gCompileStopRequested)
 					return;
 
-				//active replacement variants run first, followed by urgent pass work, then the regular FIFO queues.
-				if (!gCompileQueue.empty() && gCompileQueue.front().urgent)
+				switch (selectedTask)
 				{
-					job = std::move(gCompileQueue.front());
-					gCompileQueue.pop_front();
-					--gCompileProgress.queued;
-					++gCompileProgress.running;
-					gCompileInFlightJobs[InFlightCompileJobKey(job)] = job;
-				}
-				else if (!gUrgentBackgroundCompileTasks.empty())
-				{
-					backgroundTask = std::move(gUrgentBackgroundCompileTasks.front());
-					gUrgentBackgroundCompileTasks.pop_front();
-					++gUrgentBackgroundRunningCount;
-				}
-				else if (!ModifiedShader::CanWorkerStartNormalCompile(priorityOnly, HasUrgentWorkLocked()))
-				{
-					continue;
-				}
-				else if (!gCompileQueue.empty())
-				{
-					job = std::move(gCompileQueue.front());
-					gCompileQueue.pop_front();
-					--gCompileProgress.queued;
-					++gCompileProgress.running;
-					gCompileInFlightJobs[InFlightCompileJobKey(job)] = job;
-				}
-				else
-				{
-					backgroundTask = std::move(gBackgroundCompileTasks.front());
-					gBackgroundCompileTasks.pop_front();
+					case ModifiedShader::CompileWorkerTask::UrgentCompile:
+					case ModifiedShader::CompileWorkerTask::NormalCompile:
+						job = TakeNextCompileJobLocked();
+						break;
+					case ModifiedShader::CompileWorkerTask::UrgentPipelineCreation:
+						backgroundTask = TakeNextBackgroundTaskLocked(gPipelineCreationTasks);
+						++gUrgentBackgroundRunningCount;
+						break;
+					case ModifiedShader::CompileWorkerTask::UrgentBackground:
+						backgroundTask = TakeNextBackgroundTaskLocked(gUrgentBackgroundCompileTasks);
+						++gUrgentBackgroundRunningCount;
+						break;
+					case ModifiedShader::CompileWorkerTask::PipelineCreation:
+						backgroundTask = TakeNextBackgroundTaskLocked(gPipelineCreationTasks);
+						break;
+					case ModifiedShader::CompileWorkerTask::NormalBackground:
+						backgroundTask = TakeNextBackgroundTaskLocked(gBackgroundCompileTasks);
+						break;
+					default:
+						continue;
 				}
 			}
 
@@ -482,7 +507,7 @@ namespace DatabaseModifiedShaders
 			" performanceCores=" + std::to_string(host.performanceCores) +
 			" availableMemoryMB=" + std::to_string(host.availablePhysicalMemoryBytes / (1024ull * 1024ull)));
 
-		//one worker is reserved for urgent work (active variants, enabled passes, urgent PSO tickets); the rest are general.
+		//one worker never starts a normal compile, so urgent work and PSO tickets always find it within one short task.
 		if (workerCount > 1)
 			gCompileWorkers.emplace_back(CompileWorker, true);
 
@@ -1159,6 +1184,25 @@ namespace DatabaseModifiedShaders
 		return true;
 	}
 
+	bool QueuePipelineCreation(std::function<void()> creationTask, bool urgent)
+	{
+		if (!creationTask)
+			return false;
+
+		std::lock_guard<std::mutex> lock(Detail::gCompileMutex);
+
+		if (gCompileStopRequested)
+			return false;
+
+		BackgroundCompileTask pipelineTask;
+		pipelineTask.task = std::move(creationTask);
+		pipelineTask.urgent = urgent;
+		ModifiedShader::InsertCompileJobByPriority(gPipelineCreationTasks, std::move(pipelineTask));
+		StartCompileWorkersLocked();
+		gCompileCondition.notify_all();
+		return true;
+	}
+
 	bool HasInterruptedCompiles(const std::string& ownerID)
 	{
 		std::lock_guard<std::mutex> lock(Detail::gCompileMutex);
@@ -1327,6 +1371,7 @@ namespace DatabaseModifiedShaders
 			gCompileQueue.clear();
 			gBackgroundCompileTasks.clear();
 			gUrgentBackgroundCompileTasks.clear();
+			gPipelineCreationTasks.clear();
 			gCompileResults.clear();
 			gCompileInFlightJobs.clear();
 			gInterruptedOwnerRetries.clear();

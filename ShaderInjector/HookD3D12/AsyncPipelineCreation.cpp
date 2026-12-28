@@ -35,6 +35,7 @@ namespace HookD3D12::AsyncPipelineCreation
 		};
 
 		constexpr size_t maximumPendingTicketCount = 64;
+		constexpr size_t reservedUrgentTicketCount = 32;
 		constexpr ULONGLONG staleTicketAgeMilliseconds = 30000;
 		std::mutex gTicketMutex;
 		std::unordered_map<std::string, std::shared_ptr<Ticket>> gTickets;
@@ -226,18 +227,27 @@ namespace HookD3D12::AsyncPipelineCreation
 			if (!allowDuplicate && ticket->queued.exchange(true))
 				return true;
 
-			const bool queued = DatabaseModifiedShaders::QueueBackgroundCompile(
+			const bool queued = DatabaseModifiedShaders::QueuePipelineCreation(
 				[ticket]()
 				{
 					RunTicket(ticket);
 				},
-				urgent,
-				{});
+				urgent);
 
 			if (!queued && !allowDuplicate)
 				ticket->queued = false;
 
 			return queued;
+		}
+
+		bool HasCapacityLocked(bool urgent)
+		{
+			size_t ticketLimit = maximumPendingTicketCount;
+
+			if (urgent)
+				ticketLimit += reservedUrgentTicketCount;
+
+			return gTickets.size() < ticketLimit;
 		}
 
 		void ScheduleCleanup()
@@ -527,7 +537,7 @@ namespace HookD3D12::AsyncPipelineCreation
 			}
 			else
 			{
-				if (gTickets.size() >= maximumPendingTicketCount)
+				if (!HasCapacityLocked(urgent))
 					capacityAvailable = false;
 				else
 				{
@@ -557,6 +567,19 @@ namespace HookD3D12::AsyncPipelineCreation
 			EnqueueTicket(ticket, urgent);
 
 		return true;
+	}
+
+	bool HasCapacity(bool urgent)
+	{
+		{
+			std::lock_guard<std::mutex> ticketLock(gTicketMutex);
+
+			if (HasCapacityLocked(urgent))
+				return true;
+		}
+
+		ScheduleCleanup();
+		return false;
 	}
 
 	bool Promote(const std::string& key)

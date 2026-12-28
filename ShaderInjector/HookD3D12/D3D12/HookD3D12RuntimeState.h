@@ -44,6 +44,9 @@ namespace HookD3D12
 	extern FunctionResizeBuffersD3D12 gRTSSOriginalResizeBuffers;
 	extern std::mutex gRTSSCompatibilityMutex;
 	extern std::atomic<bool> gRuntimeReady;
+	//false from the present that pauses descriptor tracking until the one that has finished resuming it.
+	//a list recorded in between would get modified shaders whose passes cannot clone their tables yet.
+	extern std::atomic<bool> gDescriptorTrackingResumed;
 	extern std::atomic<ID3D12PipelineState*> gHiddenMeshPipelineState;
 
 	CommandListPipelineState& GetCommandListPipelineState(ID3D12GraphicsCommandList* commandList);

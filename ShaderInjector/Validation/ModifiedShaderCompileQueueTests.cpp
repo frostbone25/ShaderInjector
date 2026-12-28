@@ -94,6 +94,38 @@ namespace
 		Check(ModifiedShader::CanWorkerStartNormalCompile(false, false), "the general worker should take normal work when urgent work is absent");
 	}
 
+	void TestPipelineCreationRunsBeforeRemainingCompiles()
+	{
+		using Task = ModifiedShader::CompileWorkerTask;
+		using ModifiedShader::SelectCompileWorkerTask;
+
+		//the state behind "changes only show once all ~300 shaders are done": finished shaders whose PSOs are not on screen.
+		ModifiedShader::CompileWorkerBacklog batch;
+		batch.pipelineCreation = true;
+		batch.normalCompile = true;
+		batch.normalBackground = true;
+		Check(SelectCompileWorkerTask(false, batch) == Task::PipelineCreation, "a PSO ticket must not wait for the rest of a compile batch");
+		Check(SelectCompileWorkerTask(true, batch) == Task::PipelineCreation, "the reserved worker takes PSO tickets while every general worker is compiling");
+
+		batch.urgentCompile = true;
+		Check(SelectCompileWorkerTask(false, batch) == Task::UrgentCompile, "visible shaders compile before PSOs nobody sees");
+
+		batch.urgentPipelineCreation = true;
+		Check(SelectCompileWorkerTask(false, batch) == Task::UrgentPipelineCreation, "a visible PSO goes ahead of the visible compiles still queued");
+
+		batch = {};
+		batch.normalCompile = true;
+		batch.normalBackground = true;
+		Check(SelectCompileWorkerTask(false, batch) == Task::NormalCompile, "normal compiles run before housekeeping");
+		Check(SelectCompileWorkerTask(true, batch) == Task::None, "the reserved worker leaves normal compiles alone");
+
+		batch.urgentWorkRunning = true;
+		Check(SelectCompileWorkerTask(false, batch) == Task::None, "no normal compile starts while urgent work is running");
+
+		batch.pipelineCreation = true;
+		Check(SelectCompileWorkerTask(false, batch) == Task::PipelineCreation, "PSO tickets still run while urgent work is running");
+	}
+
 	void TestRecentVariantUseSurvivesHashCollisions()
 	{
 		ModifiedShader::VariantUseTracker tracker;
@@ -127,6 +159,7 @@ int main()
 		TestCompileWorkerBudgetRespectsFreeMemory();
 		TestCompileWorkerOverride();
 		TestGeneralWorkerWaitsWhenUrgentWorkIsPending();
+		TestPipelineCreationRunsBeforeRemainingCompiles();
 		TestRecentVariantUseSurvivesHashCollisions();
 		TestRecentVariantUseExpires();
 		std::cout << "Modified shader compile priority tests passed.\n";
