@@ -76,13 +76,14 @@ if (Test-Path -LiteralPath $ini -PathType Leaf) {
 $manifest = [ordered]@{
     schema = 2
     id = "shaderinjector"
+    icon = "graphics"
     name = "Shader Injector"
     version = $version.ToString()
     description = "Loads shader replacements at startup."
     management = [ordered]@{
         type = "native"
         phase = "preMount"
-        adapter = "loadLibrary"
+        adapter = "dualMode"
         binary = "dsound.dll"
     }
 } | ConvertTo-Json -Depth 3
@@ -96,6 +97,8 @@ function Write-Package([string]$Path, [bool]$Managed) {
             [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
                 $zip, $dll.FullName + $suffix, $binaryRoot + "dsound.dll" + $suffix)
         }
+        [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+            $zip, (Join-Path $PSScriptRoot "..\Integration\reLink\sdk\LICENSE"), $binaryRoot + "reLink-SDK-LICENSE.txt")
         foreach ($folder in $folders) {
             [void]$zip.CreateEntry($dataRoot + $folder)
         }

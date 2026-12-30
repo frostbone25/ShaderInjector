@@ -7,11 +7,13 @@ For existing users who already have the mod installed and want to learn how to u
 Keep the same preset and installation method for routine updates.
 Extract the standalone ZIP into `End/Binaries/Win64` or the reLink ZIP
 into the game root containing `End`. Install only one ZIP per update.
+For reLink, update `dsound.dll` and `reFramework.json` together. An older
+`loadLibrary` manifest cannot start the new managed DLL.
 
 To switch, close the game and back up your settings. Uninstall the old
 package through the same method you used to install it. For manual installs,
 remove only Shader Injector's previous `dsound.dll` and accompanying
-`.sha256` and `.release.json` files. The standalone copy lives in
+`.sha256`, `.release.json`, and `reLink-SDK-LICENSE.txt` files. The standalone copy lives in
 `End/Binaries/Win64`. The managed copy lives in `End/Mods/ShaderInjector`
 alongside its `reFramework.json`, which should also be removed when
 switching to standalone. Both layouts use the shader data and settings in

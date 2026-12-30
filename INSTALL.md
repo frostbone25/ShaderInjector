@@ -69,13 +69,36 @@ Choose **one** ZIP for your preferred preset.
   shown below.
 - **reLink** (`-reLink.zip`) requires a version of
   [reLink](https://github.com/SkylerWallace/reLink) that supports
-  the `loadLibrary` adapter. Extract this ZIP at the game root, the folder
+  the `dualMode` adapter and overlay UI service. Extract this ZIP at the game root, the folder
   containing `End`. It places `dsound.dll` and `reFramework.json` under
   `End/Mods/ShaderInjector` and shader data under `End/Binaries/Win64`.
   Skip the standalone copy instructions and continue to [Step 3](#step-3-boot-into-the-game).
   Use **Options → Mods** to enable or disable Shader Injector, then restart.
 
 When switching installations, [remove the previous copy first](UPDATE.md#switching-installation-methods).
+
+### Open ImGui with a controller
+
+Use **Options → Mods → Shader Injector → Open Shader Injector ImGui**.
+In free roam, hold Pause to open Mods. Activate the button with a
+controller to leave Mods and start the cursor. Release Confirm and
+center both sticks first. reLink shows the controls in the lower right.
+
+| Control | Action |
+| --- | --- |
+| Left stick | Move |
+| Hold LT / L2 | Move precisely |
+| A / Cross | Select, or hold and move to drag |
+| Tilt right stick | Scroll vertically or horizontally |
+| Press right stick (R3) | Middle-click |
+| X / Square | Right-click |
+| B / Circle | Release the cursor and keep ImGui open |
+
+Moving the mouse keeps controller mode active, even during a drag.
+Clicking or scrolling the mouse returns the controller to gameplay and
+leaves ImGui open. Closing the window also ends capture. To use the cursor again,
+reopen ImGui through Mods with a controller. Enter, a mouse click, and
+the normal Insert hotkey open ImGui without taking the controller.
 
 #### Steam Quick Tip
 If you are on steam a quick shortcut to the game directory is by right-clicking on the game, and clicking ```Manage > Browse Local Files```.

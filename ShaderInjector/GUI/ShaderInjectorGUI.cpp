@@ -28,6 +28,7 @@
 #include "StringHelper.h"
 #include "GUI/ShaderInjectorGUITooltips.h"
 #include "Input/Keycodes.h"
+#include "Integration/reLink/sdk/ImGuiOverlay.hpp"
 #include "ShaderInjectorVersion.h"
 
 namespace
@@ -86,6 +87,7 @@ namespace ShaderInjectorGUI
 		//shader injector window start
 		if (ImGui::Begin(windowTitle.c_str(), context.showWindow, flags))
 		{
+			rf::ImGuiOverlay::CenterWindow();
 			//fps counter
 			if (context.framesPerSecondCounterActive)
 				ImGui::Text("FPS: %.1f (%.4fms)", context.framesPerSecond, context.frameTimeMilliseconds);

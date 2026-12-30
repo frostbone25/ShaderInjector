@@ -60,9 +60,10 @@ ZIPs as release assets after verification. Packaging runs locally and
 does not publish anything or change the build.
 
 Before publishing the managed ZIP, check that a compatible reLink version
-with the `loadLibrary` adapter is available. Extract each ZIP separately
+with the `dualMode` adapter and overlay UI service is available. Extract each ZIP separately
 and compare both DLL hashes with `dsound.dll.sha256`. Check that
 `End/Mods/ShaderInjector/` in the managed layout contains the DLL and
 `reFramework.json`, and that only the standalone layout installs a DLL
 named `dsound.dll` beside the game executable. Test each installation
-separately with the same preset.
+separately with the same preset. Both ZIPs include the SDK license.
+Run [the cursor tests](../../Tests/reLink/Run.cmd) from an x64 Native Tools prompt.

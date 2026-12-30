@@ -1,4 +1,5 @@
 #include "Input/HookInput.h"
+#include "Integration/reLink/sdk/ImGuiOverlay.hpp"
 
 #include <map>
 
@@ -55,6 +56,11 @@ namespace HookInput
 			originalWindowProcedure = originalWindowProcedureIterator->second;
 
 		const bool isFreshKeyDown = (message == WM_KEYDOWN || message == WM_SYSKEYDOWN) && (longParameter & 0x40000000) == 0;
+
+		LRESULT result{};
+		if (rf::ImGuiOverlay::Handle(windowHandle, message, wordParameter, longParameter,
+			Globals::keyOpenShaderInjectorGUI, ImGui_ImplWin32_WndProcHandler, result))
+			return result;
 
 		if (isFreshKeyDown)
 		{
