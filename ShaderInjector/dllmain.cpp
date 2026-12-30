@@ -2,7 +2,7 @@
 
 #include "MinHook.h"
 #include "Integration/reLink/sdk/DualMode.hpp"
-#include "Integration/reLink/sdk/ImGuiOverlay.hpp"
+#include "Integration/reLink/Settings.hpp"
 
 #include "Globals.h"
 #include "HookD3D12.h"
@@ -113,9 +113,9 @@ static bool StartInjector()
 
 extern "C" __declspec(dllexport) int RF_StartDual(const RF_DualHost* host) noexcept
 {
-	return rf::StartDual<rf::ImGuiOverlay>(host, Globals::mainModule, StartInjector, {
-		L"shaderinjector", L"Shader Injector", L"frostbone25",
-		L"" SHADER_INJECTOR_VERSION_STRING, L"graphics", L"Open Shader Injector ImGui"
+	return rf::StartDual(host, Globals::mainModule, [host] {
+		ShaderInjectorSettings::Register(host);
+		return StartInjector();
 	});
 }
 

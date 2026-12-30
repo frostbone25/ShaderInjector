@@ -1,5 +1,5 @@
 #include "Input/HookInput.h"
-#include "Integration/reLink/sdk/ImGuiOverlay.hpp"
+#include "Integration/reLink/Settings.hpp"
 
 #include <map>
 
@@ -57,33 +57,34 @@ namespace HookInput
 
 		const bool isFreshKeyDown = (message == WM_KEYDOWN || message == WM_SYSKEYDOWN) && (longParameter & 0x40000000) == 0;
 
+		const int key = isFreshKeyDown ? static_cast<int>(wordParameter) |
+			((GetKeyState(VK_CONTROL) & 0x8000) ? RF_KEY_CTRL : 0) |
+			((GetKeyState(VK_SHIFT) & 0x8000) ? RF_KEY_SHIFT : 0) |
+			((GetKeyState(VK_MENU) & 0x8000) ? RF_KEY_ALT : 0) : 0;
+		const auto matches = [&](int binding) {
+			if (!isFreshKeyDown || !binding) return false;
+			// Preserve older standalone bindings, including modifier keys alone.
+			if (!ShaderInjectorSettings::managedKeys && Globals::keyOpenShaderInjectorGUI <= 255 && Globals::keyToggleShaderInjector <= 255)
+				return static_cast<int>(wordParameter) == binding;
+			return key == binding;
+		};
+		const bool toggle = matches(Globals::keyOpenShaderInjectorGUI);
 		LRESULT result{};
 		if (rf::ImGuiOverlay::Handle(windowHandle, message, wordParameter, longParameter,
-			Globals::keyOpenShaderInjectorGUI, ImGui_ImplWin32_WndProcHandler, result))
+			toggle ? wordParameter : 0, ImGui_ImplWin32_WndProcHandler, result))
 			return result;
 
-		if (isFreshKeyDown)
+		// A managed host dispatches shortcuts. An open ImGui window may
+		// intercept its own close key before the host sees the message.
+		if (toggle && (!ShaderInjectorSettings::managedKeys || Globals::gShowShaderInjectorGUI))
 		{
-			const int key = static_cast<int>(wordParameter);
-
-			if (key == Globals::keyOpenShaderInjectorGUI)
-			{
-				Globals::gShowShaderInjectorGUI = !Globals::gShowShaderInjectorGUI;
-				return TRUE;
-			}
-
-			if (key == Globals::keyToggleShaderInjector)
-			{
-				bool injectorEnabled = Globals::gShaderInjectorEnabled.load(std::memory_order_acquire);
-
-				while (!Globals::gShaderInjectorEnabled.compare_exchange_weak(injectorEnabled, !injectorEnabled, std::memory_order_acq_rel, std::memory_order_acquire))
-				{
-					continue;
-				}
-
-				HookD3D12::MarkShaderTargetApplyDirty();
-				return TRUE;
-			}
+			ShaderInjectorSettings::ToggleMenu();
+			return TRUE;
+		}
+		if (!ShaderInjectorSettings::managedKeys && matches(Globals::keyToggleShaderInjector))
+		{
+			ShaderInjectorSettings::ToggleInjection();
+			return TRUE;
 		}
 
 		if (Globals::gShowShaderInjectorGUI && HookD3D12::IsInitialized() && ImGui::GetCurrentContext())

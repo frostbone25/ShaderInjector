@@ -7,7 +7,7 @@
 #include "Globals.h"
 #include "GUI/ShaderInjectorGUI.h"
 #include "Input/HookInput.h"
-#include "Integration/reLink/sdk/ImGuiOverlay.hpp"
+#include "Integration/reLink/Settings.hpp"
 #include "IO/ShaderInjectorIO.h"
 #include "Performance/PerformanceMetrics.h"
 #include "Performance/SessionDiagnostics.h"
@@ -418,6 +418,7 @@ namespace HookD3D12
 		const bool fullscreenDebugPreview = DebugTextureCapture::IsFullscreen();
 
 		rf::ImGuiOverlay::Ready(!gShutdown && overlayWindow && Globals::mainWindow == overlayWindow);
+		ShaderInjectorSettings::ProcessShortcut();
 		const bool fromMenu = rf::ImGuiOverlay::Requested();
 		if ((!fromMenu && !Globals::gShowShaderInjectorGUI && !fullscreenDebugPreview) || gOverlayRenderingDisabled)
 			return CallOriginalPresent();

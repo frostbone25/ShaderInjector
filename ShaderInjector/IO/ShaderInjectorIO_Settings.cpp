@@ -1,6 +1,7 @@
 #include "ShaderInjectorIO.h"
 
 #include <algorithm>
+#include <mutex>
 #include <sstream>
 #include <string>
 
@@ -12,6 +13,9 @@
 
 namespace ShaderInjectorIO
 {
+	// ImGui and reLink can save from different threads.
+	static std::mutex settingsWriteMutex;
+
 	//keep serialized INI names here because changing them changes the user's saved configuration format.
 	static const char* const settingsSectionInjector = "InjectorSettings";
 	static const char* const settingsSectionShaderCompiler = "ShaderCompiler";
@@ -23,6 +27,7 @@ namespace ShaderInjectorIO
 	static const char* const settingsSectionDebugViews = "DebugViews";
 
 	static const char* const settingsNameOpenMenuKey = "OpenMenuKey";
+	static const char* const settingsNameOpenMenuPad = "OpenMenuController";
 	static const char* const settingsNameToggleInjectorKey = "ToggleInjectorKey";
 	static const char* const settingsNameInjectorEnabled = "InjectorEnabled";
 	static const char* const settingsNameMenuOpen = "MenuOpen";
@@ -113,8 +118,9 @@ namespace ShaderInjectorIO
 	{
 		//copy live values into their existing INI sections so saves use the same keys as reads.
 		//write menu and injector state to the first section.
-		injectorSettingsINI[settingsSectionInjector][settingsNameOpenMenuKey] = Globals::keyOpenShaderInjectorGUI;
-		injectorSettingsINI[settingsSectionInjector][settingsNameToggleInjectorKey] = Globals::keyToggleShaderInjector;
+		injectorSettingsINI[settingsSectionInjector][settingsNameOpenMenuKey] = Globals::keyOpenShaderInjectorGUI.load();
+		injectorSettingsINI[settingsSectionInjector][settingsNameOpenMenuPad] = Globals::padOpenShaderInjectorGUI.load();
+		injectorSettingsINI[settingsSectionInjector][settingsNameToggleInjectorKey] = Globals::keyToggleShaderInjector.load();
 		injectorSettingsINI[settingsSectionInjector][settingsNameInjectorEnabled] = Globals::gShaderInjectorEnabled.load(std::memory_order_acquire);
 		injectorSettingsINI[settingsSectionInjector][settingsNameMenuOpen] = Globals::gShowShaderInjectorGUI;
 
@@ -171,6 +177,11 @@ namespace ShaderInjectorIO
 	{
 		const std::string injectorSettingsPath = GetInjectorSettingsPath();
 
+		// A preset can supply immutable defaults. Never edit the deployed copy
+		// or replace a player's settings during an update or layout change.
+		if (!FileExists(injectorSettingsPath))
+			CopyFileA((injectorSettingsPath + ".defaults").c_str(), injectorSettingsPath.c_str(), TRUE);
+
 		if (!FileExists(injectorSettingsPath))
 		{
 			WriteToLogFileWarning("ShaderInjectorIO->ReadInjectorSettings: injector settings ini not found! using default settings... ");
@@ -184,8 +195,9 @@ namespace ShaderInjectorIO
 			injectorSettingsINI.load(injectorSettingsPath);
 
 			//read menu state first, using current globals whenever a key is missing.
-			const int keyOpenShaderInjectorGUI = ReadIniValueOrDefault(injectorSettingsINI, settingsSectionInjector, settingsNameOpenMenuKey, Globals::keyOpenShaderInjectorGUI);
-			const int keyToggleShaderInjector = ReadIniValueOrDefault(injectorSettingsINI, settingsSectionInjector, settingsNameToggleInjectorKey, Globals::keyToggleShaderInjector);
+			const int keyOpenShaderInjectorGUI = ReadIniValueOrDefault(injectorSettingsINI, settingsSectionInjector, settingsNameOpenMenuKey, Globals::keyOpenShaderInjectorGUI.load());
+			const int menuPad = ReadIniValueOrDefault(injectorSettingsINI, settingsSectionInjector, settingsNameOpenMenuPad, 0);
+			const int keyToggleShaderInjector = ReadIniValueOrDefault(injectorSettingsINI, settingsSectionInjector, settingsNameToggleInjectorKey, Globals::keyToggleShaderInjector.load());
 			const bool shaderInjectorEnabled = ReadIniValueOrDefault(injectorSettingsINI, settingsSectionInjector, settingsNameInjectorEnabled, Globals::gShaderInjectorEnabled.load(std::memory_order_acquire));
 			const bool showShaderInjectorGUI = ReadIniValueOrDefault(injectorSettingsINI, settingsSectionInjector, settingsNameMenuOpen, Globals::gShowShaderInjectorGUI);
 			const int shaderInjectorMenuMode = ReadInjectorMenuMode(injectorSettingsINI);
@@ -231,6 +243,7 @@ namespace ShaderInjectorIO
 
 			//apply values as a snapshot so other startup code never observes a half-loaded configuration.
 			Globals::keyOpenShaderInjectorGUI = keyOpenShaderInjectorGUI;
+			Globals::padOpenShaderInjectorGUI = menuPad;
 			Globals::keyToggleShaderInjector = keyToggleShaderInjector;
 			Globals::gShaderInjectorEnabled.store(shaderInjectorEnabled, std::memory_order_release);
 			Globals::gShowShaderInjectorGUI = showShaderInjectorGUI;
@@ -341,6 +354,7 @@ namespace ShaderInjectorIO
 
 	bool WriteInjectorSettings()
 	{
+		const std::lock_guard lock(settingsWriteMutex);
 		const std::string injectorSettingsPath = GetInjectorSettingsPath();
 
 		try
@@ -372,8 +386,62 @@ namespace ShaderInjectorIO
 		}
 	}
 
+	// Persist just the selected option. Leave unsaved ImGui edits alone and
+	// publish the live value only after the file replacement succeeds.
+	template<typename T>
+	static bool WriteInjectorOption(const char* key, T value, std::atomic<T>& live)
+	{
+		try
+		{
+			const std::lock_guard lock(settingsWriteMutex);
+			const auto path = GetInjectorSettingsPath();
+			ini::IniFile settings;
+			std::string text;
+			if (FileExists(path))
+			{
+				if (!ReadTextFile(path, text)) return false;
+				settings.decode(text);
+			}
+			settings[settingsSectionInjector][key] = value;
+			const auto staged = path + "." + std::to_string(GetCurrentProcessId()) + ".tmp";
+			if (PathExists(staged)) return false;
+			if (!WriteTextFile(staged, settings.encode()) || !CommitStagedFile(staged, path))
+			{
+				DeleteFileIfExists(staged);
+				return false;
+			}
+			live = value;
+			return true;
+		}
+		catch (...)
+		{
+			return false;
+		}
+	}
+
+	bool WriteInjectorEnabled(bool enabled)
+	{
+		return WriteInjectorOption(settingsNameInjectorEnabled, enabled, Globals::gShaderInjectorEnabled);
+	}
+
+	bool WriteInjectorMenuKey(int key)
+	{
+		return WriteInjectorOption(settingsNameOpenMenuKey, key, Globals::keyOpenShaderInjectorGUI);
+	}
+
+	bool WriteInjectorMenuPad(int buttons)
+	{
+		return WriteInjectorOption(settingsNameOpenMenuPad, buttons, Globals::padOpenShaderInjectorGUI);
+	}
+
+	bool WriteInjectorToggleKey(int key)
+	{
+		return WriteInjectorOption(settingsNameToggleInjectorKey, key, Globals::keyToggleShaderInjector);
+	}
+
 	bool WriteInjectorMenuMode(bool advancedMode)
 	{
+		const std::lock_guard lock(settingsWriteMutex);
 		const std::string injectorSettingsPath = GetInjectorSettingsPath();
 
 		try
@@ -409,6 +477,7 @@ namespace ShaderInjectorIO
 
 	bool WriteInjectorMenuScale(float menuScale)
 	{
+		const std::lock_guard lock(settingsWriteMutex);
 		const std::string injectorSettingsPath = GetInjectorSettingsPath();
 
 		try
@@ -443,6 +512,7 @@ namespace ShaderInjectorIO
 
 	bool WriteInjectorSelectedPreset(const std::string& selectedPreset)
 	{
+		const std::lock_guard lock(settingsWriteMutex);
 		const std::string injectorSettingsPath = GetInjectorSettingsPath();
 
 		try

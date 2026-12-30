@@ -9,6 +9,12 @@ static bool owner;
 static int state;
 static int32_t wheelX;
 static bool legacy;
+extern "C" __declspec(dllexport) uint64_t RF_RequestOverlayCursor(uint32_t version)
+{
+	assert(version == RF_OVERLAY_UI_V1 && !owner);
+	owner = true;
+	return 7;
+}
 static int ReadFrame(uint64_t id, const RF_OverlayView* view, RF_OverlayPointer* out)
 {
 	assert(id == 7 && owner);
@@ -91,12 +97,15 @@ extern "C" __declspec(dllexport) const RF_OverlayBridge* RF_GetOverlayBridge(uin
 	return bridgeAvailable && version == service.version ? &service : nullptr;
 }
 
+void TestSettings(RF_DualHost host);
+
 int main()
 {
 	RF_DualHost host{sizeof(host), RF_DUAL_V1, nullptr, nullptr,
 		[](const RF_SettingsPage* p) { page = p; return 1; }};
 	assert(!Editor::Attach(&host));
 	host.module = GetModuleHandleW(nullptr);
+	TestSettings(host);
 	assert(Editor::Register(&host, L"test", L"Test", L"Test", L"1", L"graphics", L"Open", L"Test"));
 	auto launch = [] { return page->fields[0].action(0, nullptr, nullptr, 0) == 0; };
 	assert(!launch());

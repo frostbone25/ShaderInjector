@@ -39,6 +39,11 @@ typedef struct RF_OverlayUI {
 } RF_OverlayUI;
 typedef const RF_OverlayUI* (*RF_GetOverlayUIFn)(uint32_t version);
 
+// Optional RF_RequestOverlayCursor export. Pass RF_OVERLAY_UI_V1 from a
+// user action in an open editor, including on the rendering thread. Zero
+// means unavailable. Use the existing frame and end calls with the token.
+typedef uint64_t (*RF_RequestOverlayCursorFn)(uint32_t version);
+
 // Optional companion to RF_OverlayUI. Use the same begin/active/end token.
 // All target callbacks run synchronously on the calling thread. reLink
 // never stores the target, its context, or any renderer data.

@@ -26,24 +26,30 @@ inline bool OverlayMouseAction(UINT msg,WPARAM key) {
 // static page. Only the host owns mappings, capture, and menu transitions.
 template<class Tag>
 class Overlay {
-    inline static const RF_OverlayUI* api{};
-    inline static const RF_OverlayBridge* bridge{};
-    inline static std::atomic<uint64_t> token{};
-    inline static std::atomic<bool> ready{};
+    // Standalone render and input callbacks may already be running at Attach.
+    inline static std::atomic<const RF_OverlayUI*> api{};
+    inline static std::atomic<const RF_OverlayBridge*> bridge{};
+    struct SessionState {
+        std::atomic<uint64_t> token{};
+        std::atomic<bool> inPlace{}, ready{};
+    };
+    inline static SessionState sessionState{};
+    inline static std::atomic<RF_RequestOverlayCursorFn> requestCursor{};
 
     static int Complete(uint64_t id,int result) {
-        if (result!=RF_OVERLAY_PENDING && result!=RF_OVERLAY_CURSOR && token.compare_exchange_strong(id,0))
-            api->end(id);
+        if (result!=RF_OVERLAY_PENDING && result!=RF_OVERLAY_CURSOR && sessionState.token.compare_exchange_strong(id,0))
+            api.load()->end(id);
         return result;
     }
 
     static int Launch(int choice,const wchar_t*,wchar_t*,uint32_t) noexcept {
         if (choice==-1) return 0;
-        if (choice!=0 || !ready || !api || Active()) return -1;
-        const auto id=api->begin();
+        if (choice!=0 || !sessionState.ready || !api || Active()) return -1;
+        const auto id=api.load()->begin();
         if (!id) return -1;
-        token=id;
-        if (!ready) { Close(); return -1; }
+        sessionState.inPlace=false;
+        sessionState.token=id;
+        if (!sessionState.ready) { Close(); return -1; }
         return 0;
     }
 public:
@@ -54,12 +60,16 @@ public:
         const auto service=get ? get(RF_OVERLAY_UI_V1) : nullptr;
         if (!service || service->size<offsetof(RF_OverlayUI,frame2D) || service->version!=RF_OVERLAY_UI_V1 ||
             !service->begin || !service->frame || !service->end || !service->active) return false;
+        const auto cursor=reinterpret_cast<RF_RequestOverlayCursorFn>(
+            GetProcAddress(static_cast<HMODULE>(host->module),"RF_RequestOverlayCursor"));
+
         const auto findBridge=reinterpret_cast<RF_GetOverlayBridgeFn>(
             GetProcAddress(static_cast<HMODULE>(host->module),"RF_GetOverlayBridge"));
         const auto extra=findBridge ? findBridge(RF_OVERLAY_BRIDGE_V1) : nullptr;
         bridge=extra && extra->size>=sizeof(*extra) && extra->version==RF_OVERLAY_BRIDGE_V1 &&
                extra->input && extra->finish && extra->mouse ? extra : nullptr;
         api=service;
+        requestCursor=cursor;
         return true;
     }
 
@@ -82,24 +92,39 @@ public:
         return host->registerPage(&page)!=0;
     }
 
-    static bool Requested() { return token.load()!=0; }
+    static bool CanRequestCursor() { return requestCursor && sessionState.ready && !Requested(); }
+    static bool RequestCursor() {
+        if (!CanRequestCursor()) return false;
+        const auto id=requestCursor.load()(RF_OVERLAY_UI_V1);
+        if (!id) return false;
+        uint64_t empty{};
+        if (!sessionState.token.compare_exchange_strong(empty,id)) { api.load()->end(id); return false; }
+        sessionState.inPlace=true;
+        if (!sessionState.ready) { Close(); return false; }
+        return true;
+    }
+
+protected:
+    static bool InPlace() { return sessionState.inPlace && Requested(); }
+public:
+    static bool Requested() { return sessionState.token.load()!=0; }
     static bool Active() {
-        const auto id=token.load();
-        return id && api->active(id);
+        const auto id=sessionState.token.load();
+        return id && api.load()->active(id);
     }
     static void Close() {
-        if (const auto id=token.exchange(0)) api->end(id);
+        if (const auto id=sessionState.token.exchange(0)) api.load()->end(id);
     }
     static void Ready(bool available) {
-        ready=available;
+        sessionState.ready=available;
         if (!available) Close();
     }
     static int Frame(const RF_OverlayView& view,RF_OverlayPointer& out,int32_t* wheelX=nullptr) {
         if (wheelX) *wheelX=0;
-        auto id=token.load();
+        auto id=sessionState.token.load();
         if (!id) return RF_OVERLAY_CLOSED;
-        const int result=wheelX && api->size>=sizeof(RF_OverlayUI) && api->frame2D ?
-            api->frame2D(id,&view,&out,wheelX) : api->frame(id,&view,&out);
+        const int result=wheelX && api.load()->size>=sizeof(RF_OverlayUI) && api.load()->frame2D ?
+            api.load()->frame2D(id,&view,&out,wheelX) : api.load()->frame(id,&view,&out);
         return Complete(id,result);
     }
 
@@ -107,20 +132,20 @@ public:
     // The target is borrowed only for the duration of each call.
     static bool HasBridge() { return bridge!=nullptr; }
     static int Input(const RF_OverlayView& view,const RF_OverlayTarget& target) {
-        const auto id=token.load();
+        const auto id=sessionState.token.load();
         if (!id || !bridge) return RF_OVERLAY_CLOSED;
-        return Complete(id,bridge->input(id,&view,&target));
+        return Complete(id,bridge.load()->input(id,&view,&target));
     }
     static bool Finish(uint32_t openWindows,const RF_OverlayTarget& target) {
-        const auto id=token.load();
+        const auto id=sessionState.token.load();
         if (!id || !bridge) return false;
-        if (bridge->finish(id,openWindows,&target)) return true;
+        if (bridge.load()->finish(id,openWindows,&target)) return true;
         Complete(id,RF_OVERLAY_CLOSED);
         return false;
     }
     static int Mouse(const RF_OverlayMouse& event) {
-        const auto id=token.load();
-        return id && bridge ? bridge->mouse(id,&event) : RF_MOUSE_FORWARD;
+        const auto id=sessionState.token.load();
+        return id && bridge ? bridge.load()->mouse(id,&event) : RF_MOUSE_FORWARD;
     }
 };
 }

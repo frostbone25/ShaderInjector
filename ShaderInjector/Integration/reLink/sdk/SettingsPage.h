@@ -12,10 +12,26 @@ extern "C" {
 enum { RF_SETTINGS_PAGE_V1 = 1, RF_PAGE_TOGGLE = 1, RF_PAGE_DROPDOWN = 2,
        RF_PAGE_RESTART = 4, RF_PAGE_TITLE_LAST = 8,
        RF_PAGE_CHECKBOX = 16, RF_PAGE_SWITCH = 32, RF_PAGE_RADIO = 64,
-       RF_PAGE_BUTTON = 128, RF_PAGE_CONFIRM_NONDEFAULT = 256 };
+       RF_PAGE_BUTTON = 128, RF_PAGE_CONFIRM_NONDEFAULT = 256,
+       RF_PAGE_OPEN_FOLDER = 512, // Action opens Explorer itself. Presentation only.
+       RF_PAGE_KEYBOARD = 1024, RF_PAGE_CONTROLLER = 2048 };
+
+// Hotkeys are action rows. Use one device flag, no choices, count zero,
+// and a default code in initial. Zero is unbound. A keyboard code is a
+// Windows virtual key ORed with the modifiers below. Controller codes
+// combine up to two physical buttons, independent of Confirm/Back swaps.
+enum { RF_HOTKEY_READ = -1, RF_HOTKEY_PRESS = -2,
+       RF_KEY_CTRL = 256, RF_KEY_SHIFT = 512, RF_KEY_ALT = 1024,
+       RF_PAD_UP=1, RF_PAD_DOWN=2, RF_PAD_LEFT=4, RF_PAD_RIGHT=8,
+       RF_PAD_START=16, RF_PAD_SELECT=32, RF_PAD_L3=64, RF_PAD_R3=128,
+       RF_PAD_L1=256, RF_PAD_R1=512, RF_PAD_L2=1024, RF_PAD_R2=2048,
+       RF_PAD_BOTTOM=4096, RF_PAD_RIGHT_FACE=8192, RF_PAD_LEFT_FACE=16384,
+       RF_PAD_TOP=32768 };
 
 // -1 queries the displayed index. Other inputs execute the selected action.
 // Return the new displayed index or -1 on failure. Optional help is UTF-16.
+// For hotkeys, return the current code on READ, run the action on PRESS,
+// and persist any nonnegative code before returning it. Return -1 to veto.
 typedef int (*RF_PageAction)(int choice, const wchar_t* folder, wchar_t* help, uint32_t capacity);
 typedef struct RF_PageField {
     const wchar_t *id, *label, *help;
@@ -78,6 +94,15 @@ typedef struct RF_StyledSettingsPage {
     // Called synchronously during emit with a zero-initialized style.
     void (*style)(const wchar_t* path, const wchar_t* id, RF_RowStyle* out);
 } RF_StyledSettingsPage;
+
+// Optional V2 extension. Set base.base.base.size to sizeof(RF_TabbedSettingsPage).
+// The style callback may be null. A nonzero result requests tabs for a page
+// of two or more links. Link IDs route to children, labels name the tabs,
+// and optional row icons decorate them. Always support ordinary link traversal.
+typedef struct RF_TabbedSettingsPage {
+    RF_StyledSettingsPage base;
+    int (*tabs)(const wchar_t* path);
+} RF_TabbedSettingsPage;
 
 typedef int (*RF_RegisterPage)(const RF_SettingsPage* page);
 int RF_RegisterSettingsPage(const RF_SettingsPage* page);

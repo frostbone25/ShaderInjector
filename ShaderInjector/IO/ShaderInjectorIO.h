@@ -174,6 +174,10 @@ namespace ShaderInjectorIO
 	bool ReadInjectorSettings();
 	void CreateInjectorSettings();
 	bool WriteInjectorSettings();
+	bool WriteInjectorEnabled(bool enabled);
+	bool WriteInjectorMenuKey(int key);
+	bool WriteInjectorMenuPad(int buttons);
+	bool WriteInjectorToggleKey(int key);
 	bool WriteInjectorMenuMode(bool advancedMode);
 	bool WriteInjectorMenuScale(float menuScale);
 	bool WriteInjectorSelectedPreset(const std::string& selectedPreset);
