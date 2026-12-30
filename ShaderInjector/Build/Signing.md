@@ -50,8 +50,14 @@ manifest, ignoring any old DLL at the preset root. It checks the metadata
 and uses the DLL version for the filenames and the reLink manifest.
 For version 3.0.0 the two files in `x64/Release/Packages/` are
 
-- `shader-injector-3-0-0-maximum-dood-standalone.zip` for extraction beside the game executable.
-- `shader-injector-3-0-0-maximum-dood-reLink.zip` for extraction at the game root.
+- `shader-injector-3-0-0-maximum-dood-standalone.zip` with `dsound.dll` in `End/Binaries/Win64`.
+- `shader-injector-3-0-0-maximum-dood-reLink.zip` with `dsound.dll` in `End/Mods/ShaderInjector`.
+
+Both extract at the game root. The packager reads back every ZIP entry and
+compares SHA-256 hashes, allowing only that one move. It pins the finalized
+DLL in the shared `reLink.json`. The checksum, release metadata, and SDK
+license stay beside that manifest. Optional preset settings ship as
+`ShaderInjector.ini.defaults` so Vortex can keep the deployed file unchanged.
 
 Omit `-Variant` for a single preset. Set `-TargetPath` to use a different
 finalized DLL with its two sidecar files. Use `-OutputDirectory` to write
@@ -59,11 +65,12 @@ another copy without overwriting existing archives. Upload the desired
 ZIPs as release assets after verification. Packaging runs locally and
 does not publish anything or change the build.
 
-Before publishing the managed ZIP, check that a compatible reLink version
-with the `dualMode` adapter and overlay UI service is available. Extract each ZIP separately
-and compare both DLL hashes with `dsound.dll.sha256`. Check that
-`End/Mods/ShaderInjector/` in the managed layout contains the DLL and
-`reFramework.json`, and that only the standalone layout installs a DLL
-named `dsound.dll` beside the game executable. Test each installation
-separately with the same preset. Both ZIPs include the SDK license.
+Before publishing, check each extracted root with `reLinkCheck --staged`.
+Test the standalone ZIP with and without a host supporting `RF_Attach`,
+then the managed ZIP with `RF_StartDual` and the overlay UI service.
+Check that both layouts expose one settings page. Verify per-profile
+startup for the managed version and global startup for manual standalone
+installs on hosts with the standalone switch. A Vortex-deployed standalone
+DLL should stay locked. Test with the same preset in each case.
+
 Run [the cursor tests](../../Tests/reLink/Run.cmd) from an x64 Native Tools prompt.

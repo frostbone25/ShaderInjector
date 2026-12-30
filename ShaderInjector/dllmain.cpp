@@ -111,6 +111,22 @@ static bool StartInjector()
 	return true;
 }
 
+// The executable already started this copy. Attach only the settings page.
+extern "C" __declspec(dllexport) int RF_Attach(const RF_DualHost* host) noexcept
+{
+	static std::atomic_flag attached = ATOMIC_FLAG_INIT;
+	if (!RF_IsStandalone(Globals::mainModule) || !host || host->size < sizeof(*host) ||
+		host->version != RF_DUAL_V1 || !host->module || host->module == Globals::mainModule ||
+		host->archives || !host->registerPage || attached.test_and_set()) return 0;
+	try
+	{
+		if (ShaderInjectorSettings::Register(host)) return 1;
+	}
+	catch (...) {}
+	attached.clear();
+	return 0;
+}
+
 extern "C" __declspec(dllexport) int RF_StartDual(const RF_DualHost* host) noexcept
 {
 	return rf::StartDual(host, Globals::mainModule, [host] {

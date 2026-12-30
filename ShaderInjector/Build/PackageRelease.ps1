@@ -70,7 +70,7 @@ if (!$files.Count) { throw "The ShaderInjector folder is empty." }
 if (Test-Path -LiteralPath $ini -PathType Leaf) {
     $settings = Get-Item -LiteralPath $ini
     if ($settings.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked settings file: $ini" }
-    $files.Add("ShaderInjector.ini", $settings.FullName)
+    $files.Add("ShaderInjector.ini.defaults", $settings.FullName)
 }
 
 $manifest = [ordered]@{
@@ -85,35 +85,65 @@ $manifest = [ordered]@{
         phase = "preMount"
         adapter = "dualMode"
         binary = "dsound.dll"
+        standaloneSha256 = $hash.ToLowerInvariant()
     }
 } | ConvertTo-Json -Depth 3
 
+$modRoot = "End/Mods/ShaderInjector/"
+$dataRoot = "End/Binaries/Win64/"
 function Write-Package([string]$Path, [bool]$Managed) {
-    $binaryRoot = if ($Managed) { "End/Mods/ShaderInjector/" } else { "" }
-    $dataRoot = if ($Managed) { "End/Binaries/Win64/" } else { "" }
+    $binaryRoot = if ($Managed) { $modRoot } else { $dataRoot }
     $zip = [IO.Compression.ZipFile]::Open($Path, "Create")
     try {
-        foreach ($suffix in "", ".sha256", ".release.json") {
+        [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+            $zip, $dll.FullName, $binaryRoot + "dsound.dll")
+        foreach ($suffix in ".sha256", ".release.json") {
             [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
-                $zip, $dll.FullName + $suffix, $binaryRoot + "dsound.dll" + $suffix)
+                $zip, $dll.FullName + $suffix, $modRoot + "dsound.dll" + $suffix)
         }
         [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
-            $zip, (Join-Path $PSScriptRoot "..\Integration\reLink\sdk\LICENSE"), $binaryRoot + "reLink-SDK-LICENSE.txt")
+            $zip, (Join-Path $PSScriptRoot "..\Integration\reLink\sdk\LICENSE"), $modRoot + "reLink-SDK-LICENSE.txt")
         foreach ($folder in $folders) {
-            [void]$zip.CreateEntry($dataRoot + $folder)
+            $zip.CreateEntry($dataRoot + $folder).LastWriteTime = $dll.LastWriteTime
         }
         foreach ($file in $files.GetEnumerator()) {
             [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
                 $zip, $file.Value, $dataRoot + $file.Key)
         }
-        if ($Managed) {
-            $stream = $zip.CreateEntry($binaryRoot + "reFramework.json").Open()
-            try {
-                $bytes = [Text.Encoding]::UTF8.GetBytes($manifest)
-                $stream.Write($bytes, 0, $bytes.Length)
-            } finally { $stream.Dispose() }
-        }
+        $entry = $zip.CreateEntry($modRoot + "reLink.json")
+        $entry.LastWriteTime = $dll.LastWriteTime
+        $stream = $entry.Open()
+        try {
+            $bytes = [Text.Encoding]::UTF8.GetBytes($manifest)
+            $stream.Write($bytes, 0, $bytes.Length)
+        } finally { $stream.Dispose() }
     } finally { $zip.Dispose() }
+}
+
+# Read the completed archives back. Only the single DLL entry may move.
+function Get-PackageIndex([string]$Path, [string]$ExpectedDll) {
+    $zip = [IO.Compression.ZipFile]::OpenRead($Path)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $index = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+    try {
+        foreach ($entry in $zip.Entries) {
+            $key = $entry.FullName
+            if ($entry.Name -eq 'dsound.dll') {
+                if ($key -cne $ExpectedDll) { throw "Unexpected DLL at $key" }
+                $key = 'dsound.dll'
+            }
+            $stream = $entry.Open()
+            try {
+                $digest = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '')
+            } finally { $stream.Dispose() }
+            $index.Add($key, $digest)
+        }
+        if ($index['dsound.dll'] -ne $hash) { throw "Packaged DLL does not match the release." }
+        return $index
+    } finally {
+        $sha.Dispose()
+        $zip.Dispose()
+    }
 }
 
 $output = New-Item -ItemType Directory -Path $OutputDirectory -Force
@@ -131,6 +161,13 @@ $temp = Join-Path $output.FullName ([guid]::NewGuid().ToString())
 try {
     Write-Package "$temp-standalone.tmp" $false
     Write-Package "$temp-reLink.tmp" $true
+    $a = Get-PackageIndex "$temp-standalone.tmp" ($dataRoot + "dsound.dll")
+    $b = Get-PackageIndex "$temp-reLink.tmp" ($modRoot + "dsound.dll")
+    if ($a.Count -ne $b.Count) { throw "Archive entry counts differ." }
+    foreach ($key in $a.Keys) {
+        if (!$b.ContainsKey($key) -or $a[$key] -ne $b[$key]) { throw "Archive mismatch at $key" }
+    }
+    Write-Host "Verified $($a.Count) entries. Only dsound.dll changes location."
     [IO.File]::Move("$temp-standalone.tmp", $standalone)
     [IO.File]::Move("$temp-reLink.tmp", $managed)
 } finally {

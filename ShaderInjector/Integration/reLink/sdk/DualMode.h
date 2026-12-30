@@ -16,6 +16,10 @@ typedef struct RF_DualHost {
     RF_RegisterPage registerPage;
 } RF_DualHost;
 typedef int (*RF_StartDualFn)(const RF_DualHost*);
+// Optional RF_Attach export for an already running standalone proxy. The
+// borrowed host has no archive service. Register one static settings page
+// synchronously, return 1 on success, and never start a second worker.
+typedef int (*RF_AttachFn)(const RF_DualHost*);
 
 #ifdef __cplusplus
 }

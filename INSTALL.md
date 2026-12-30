@@ -62,20 +62,46 @@ You will see a ```D3DDriverByteCodeBlob``` file, **simply delete it!**
 
 # Step 2: Install the Mod
 
-Choose **one** ZIP for your preferred preset.
+Choose **one** ZIP for your preset. Extract either ZIP into the game root,
+the folder containing `End`. With Vortex, install one version and deploy it.
 
-- **Standalone** (`-standalone.zip`) works without a mod manager. Extract
-  the ZIP contents beside `ff7rebirth_.exe` in `End/Binaries/Win64` as
-  shown below.
-- **reLink** (`-reLink.zip`) requires a version of
-  [reLink](https://github.com/SkylerWallace/reLink) that supports
-  the `dualMode` adapter and overlay UI service. Extract this ZIP at the game root, the folder
-  containing `End`. It places `dsound.dll` and `reFramework.json` under
-  `End/Mods/ShaderInjector` and shader data under `End/Binaries/Win64`.
-  Skip the standalone copy instructions and continue to [Step 3](#step-3-boot-into-the-game).
-  Use **Options → Mods** to enable or disable Shader Injector, then restart.
+- **Standalone** (`-standalone.zip`) puts `dsound.dll` beside `ff7rebirth_.exe`
+  in `End/Binaries/Win64`. The game starts it independently. A compatible
+  [reLink](https://github.com/SkylerWallace/reLink) with `RF_Attach` support
+  adds the same live settings and ImGui controls described below.
+- **reLink required** (`-reLink.zip`) puts the same DLL in
+  `End/Mods/ShaderInjector`. reLink starts it using `RF_StartDual`. Only
+  this layout supports per-profile startup changes.
 
-When switching installations, [remove the previous copy first](UPDATE.md#switching-installation-methods).
+In **Options → Mods**, compatible reLink versions can also disable a
+manually installed standalone DLL for all profiles by renaming it to
+`dsound.dll.disabled`. Restart after changing startup. For a standalone
+Vortex installation, use Vortex to change startup. The switch stays locked
+in reLink.
+
+Both downloads keep `reLink.json` and the release information under
+`End/Mods/ShaderInjector`, and shader data under `End/Binaries/Win64`.
+Keep the entire folder structure. When switching installations,
+[remove the previous copy first](UPDATE.md#switching-installation-methods).
+
+### Change shader effects and the ImGui hotkey in reLink
+
+Open **Options → Mods → Shader Injector**. Changes take effect immediately
+and save to the same `ShaderInjector.ini` file used by ImGui.
+
+- **Shader Injection** turns shader replacements, including lighting changes,
+  on or off. Leave the mod enabled to keep ImGui available either way.
+- **ImGui Keyboard Shortcut** and **Injection Keyboard Shortcut** default
+  to **Insert** and **Delete**. Press a key with optional Ctrl, Shift, or
+  Alt, release it, and choose **Apply**. Escape cancels and Backspace clears.
+- **ImGui Controller Shortcut** starts unassigned. Press one or two buttons
+  together and release to review the shortcut. Tap Back to cancel or hold
+  it for one second and release to clear. The shortcut opens ImGui with
+  the controller cursor. Avoid combinations used in gameplay. The game
+  still sees button presses, and reLink can only check registered shortcuts.
+
+The shortcut rows require a reLink version with shortcut capture. On older
+versions and in standalone mode, use the keyboard controls in ImGui.
 
 ### Open ImGui with a controller
 
@@ -97,8 +123,9 @@ center both sticks first. reLink shows the controls in the lower right.
 Moving the mouse keeps controller mode active, even during a drag.
 Clicking or scrolling the mouse returns the controller to gameplay and
 leaves ImGui open. Closing the window also ends capture. To use the cursor again,
-reopen ImGui through Mods with a controller. Enter, a mouse click, and
-the normal Insert hotkey open ImGui without taking the controller.
+reopen ImGui through Mods with a controller or press the assigned controller
+shortcut. Enter, a mouse click, and the keyboard shortcut open ImGui without
+taking the controller.
 
 #### Steam Quick Tip
 If you are on steam a quick shortcut to the game directory is by right-clicking on the game, and clicking ```Manage > Browse Local Files```.
@@ -107,31 +134,10 @@ If you are on steam a quick shortcut to the game directory is by right-clicking 
 
 ### Open Game Directory
 
-Installation is simple, we will navigate to where the game is installed on your machine and drop the files into ```~steamapps/common/FINAL FANTASY VII REBIRTH/End/Binaries/Win64```. 
-
-First find your ```SteamLibrary``` or ```steamapps``` folder and you'll want to find the game ```FINAL FANTASY VII REBIRTH```. Go through ```End``` folder, and then ```Binaries```, then finally ```Win64``` and you'll land where the files eventually will need to be placed in.
-
-<p float="left">
-    <img src="GithubContent/Install/step2-a1.png" width="32%" />
-    <img src="GithubContent/Install/step2-b1.png" width="32%" />
-    <img src="GithubContent/Install/step2-c1.png" width="32%" />
-</p>
-
-![step2-d1](GithubContent/Install/step2-d1.png)
-
-**You should be landing here and see this exact layout.** This is where we will install our mod. Now from here open another window and navigate to where your mod was downloaded.
-
-<p float="left">
-    <img src="GithubContent/Install/step2-e1.png" width="49%" />
-    <img src="GithubContent/Install/step2-f1.png" width="49%" />
-</p>
-
-Open our zip file and copy or drag ```dsound.dll``` and ```ShaderInjector``` into the directory as shown.
-
-![step2-d1](GithubContent/Install/step2-g1.png)
-
-
-Once both the ```dsound.dll``` and ```ShaderInjector``` folder is in the directory and it looks like this, we can now boot into the game!
+Open the `FINAL FANTASY VII REBIRTH` folder. Extract the complete `End`
+folder here and allow it to merge with the existing `End` folder.
+Verify that there is only one Shader Injector DLL at the location
+listed above for your download.
 
 # Step 3: Boot into the Game
 
