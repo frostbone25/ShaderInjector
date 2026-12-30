@@ -59,6 +59,13 @@ DLL in the shared `reLink.json`. The checksum, release metadata, and SDK
 license stay beside that manifest. Optional preset settings ship as
 `ShaderInjector.ini.defaults` so Vortex can keep the deployed file unchanged.
 
+Both manifests request shader cache revision `1` by default. Pass
+`-ShaderCacheRevision 2` when a release needs fresh shader discovery.
+Keep the same token for compatible DLL updates. Give presets different
+tokens only if switching between them requires a rebuild. Keep the token
+stable in subsequent packages of the same preset. This is independent of
+the DLL version, hash, release filename, and installation layout.
+
 Omit `-Variant` for a single preset. Set `-TargetPath` to use a different
 finalized DLL with its two sidecar files. Use `-OutputDirectory` to write
 another copy without overwriting existing archives. Upload the desired

@@ -24,8 +24,17 @@ void TestSettings(RF_DualHost host)
 	host.registerPage = [](const RF_SettingsPage* p) { registered = p; return 1; };
 	assert(ShaderInjectorSettings::Register(&host));
 	assert(registered && registered->version == RF_SETTINGS_PAGE_V1 && registered->preferences == 1);
-	assert(registered->count == 5 && ShaderInjectorSettings::managedKeys);
+	assert(registered->count == 6 && ShaderInjectorSettings::managedKeys);
 	const auto& page = *registered;
+	const auto& rebuild = page.fields[5];
+	assert(rebuild.flags == RF_PAGE_REBUILD_SHADER_CACHE && !rebuild.action && !rebuild.choices);
+	for (uint32_t i = 0; i < 5; ++i)
+	{
+		assert(wcslen(page.fields[i].label) <= 32);
+		assert(!wcsstr(page.fields[i].label, L"ImGui"));
+		assert(!wcsstr(page.fields[i].help, L"ImGui"));
+	}
+	assert(wcsstr(page.fields[2].help, L"open or close the shader editor"));
 	const auto call = [&](int row, int code) { return page.fields[row].action(code, nullptr, nullptr, 0); };
 	assert(page.fields[2].flags == RF_PAGE_KEYBOARD && call(2, RF_HOTKEY_READ) == VK_INSERT);
 	assert(page.fields[3].flags == RF_PAGE_CONTROLLER && call(3, RF_HOTKEY_READ) == 0);
@@ -72,6 +81,9 @@ void TestSettings(RF_DualHost host)
 	assert(Globals::gShowShaderInjectorGUI && rf::ImGuiOverlay::Active());
 	rf::ImGuiOverlay::Ready(false);
 	assert(call(3, 0) == 0 && !Globals::padOpenShaderInjectorGUI);
+	host.registerPage = [](const RF_SettingsPage* p) { registered = p; return int(p->count <= 5); };
+	assert(ShaderInjectorSettings::Register(&host));
+	assert(registered->count == 5 && ShaderInjectorSettings::managedKeys);
 	host.registerPage = [](const RF_SettingsPage* p) { registered = p; return int(p->count <= 2); };
 	ShaderInjectorSettings::Register(&host);
 	assert(registered->count == 2 && !ShaderInjectorSettings::managedKeys);

@@ -35,7 +35,20 @@ Anyway Let's start!
 
 # Step 1: Delete Game Shader Cache
 
-**This step is a very important pre-requisite before installing the mod.** In order for the injector to work it needs to intercept the creation of game shaders to collect them so that they can be replaced later. It's simple enough to do...
+**Using reLink with shader cache revision support?** Skip the manual deletion
+and install either ZIP. On the next normal launch, reLink requests a rebuild
+for the first installation or a changed shader revision. It leaves an
+already missing cache alone. Wait for the game to finish shader preparation.
+
+For troubleshooting, open **Options → Mods → Shader Injector → Rebuild Shader
+Cache on Next Launch** and choose **Schedule**. Close the game and start it
+again with reLink. The game rebuilds its shared cache during startup, which
+may take longer than usual. This action is optional and requires a compatible
+version of reLink.
+
+Without reLink, with older builds, or if reLink reports a deferred reset,
+follow the manual instructions below with the game closed. Shader Injector
+needs to observe shader creation to discover replacements.
 
 Shader Cache for Final Fantasy 7 Rebirth is stored in this path...
 
@@ -68,7 +81,7 @@ the folder containing `End`. With Vortex, install one version and deploy it.
 - **Standalone** (`-standalone.zip`) puts `dsound.dll` beside `ff7rebirth_.exe`
   in `End/Binaries/Win64`. The game starts it independently. A compatible
   [reLink](https://github.com/SkylerWallace/reLink) with `RF_Attach` support
-  adds the same live settings and ImGui controls described below.
+  adds the same live settings and shader editor controls described below.
 - **reLink required** (`-reLink.zip`) puts the same DLL in
   `End/Mods/ShaderInjector`. reLink starts it using `RF_StartDual`. Only
   this layout supports per-profile startup changes.
@@ -84,28 +97,28 @@ Both downloads keep `reLink.json` and the release information under
 Keep the entire folder structure. When switching installations,
 [remove the previous copy first](UPDATE.md#switching-installation-methods).
 
-### Change shader effects and the ImGui hotkey in reLink
+### Change shader effects and editor shortcuts in reLink
 
 Open **Options → Mods → Shader Injector**. Changes take effect immediately
-and save to the same `ShaderInjector.ini` file used by ImGui.
+and save to the same `ShaderInjector.ini` file used by the shader editor.
 
 - **Shader Injection** turns shader replacements, including lighting changes,
-  on or off. Leave the mod enabled to keep ImGui available either way.
-- **ImGui Keyboard Shortcut** and **Injection Keyboard Shortcut** default
+  on or off. Leave the mod enabled to keep the shader editor available either way.
+- **Editor Keyboard Shortcut** and **Injection Keyboard Shortcut** default
   to **Insert** and **Delete**. Press a key with optional Ctrl, Shift, or
   Alt, release it, and choose **Apply**. Escape cancels and Backspace clears.
-- **ImGui Controller Shortcut** starts unassigned. Press one or two buttons
+- **Editor Controller Shortcut** starts unassigned. Press one or two buttons
   together and release to review the shortcut. Tap Back to cancel or hold
-  it for one second and release to clear. The shortcut opens ImGui with
+  it for one second and release to clear. The shortcut opens the editor with
   the controller cursor. Avoid combinations used in gameplay. The game
   still sees button presses, and reLink can only check registered shortcuts.
 
 The shortcut rows require a reLink version with shortcut capture. On older
-versions and in standalone mode, use the keyboard controls in ImGui.
+versions and in standalone mode, use the keyboard controls in the shader editor.
 
-### Open ImGui with a controller
+### Open the shader editor with a controller
 
-Use **Options → Mods → Shader Injector → Open Shader Injector ImGui**.
+Use **Options → Mods → Shader Injector → Open Shader Editor**.
 In free roam, hold Pause to open Mods. Activate the button with a
 controller to leave Mods and start the cursor. Release Confirm and
 center both sticks first. reLink shows the controls in the lower right.
@@ -118,13 +131,13 @@ center both sticks first. reLink shows the controls in the lower right.
 | Tilt right stick | Scroll vertically or horizontally |
 | Press right stick (R3) | Middle-click |
 | X / Square | Right-click |
-| B / Circle | Release the cursor and keep ImGui open |
+| B / Circle | Release the cursor and keep the shader editor open |
 
 Moving the mouse keeps controller mode active, even during a drag.
 Clicking or scrolling the mouse returns the controller to gameplay and
-leaves ImGui open. Closing the window also ends capture. To use the cursor again,
-reopen ImGui through Mods with a controller or press the assigned controller
-shortcut. Enter, a mouse click, and the keyboard shortcut open ImGui without
+leaves the shader editor open. Closing the window also ends capture. To use the cursor again,
+reopen the editor through Mods with a controller or press the assigned controller
+shortcut. Enter, a mouse click, and the keyboard shortcut open the editor without
 taking the controller.
 
 #### Steam Quick Tip

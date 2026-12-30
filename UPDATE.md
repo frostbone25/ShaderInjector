@@ -2,6 +2,15 @@
 
 For existing users who already have the mod installed and want to learn how to update...
 
+## Shader cache with reLink
+
+Both layouts include the same cache revision. Compatible reLink builds
+keep the cache on ordinary updates and rebuild it when the author changes
+that revision. If you remove Shader Injector, leave reLink installed for
+one normal launch so it can process the removal. Remove the DLL and its
+manifest together using the same installer. If you also remove reLink,
+use the [manual cache instructions](INSTALL.md#step-1-delete-game-shader-cache).
+
 ## Switching installation methods
 
 Close the game and back up your settings. Extract one complete ZIP at

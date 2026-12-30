@@ -66,30 +66,39 @@ namespace ShaderInjectorSettings
 		if (!Editor::Attach(host) || !host->registerPage) return false;
 		static const wchar_t* const choices[] = {L"Off", L"On"};
 		static const RF_PageField fields[] = {
-			{L"injection", L"Shader Injection", L"Apply shader replacements and lighting changes. Turn off to see the original rendering while keeping ImGui available.",
+			{L"injection", L"Shader Injection", L"Apply shader replacements and lighting changes. Turn off to see the original rendering while keeping the shader editor available.",
 			 RF_PAGE_TOGGLE | RF_PAGE_SWITCH, choices, 2, 1},
-			Editor::Button(L"overlay", L"Open Shader Injector ImGui", L"Open the editor with a controller or mouse."),
-			{L"openMenuKey", L"ImGui Keyboard Shortcut", L"Open or close ImGui with a key and optional modifiers.",
+			Editor::Button(L"overlay", L"Open Shader Editor", L"Open the editor with a controller or mouse."),
+			{L"openMenuKey", L"Editor Keyboard Shortcut", L"Choose a key to open or close the shader editor. You can also hold Ctrl, Shift, or Alt.",
 			 RF_PAGE_KEYBOARD, nullptr, 0, VK_INSERT,
 			 Shortcut<Globals::keyOpenShaderInjectorGUI, ShaderInjectorIO::WriteInjectorMenuKey, ToggleMenu>},
-			{L"openMenuPad", L"ImGui Controller Shortcut", L"Open ImGui with the controller cursor. Choose one or two buttons that do not interfere with gameplay.",
+			{L"openMenuPad", L"Editor Controller Shortcut", L"Choose one or two buttons to open the shader editor with the controller cursor.",
 			 RF_PAGE_CONTROLLER, nullptr, 0, 0,
 			 Shortcut<Globals::padOpenShaderInjectorGUI, ShaderInjectorIO::WriteInjectorMenuPad, OpenWithController>},
-			{L"toggleKey", L"Injection Keyboard Shortcut", L"Turn shader injection on or off without closing ImGui.",
+			{L"toggleKey", L"Injection Keyboard Shortcut", L"Choose a key to turn shader injection on or off during gameplay. Close the shader editor first.",
 			 RF_PAGE_KEYBOARD, nullptr, 0, VK_DELETE,
-			 Shortcut<Globals::keyToggleShaderInjector, ShaderInjectorIO::WriteInjectorToggleKey, ToggleInjection>}
+			 Shortcut<Globals::keyToggleShaderInjector, ShaderInjectorIO::WriteInjectorToggleKey, ToggleInjection>},
+			{L"rebuildCache", nullptr, nullptr, RF_PAGE_REBUILD_SHADER_CACHE}
 		};
 		static const RF_SettingsPage page{
 			sizeof(RF_SettingsPage), RF_SETTINGS_PAGE_V1, L"shaderinjector", L"Shader Injector",
-			L"Toggle shader injection, edit shortcuts, or open ImGui.", L"frostbone25",
-			L"" SHADER_INJECTOR_VERSION_STRING, L"graphics", fields, 1, 5, Read, Save};
+			L"Toggle shader injection, edit shortcuts, or open the shader editor.", L"frostbone25",
+			L"" SHADER_INJECTOR_VERSION_STRING, L"graphics", fields, 1, 6, Read, Save};
 		managedKeys = host->registerPage(&page) != 0;
+		if (managedKeys) return true;
+
+		static const auto shortcuts = [] {
+			auto copy = page;
+			copy.count = 5;
+			return copy;
+		}();
+		managedKeys = host->registerPage(&shortcuts) != 0;
 		if (managedKeys) return true;
 
 		static const auto basic = [] {
 			auto copy = page;
 			copy.count = 2;
-			copy.description = L"Toggle shader injection or open ImGui.";
+			copy.description = L"Toggle shader injection or open the shader editor.";
 			return copy;
 		}();
 		if (host->registerPage(&basic)) return true;

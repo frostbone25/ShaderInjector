@@ -14,7 +14,10 @@ enum { RF_SETTINGS_PAGE_V1 = 1, RF_PAGE_TOGGLE = 1, RF_PAGE_DROPDOWN = 2,
        RF_PAGE_CHECKBOX = 16, RF_PAGE_SWITCH = 32, RF_PAGE_RADIO = 64,
        RF_PAGE_BUTTON = 128, RF_PAGE_CONFIRM_NONDEFAULT = 256,
        RF_PAGE_OPEN_FOLDER = 512, // Action opens Explorer itself. Presentation only.
-       RF_PAGE_KEYBOARD = 1024, RF_PAGE_CONTROLLER = 2048 };
+       RF_PAGE_KEYBOARD = 1024, RF_PAGE_CONTROLLER = 2048,
+       // Host-confirmed action for a page matching an active shaderCache owner.
+       // Supply only id and this flag. Older hosts can retry without this row.
+       RF_PAGE_REBUILD_SHADER_CACHE = 4096 };
 
 // Hotkeys are action rows. Use one device flag, no choices, count zero,
 // and a default code in initial. Zero is unbound. A keyboard code is a

@@ -9,7 +9,11 @@ param(
     [string]$OutputDirectory,
 
     [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]*$')]
-    [string]$Variant
+    [string]$Variant,
+
+    # Independent of product version. Keep this stable across compatible builds.
+    [ValidatePattern('\A[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}\z')]
+    [string]$ShaderCacheRevision = "1"
 )
 
 $ErrorActionPreference = "Stop"
@@ -80,6 +84,7 @@ $manifest = [ordered]@{
     name = "Shader Injector"
     version = $version.ToString()
     description = "Loads shader replacements at startup."
+    shaderCache = [ordered]@{ revision = $ShaderCacheRevision }
     management = [ordered]@{
         type = "native"
         phase = "preMount"
