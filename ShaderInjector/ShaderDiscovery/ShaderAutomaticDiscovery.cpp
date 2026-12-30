@@ -92,7 +92,9 @@ namespace ShaderAutomaticDiscovery
 		std::unordered_set<ShaderIdentityKey, ShaderIdentityKeyHasher> gPendingTargetHashes;
 		std::unordered_set<std::string> gPendingSingleTargetModifiedShaderIDs;
 		std::condition_variable gTargetCreationCondition;
-		std::thread gTargetCreationWorker;
+		// Like the compile and patch workers, keep the handles alive until explicit Shutdown.
+		// Process detach can skip Release. Destroying a joinable thread there calls terminate.
+		std::thread& gTargetCreationWorker = *new std::thread();
 		bool gTargetCreationWorkerRunning = false;
 		bool gTargetCreationStopRequested = false;
 		size_t gActiveTargetCreations = 0;
@@ -111,7 +113,7 @@ namespace ShaderAutomaticDiscovery
 		constexpr uint64_t progressLogCompletedStep = 25;
 		constexpr uint64_t progressLogQueuedStep = 100;
 		std::condition_variable gAnalysisCondition;
-		std::vector<std::thread> gAnalysisWorkers;
+		std::vector<std::thread>& gAnalysisWorkers = *new std::vector<std::thread>();
 		bool gAnalysisWorkerRunning = false;
 		size_t gRunningAnalysisWorkerCount = 0;
 		bool gAnalysisStopRequested = false;
