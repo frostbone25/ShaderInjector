@@ -3,7 +3,6 @@
 #include "ShaderConfiguration/ShaderConfigurationInternal.h"
 
 #include <algorithm>
-#include <cctype>
 #include <iterator>
 #include <map>
 #include <mutex>
@@ -65,20 +64,6 @@ namespace DatabaseShaderConfigurations
 			ShaderConfiguration::NormalizeEnumSelections(document);
 		}
 
-		void LoadPresetCatalog()
-		{
-			gPresets.clear();
-			std::vector<std::string> presetPaths;
-			ShaderInjectorIO::CollectFilesByExtension(ShaderInjectorIO::GetShaderConfigurationPresetsDirectory(), ShaderInjectorIO::extensionJSON, presetPaths, false, true);
-			std::sort(presetPaths.begin(), presetPaths.end());
-			for (const std::string& path : presetPaths)
-			{
-				ShaderConfiguration::PresetDisk preset;
-				if (ShaderConfiguration::LoadPresetJson(path, preset))
-					gPresets.push_back(std::move(preset));
-			}
-		}
-
 		ShaderConfiguration::PresetDisk* FindPreset(const std::string& presetID)
 		{
 			for (ShaderConfiguration::PresetDisk& preset : gPresets)
@@ -89,25 +74,10 @@ namespace DatabaseShaderConfigurations
 			return nullptr;
 		}
 
-		std::string CreatePresetID(const std::string& name)
+		//SelectedPreset stores names, so two presets with one name could not be told apart on the next launch.
+		bool PresetNameIsTaken(const std::string& name, const std::string& ignoredPresetID)
 		{
-			std::string baseID;
-			for (const unsigned char character : name)
-			{
-				if (std::isalnum(character))
-					baseID.push_back(static_cast<char>(std::tolower(character)));
-				else if (!baseID.empty() && baseID.back() != '_')
-					baseID.push_back('_');
-			}
-			while (!baseID.empty() && baseID.back() == '_')
-				baseID.pop_back();
-			if (baseID.empty())
-				baseID = "preset";
-			std::string presetID = baseID;
-			unsigned int suffix = 2;
-			while (FindPreset(presetID))
-				presetID = baseID + "_" + std::to_string(suffix++);
-			return presetID;
+			return std::any_of(gPresets.begin(), gPresets.end(), [&name, &ignoredPresetID](const ShaderConfiguration::PresetDisk& preset) { return preset.id != ignoredPresetID && preset.name == name; });
 		}
 
 		//the catalog's injector default, falling back to the built-in Default preset and then the first preset.
@@ -356,7 +326,7 @@ namespace DatabaseShaderConfigurations
 
 		if (loadedSavedDocument)
 		{
-			LoadPresetCatalog();
+			gPresets = ShaderConfiguration::LoadPresetDirectory(ShaderInjectorIO::GetShaderConfigurationPresetsDirectory());
 			if (std::none_of(gDocument.categories.begin(), gDocument.categories.end(), [](const ShaderConfiguration::ShaderConfigurationCategory& category) { return category.name == "Uncategorized"; }))
 				gDocument.categories.insert(gDocument.categories.begin(), {"Uncategorized"});
 
@@ -608,11 +578,17 @@ namespace DatabaseShaderConfigurations
 			outError = "Preset name cannot be empty.";
 			return false;
 		}
+		const std::string cleanName = StringHelper::TrimWhitespace(name);
 		std::lock_guard<std::recursive_mutex> configurationLock(gConfigurationMutex);
+		if (PresetNameIsTaken(cleanName, {}))
+		{
+			outError = "Another preset already uses this name.";
+			return false;
+		}
 		ShaderConfiguration::DocumentDisk previousDocument = gDocument;
-		const std::string presetID = CreatePresetID(name);
+		const std::string presetID = ShaderConfiguration::CreatePresetID(cleanName, gPresets, ShaderInjectorIO::GetShaderConfigurationPresetsDirectory());
 		gDocument.presetID = presetID;
-		ShaderConfiguration::PresetDisk preset = MakePreset(gDocument, StringHelper::TrimWhitespace(name));
+		ShaderConfiguration::PresetDisk preset = MakePreset(gDocument, cleanName);
 		if (!ShaderConfiguration::WritePresetAtomically(PresetPath(presetID), preset, outError))
 		{
 			gDocument = std::move(previousDocument);
@@ -641,6 +617,11 @@ namespace DatabaseShaderConfigurations
 		}
 		ShaderConfiguration::PresetDisk renamed = *preset;
 		renamed.name = StringHelper::TrimWhitespace(newName);
+		if (PresetNameIsTaken(renamed.name, presetID))
+		{
+			outError = "Another preset already uses this name.";
+			return false;
+		}
 		if (!ShaderConfiguration::WritePresetAtomically(PresetPath(presetID), renamed, outError))
 		{
 			return false;

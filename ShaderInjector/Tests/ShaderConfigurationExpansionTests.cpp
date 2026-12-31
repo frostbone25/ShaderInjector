@@ -358,6 +358,73 @@ namespace
 
 namespace
 {
+	void WriteTestPreset(const std::string& directory, const std::string& fileName, const std::string& id, const std::string& name)
+	{
+		ShaderConfiguration::PresetDisk preset{};
+		preset.id = id;
+		preset.name = name;
+		ShaderConfiguration::WritePresetJson(ShaderInjectorIO::JoinPath(directory, fileName), preset);
+	}
+
+	const ShaderConfiguration::PresetDisk* FindPresetByName(const std::vector<ShaderConfiguration::PresetDisk>& presets, const std::string& name)
+	{
+		const auto preset = std::find_if(presets.begin(), presets.end(), [&name](const ShaderConfiguration::PresetDisk& candidate) { return candidate.name == name; });
+		return preset != presets.end() ? &*preset : nullptr;
+	}
+
+	//saving a preset must always go back to the file it was loaded from, whatever ID that file holds.
+	void CheckPresetFileIdentity(ExpansionChecks& checks, const std::string& testDirectory)
+	{
+		const std::string directory = ShaderInjectorIO::JoinPath(testDirectory, "PresetIdentity");
+		ShaderInjectorIO::DirectoryCreate(directory);
+		WriteTestPreset(directory, "renamed_file.json", "old_id", "Renamed");
+		WriteTestPreset(directory, "crossed_a.json", "crossed_b", "Crossed A");
+		WriteTestPreset(directory, "crossed_b.json", "crossed_a", "Crossed B");
+		WriteTestPreset(directory, "Cased.json", "cased", "Cased");
+		WriteTestPreset(directory, "original.json", "original", "Original");
+		WriteTestPreset(directory, "original - Copy.json", "original", "Original Copy");
+		ShaderInjectorIO::WriteTextFile(ShaderInjectorIO::JoinPath(directory, "unrelated.json"), "{}");
+
+		std::vector<ShaderConfiguration::PresetDisk> presets = ShaderConfiguration::LoadPresetDirectory(directory);
+		checks.Check(presets.size() == 6, "every preset file loads once and unrelated JSON is skipped");
+		const auto hasID = [&presets](const std::string& name, const std::string& expectedID)
+		{
+			const ShaderConfiguration::PresetDisk* preset = FindPresetByName(presets, name);
+			return preset && preset->id == expectedID;
+		};
+		checks.Check(hasID("Renamed", "renamed_file"), "a renamed preset file takes its ID from the file name");
+		checks.Check(hasID("Crossed A", "crossed_a") && hasID("Crossed B", "crossed_b"), "presets holding each other's ID stay with their own files");
+		checks.Check(hasID("Cased", "cased"), "a file name that differs only in case keeps the stored ID");
+		checks.Check(hasID("Original", "original") && hasID("Original Copy", "original_copy"), "a copied file with an unusable name receives its own ID");
+
+		for (const ShaderConfiguration::PresetDisk& preset : presets)
+		{
+			std::string error;
+			checks.Check(ShaderConfiguration::WritePresetAtomically(ShaderInjectorIO::JoinPath(directory, ShaderConfiguration::GetPresetFileName(preset.id)), preset, error), "save loaded preset " + preset.name);
+		}
+
+		std::vector<std::string> presetFiles;
+		ShaderInjectorIO::CollectFilesByExtension(directory, ShaderInjectorIO::extensionJSON, presetFiles, false, false);
+		checks.Check(presetFiles.size() == 7, "saving every preset creates no extra files");
+		presets = ShaderConfiguration::LoadPresetDirectory(directory);
+		checks.Check(presets.size() == 6 && hasID("Renamed", "renamed_file") && hasID("Crossed A", "crossed_a") && hasID("Original Copy", "original_copy"), "presets keep their IDs after saving and loading again");
+		checks.Check(ShaderConfiguration::CreatePresetID("Unrelated", presets, directory) == "unrelated_2", "a new preset never takes over an existing file");
+	}
+
+	void CheckPresetNamesAreUnique(ExpansionChecks& checks)
+	{
+		std::string error;
+		const std::vector<ShaderConfiguration::PresetDisk> presets = DatabaseShaderConfigurations::GetPresets();
+		checks.Check(presets.size() >= 2, "find two presets for the name checks");
+		if (presets.size() < 2)
+			return;
+
+		checks.Check(!DatabaseShaderConfigurations::RenamePreset(presets[0].id, " " + presets[1].name + " ", error) && !error.empty(), "renaming to another preset's name is refused");
+		checks.Check(!DatabaseShaderConfigurations::CreatePreset(presets[0].name, error) && !error.empty(), "creating a preset with a used name is refused");
+		checks.Check(DatabaseShaderConfigurations::GetPresets().size() == presets.size() && DatabaseShaderConfigurations::GetPresets()[0].name == presets[0].name, "refused names leave the presets unchanged");
+		checks.Check(DatabaseShaderConfigurations::RenamePreset(presets[0].id, presets[0].name, error), "a preset can keep its own name");
+	}
+
 	void CheckCategoryPersistenceFailures(ExpansionChecks& checks, const std::string& testDirectory)
 	{
 		std::string error;
@@ -399,6 +466,8 @@ bool RunShaderConfigurationExpansionTests(const std::string& testDirectory)
 	CheckCategorySource(checks);
 	CheckRenderPassOverlay(checks);
 	CheckPresetsAndCategories(checks, testDirectory);
+	CheckPresetFileIdentity(checks, testDirectory);
+	CheckPresetNamesAreUnique(checks);
 	CheckCategoryPersistenceFailures(checks, testDirectory);
 	return checks.failureCount == 0;
 }

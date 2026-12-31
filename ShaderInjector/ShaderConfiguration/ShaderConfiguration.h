@@ -19,6 +19,8 @@ namespace ShaderConfiguration
 	bool LoadPresetJson(const std::string& path, PresetDisk& outPreset);
 	bool WriteCatalogAndPreset(const std::string& catalogPath, const std::string& presetPath, const DocumentDisk& document, const PresetDisk& preset, std::string& outError);
 	std::string GetPresetFileName(const std::string& presetID);
+	std::string CreatePresetID(const std::string& name, const std::vector<PresetDisk>& presets, const std::string& presetsDirectory);
+	std::vector<PresetDisk> LoadPresetDirectory(const std::string& presetsDirectory);
 
 	bool ParseShaderSource(
 		const std::string& relativeSourcePath,

@@ -124,7 +124,7 @@
     "vertexShaderSourceFile": "",
     "fragmentShaderSourceFile": "MipChainDownsampleCS.hlsl",
     "vertexShaderCompiledBlobFile": "",
-    "fragmentShaderCompiledBlobFile": "17987044048715071_244_fragment.blob",
+    "fragmentShaderCompiledBlobFile": "17987079286313824_160_fragment.blob",
     "vertexShaderProfile": "vs_6_6",
     "fragmentShaderProfile": "cs_6_6",
     "vertexShaderEntryPoint": "main",

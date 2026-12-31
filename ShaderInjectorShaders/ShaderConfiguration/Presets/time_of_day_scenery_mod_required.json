@@ -1,5 +1,5 @@
 {
-    "id": "maximum_dood_quality_new",
+    "id": "time_of_day_scenery_mod_required",
     "name": "Time Of Day (SCENERY MOD REQUIRED)",
     "description": "(EXPERIMENTAL) A derivative of maximum-dood preset with dynamic sky and time of day toggles enabled to support scenery. With scenery you can move the sun around directly with the mod, or use the TOD preview feature which will move the sun gradually over time and lighting across all shaders will be recalculated accordingly.",
     "values": {

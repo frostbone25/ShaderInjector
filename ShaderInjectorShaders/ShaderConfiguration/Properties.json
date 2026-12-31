@@ -10,7 +10,7 @@
         },
         {
             "name": "Lighting | Screen Space Global Illumination | 1. Main",
-            "description": "bounce light from things that are on screen (a red wall giving the floor next to it a red tint for example)\nyou can turn the whole effect on or off here, the numbered categories below are for refining it\n\nPERFORMANCE IMPACT: High"
+            "description": "bounce light from things that are on screen (a red wall giving the floor next to it a red tint for example)\nyou can turn the whole effect on or off here, the numbered categories below are for refining it\n\nPERFORMANCE IMPACT: High\n\nNOTE: If you're seeing a lot of ghosting/trails with the SSGI and are not happy with it, then disable this full resolution temporal pass which will reduce ghosting. BEWARE that this will bring back instability/shimmering within the SSGI pass. There is a reason this exists as a last ditch effort to stabilize the filtered results of the SSGI, so pick your poison."
         },
         {
             "name": "Post Processing | Bloom",
