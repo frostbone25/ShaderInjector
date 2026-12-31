@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -12,6 +13,7 @@ namespace RenderPassRuntime
 	struct ShaderPatchBinding
 	{
 		ID3D12Device* device = nullptr;
+		uint64_t adapterLuid = 0;
 		ID3D12PipelineState* pipelineState = nullptr;
 		ID3D12RootSignature* rootSignature = nullptr;
 		UINT appendedTableIndex = 0;

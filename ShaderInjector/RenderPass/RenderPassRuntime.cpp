@@ -2755,7 +2755,7 @@ namespace RenderPassRuntime
 		shaderResourceViews.resize(binding.textures.size());
 		for (size_t textureIndex = 0; textureIndex < binding.textures.size(); ++textureIndex)
 		{
-			if (!ShaderResourceRuntime::FindTextureShaderResourceView(binding.device, binding.textures[textureIndex], shaderResourceViews[textureIndex]))
+			if (!ShaderResourceRuntime::FindTextureShaderResourceView(binding.adapterLuid, binding.textures[textureIndex], shaderResourceViews[textureIndex]))
 			{
 				reportSkipped("texture " + binding.textures[textureIndex] + " is not loaded");
 				return;

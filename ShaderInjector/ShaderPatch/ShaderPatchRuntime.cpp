@@ -359,6 +359,9 @@ namespace ShaderPatchRuntime
 			}
 
 			binding->device = device.Get();
+			const LUID adapterLuid = device->GetAdapterLuid();
+			binding->adapterLuid = (static_cast<uint64_t>(static_cast<uint32_t>(adapterLuid.HighPart)) << 32) |
+								   static_cast<uint64_t>(adapterLuid.LowPart);
 			return binding;
 		}
 

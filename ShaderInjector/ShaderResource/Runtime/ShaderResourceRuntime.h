@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -33,7 +34,7 @@ namespace ShaderResourceRuntime
 	//rescan the imported DDS folder and replace changed textures, add new ones and drop removed ones.
 	void ReloadTextures();
 	//the CPU-only SRV of a texture loaded by LoadTextures; false when the texture is not loaded.
-	bool FindTextureShaderResourceView(ID3D12Device* device, const std::string& resourceId, D3D12_CPU_DESCRIPTOR_HANDLE& outShaderResourceView);
+	bool FindTextureShaderResourceView(uint64_t adapterLuid, const std::string& resourceId, D3D12_CPU_DESCRIPTOR_HANDLE& outShaderResourceView);
 	void RestoreResources(ID3D12GraphicsCommandList* commandList);
 	//flush before another subsystem changes descriptor heaps, even while a graph batch is active.
 	void RestoreResourcesImmediately(ID3D12GraphicsCommandList* commandList);
