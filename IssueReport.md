@@ -1,8 +1,12 @@
 # How to report an issue
 
-This is a document to help give you an idea on how to provide a good issue report if you want to increase the chances of your issue getting resolved successfuly. **The first most important and obvious thing is, the more information you provide the better.**
+This is a document to help give you an idea on how to provide a good issue report if you want to increase the chances of your issue getting resolved successfuly. 
+
+**The first most important and obvious thing is, the more information you provide the better.**
 
 **[Make issue reports here on Github, as it allows you to attach the necessary files and any other necessary information *(i.e. screenshots)*.](https://github.com/frostbone25/ShaderInjector/issues)**
+
+**If you'd rather not use Github, you can use Nexus but you are REQUIRED** *(because nexus does not allow attachments to bug reports)* to use [Pastebin](https://pastebin.com/) to paste the **full contents** of your logs into it.
 
 # ShaderInjector Logs
 
@@ -14,7 +18,11 @@ First important thing to cover is that Shader Injector writes to it's own log fi
     <img src="GithubContent/IssueReport/dir-3.png" width="32%" />
 </p>
 
-Be sure to also provide the ShaderInjectorPrevious.log if it is there as well.
+Be sure to also provide the ```ShaderInjectorPrevious.log``` which usually is there along with the primary log file if it does exist.
+
+When you make an issue report, I strongly advise attaching both to your issue report. **DO NOT CROP IT OUT OR SEND A SMALL SECTION OF IT!** Full context of the logs is absolutely necessary for understanding the cause of issues and cropping it reduces the effectiveness of finding and tracking down the issue.
+
+If for whatever reason you are unable to attach log files, you can also paste the full contents of those log files into [pastebin](https://pastebin.com/) and share the link in your issue report.
 
 ## Issue Report
 
