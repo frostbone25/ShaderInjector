@@ -7,6 +7,7 @@
 #include "../HookD3D12.h"
 #include "../CommandListPipelineState.h"
 #include "../ScopedSwapChainCompatibilityCall.h"
+#include "../SwapChainVTableBindings.h"
 
 namespace HookD3D12
 {
@@ -39,10 +40,7 @@ namespace HookD3D12
 	extern bool gLoggedOverlayInitialized;
 	extern bool gLoggedOverlayPipelineActivityDelay;
 	extern UINT64 gOverlaySubmissionCount;
-	extern FunctionPresentD3D12 gRTSSOriginalPresent;
-	extern FunctionPresent1D3D12 gRTSSOriginalPresent1;
-	extern FunctionResizeBuffersD3D12 gRTSSOriginalResizeBuffers;
-	extern std::mutex gRTSSCompatibilityMutex;
+	extern SwapChainVTableBindings& gSwapChainVTableBindings;
 	extern std::atomic<bool> gRuntimeReady;
 	//false from the present that pauses descriptor tracking until the one that has finished resuming it.
 	//a list recorded in between would get modified shaders whose passes cannot clone their tables yet.

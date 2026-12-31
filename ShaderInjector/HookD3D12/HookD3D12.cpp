@@ -183,14 +183,7 @@ namespace HookD3D12
 	//detour. In that load order, subsequent Presents can bypass our hook entirely.
 	//a private vtable for the game's swap chain lets us wrap RTSS's current targets
 	//without removing RTSS from the call chain.
-	static constexpr size_t gSwapChain3VTableEntryCount = 40;
-	static IDXGISwapChain3* gRTSSCompatibilitySwapChain = nullptr;
-	static void** gRTSSOriginalSwapChainVTable = nullptr;
-	static void** gRTSSCompatibilitySwapChainVTable = nullptr;
-	FunctionPresentD3D12 gRTSSOriginalPresent = nullptr;
-	FunctionPresent1D3D12 gRTSSOriginalPresent1 = nullptr;
-	FunctionResizeBuffersD3D12 gRTSSOriginalResizeBuffers = nullptr;
-	std::mutex gRTSSCompatibilityMutex;
+	SwapChainVTableBindings& gSwapChainVTableBindings = *new SwapChainVTableBindings();
 	thread_local bool gInsideSwapChainCompatibilityCall = false;
 	std::atomic<bool> gRuntimeReady = false;
 	std::atomic<bool> gDescriptorTrackingResumed = true;
@@ -3854,82 +3847,44 @@ namespace HookD3D12
 		return GetModuleHandleW(L"RTSSHooks.dll");
 	}
 
-	static void RestoreRTSSSwapChainCompatibilityLocked()
-	{
-		if (gRTSSCompatibilitySwapChain && gRTSSCompatibilitySwapChainVTable)
-		{
-			void** currentVTable = *reinterpret_cast<void***>(gRTSSCompatibilitySwapChain);
-
-			//another overlay may have replaced our table after installation. only
-			//restore the pointer when this object still owns the active table.
-			if (currentVTable == gRTSSCompatibilitySwapChainVTable)
-			{
-				InterlockedExchangePointer(reinterpret_cast<PVOID volatile*>(gRTSSCompatibilitySwapChain), gRTSSOriginalSwapChainVTable);
-			}
-		}
-
-		if (gRTSSCompatibilitySwapChain)
-			gRTSSCompatibilitySwapChain->Release();
-
-		delete[] gRTSSCompatibilitySwapChainVTable;
-		gRTSSCompatibilitySwapChain = nullptr;
-		gRTSSOriginalSwapChainVTable = nullptr;
-		gRTSSCompatibilitySwapChainVTable = nullptr;
-		gRTSSOriginalPresent = nullptr;
-		gRTSSOriginalPresent1 = nullptr;
-		gRTSSOriginalResizeBuffers = nullptr;
-	}
-
 	bool InstallSwapChainCompatibility(IDXGISwapChain3* swapChain, const char* compatibilitySource)
 	{
 		if (!swapChain)
 			return false;
-
-		std::lock_guard<std::mutex> lock(gRTSSCompatibilityMutex);
-		void** currentVTable = *reinterpret_cast<void***>(swapChain);
-
-		if (swapChain == gRTSSCompatibilitySwapChain && currentVTable == gRTSSCompatibilitySwapChainVTable)
-			return true;
-
-		RestoreRTSSSwapChainCompatibilityLocked();
-		currentVTable = *reinterpret_cast<void***>(swapChain);
-
-		void** compatibilityVTable = new void*[gSwapChain3VTableEntryCount];
-
-		std::memcpy(compatibilityVTable, currentVTable, gSwapChain3VTableEntryCount * sizeof(void*));
-
-		FunctionPresentD3D12 currentPresent = reinterpret_cast<FunctionPresentD3D12>(currentVTable[VTableIndex::indexPresent]);
-		FunctionPresent1D3D12 currentPresent1 = reinterpret_cast<FunctionPresent1D3D12>(currentVTable[VTableIndex::indexPresent1]);
-		FunctionResizeBuffersD3D12 currentResizeBuffers = reinterpret_cast<FunctionResizeBuffersD3D12>(currentVTable[VTableIndex::indexResizeBuffers]);
-
-		compatibilityVTable[VTableIndex::indexPresent] = reinterpret_cast<void*>(&Hook_RTSSCompatibilityPresent);
-		compatibilityVTable[VTableIndex::indexPresent1] = reinterpret_cast<void*>(&Hook_RTSSCompatibilityPresent1);
-		compatibilityVTable[VTableIndex::indexResizeBuffers] = reinterpret_cast<void*>(&Hook_RTSSCompatibilityResizeBuffers);
-
-		//publish every downstream pointer before making the private table visible
-		//to other threads that may already be presenting this swap chain.
-		swapChain->AddRef();
-		gRTSSCompatibilitySwapChain = swapChain;
-		gRTSSOriginalSwapChainVTable = currentVTable;
-		gRTSSCompatibilitySwapChainVTable = compatibilityVTable;
-		gRTSSOriginalPresent = currentPresent;
-		gRTSSOriginalPresent1 = currentPresent1;
-		gRTSSOriginalResizeBuffers = currentResizeBuffers;
-
-		InterlockedExchangePointer(reinterpret_cast<PVOID volatile*>(swapChain), compatibilityVTable);
 
 		const char* sourceName = compatibilitySource;
 
 		if (!sourceName)
 			sourceName = "External";
 
-		ShaderInjectorIO::WriteToLogFile(StringHelper::Format(
-			"HookD3D12->InstallSwapChainCompatibility: installed source=%s swapChain=%p Present=%p Present1=%p ResizeBuffers=%p",
-			sourceName,
-			swapChain,
-			reinterpret_cast<void*>(currentPresent),
-			reinterpret_cast<void*>(currentPresent1),
-			reinterpret_cast<void*>(currentResizeBuffers)));
+		SwapChainMethodTargets hooks;
+		hooks.present = reinterpret_cast<void*>(&Hook_RTSSCompatibilityPresent);
+		hooks.present1 = reinterpret_cast<void*>(&Hook_RTSSCompatibilityPresent1);
+		hooks.resizeBuffers = reinterpret_cast<void*>(&Hook_RTSSCompatibilityResizeBuffers);
+
+		SwapChainMethodTargets originals;
+		const SwapChainVTableBindings::InstallResult result = gSwapChainVTableBindings.Install(swapChain, hooks, originals);
+
+		if (result == SwapChainVTableBindings::InstallResult::Failed)
+		{
+			ShaderInjectorIO::WriteToLogFileError(StringHelper::Format(
+				"HookD3D12->InstallSwapChainCompatibility: could not copy the method table source=%s swapChain=%p",
+				sourceName,
+				swapChain));
+
+			return false;
+		}
+
+		if (result == SwapChainVTableBindings::InstallResult::Installed)
+		{
+			ShaderInjectorIO::WriteToLogFile(StringHelper::Format(
+				"HookD3D12->InstallSwapChainCompatibility: installed source=%s swapChain=%p Present=%p Present1=%p ResizeBuffers=%p",
+				sourceName,
+				swapChain,
+				originals.present,
+				originals.present1,
+				originals.resizeBuffers));
+		}
 
 		return true;
 	}
@@ -3954,10 +3909,7 @@ namespace HookD3D12
 		AsyncPipelineCreation::ReleaseResources();
 		ResetOverlayStartupGate();
 
-		{
-			std::lock_guard<std::mutex> lock(gRTSSCompatibilityMutex);
-			RestoreRTSSSwapChainCompatibilityLocked();
-		}
+		gSwapChainVTableBindings.RestoreActive();
 
 		WaitForOverlayGPUIdle();
 		ReleaseOverlaySwapChainResources(true);

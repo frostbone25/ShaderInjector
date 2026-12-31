@@ -742,13 +742,10 @@ namespace HookD3D12
 		UINT SyncInterval,
 		UINT Flags)
 	{
-		FunctionPresentD3D12 downstreamPresent = nullptr;
-		{
-			std::lock_guard<std::mutex> lock(gRTSSCompatibilityMutex);
-			downstreamPresent = gRTSSOriginalPresent;
-		}
+		SwapChainMethodTargets originals;
+		bool isActiveSwapChain = false;
 
-		if (!downstreamPresent)
+		if (!gSwapChainVTableBindings.FindOriginals(pSwapChain, originals, isActiveSwapChain))
 		{
 			if (Original_PresentD3D12)
 				return Original_PresentD3D12(pSwapChain, SyncInterval, Flags);
@@ -756,7 +753,10 @@ namespace HookD3D12
 			return E_POINTER;
 		}
 
-		if (!gRuntimeReady.load(std::memory_order_acquire))
+		const FunctionPresentD3D12 downstreamPresent = reinterpret_cast<FunctionPresentD3D12>(originals.present);
+
+		//a wrapper swap chain can call its own methods again while it handles ours. run the injector once per call.
+		if (!isActiveSwapChain || gInsideSwapChainCompatibilityCall || !gRuntimeReady.load(std::memory_order_acquire))
 			return downstreamPresent(pSwapChain, SyncInterval, Flags);
 
 		ScopedSwapChainCompatibilityCall compatibilityScope;
@@ -776,13 +776,10 @@ namespace HookD3D12
 		UINT Flags,
 		const DXGI_PRESENT_PARAMETERS* pParams)
 	{
-		FunctionPresent1D3D12 downstreamPresent1 = nullptr;
-		{
-			std::lock_guard<std::mutex> lock(gRTSSCompatibilityMutex);
-			downstreamPresent1 = gRTSSOriginalPresent1;
-		}
+		SwapChainMethodTargets originals;
+		bool isActiveSwapChain = false;
 
-		if (!downstreamPresent1)
+		if (!gSwapChainVTableBindings.FindOriginals(pSwapChain, originals, isActiveSwapChain))
 		{
 			if (Original_Present1D3D12)
 				return Original_Present1D3D12(pSwapChain, SyncInterval, Flags, pParams);
@@ -790,7 +787,9 @@ namespace HookD3D12
 			return E_POINTER;
 		}
 
-		if (!gRuntimeReady.load(std::memory_order_acquire))
+		const FunctionPresent1D3D12 downstreamPresent1 = reinterpret_cast<FunctionPresent1D3D12>(originals.present1);
+
+		if (!isActiveSwapChain || gInsideSwapChainCompatibilityCall || !gRuntimeReady.load(std::memory_order_acquire))
 			return downstreamPresent1(pSwapChain, SyncInterval, Flags, pParams);
 
 		ScopedSwapChainCompatibilityCall compatibilityScope;
