@@ -1,6 +1,8 @@
 #include <windows.h>
 
 #include "MinHook.h"
+#include "Integration/reLink/sdk/DualMode.hpp"
+#include "Integration/reLink/Settings.hpp"
 
 #include "Globals.h"
 #include "HookD3D12.h"
@@ -101,6 +103,38 @@ static DWORD WINAPI OnAttachDLL(LPVOID)
 	return 0;
 }
 
+static bool StartInjector()
+{
+	HANDLE thread = CreateThread(nullptr, 0, OnAttachDLL, nullptr, 0, nullptr);
+	if (!thread) return false;
+	CloseHandle(thread);
+	return true;
+}
+
+// The executable already started this copy. Attach only the settings page.
+extern "C" __declspec(dllexport) int RF_Attach(const RF_DualHost* host) noexcept
+{
+	static std::atomic_flag attached = ATOMIC_FLAG_INIT;
+	if (!RF_IsStandalone(Globals::mainModule) || !host || host->size < sizeof(*host) ||
+		host->version != RF_DUAL_V1 || !host->module || host->module == Globals::mainModule ||
+		host->archives || !host->registerPage || attached.test_and_set()) return 0;
+	try
+	{
+		if (ShaderInjectorSettings::Register(host)) return 1;
+	}
+	catch (...) {}
+	attached.clear();
+	return 0;
+}
+
+extern "C" __declspec(dllexport) int RF_StartDual(const RF_DualHost* host) noexcept
+{
+	return rf::StartDual(host, Globals::mainModule, [host] {
+		ShaderInjectorSettings::Register(host);
+		return StartInjector();
+	});
+}
+
 //keep dll entry work small; the worker handles setup after the loader lock is released.
 BOOL APIENTRY DllMain(HMODULE dllModule, DWORD callReason, LPVOID)
 {
@@ -110,14 +144,9 @@ BOOL APIENTRY DllMain(HMODULE dllModule, DWORD callReason, LPVOID)
 		DisableThreadLibraryCalls(dllModule);
 		Globals::mainModule = dllModule;
 
-		//the case scope keeps the thread handle local to process attachment.
-		{
-			HANDLE initializationThread = CreateThread(nullptr, 0, OnAttachDLL, nullptr, 0, nullptr);
-			if (initializationThread)
-				CloseHandle(initializationThread);
-			else
-				MessageBoxA(nullptr, "[ERROR] dllmain->DllMain: Failed to create hook thread!", "Shader Injector", MB_OK);
-		}
+		// A managed copy waits for RF_StartDual, outside the loader lock.
+		if (RF_IsStandalone(dllModule) && !StartInjector())
+			return FALSE;
 		break;
 
 	case DLL_PROCESS_DETACH:

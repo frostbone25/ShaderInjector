@@ -171,6 +171,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="RenderPass\Runtime\ShaderPatchBinding.h" />
+    <ClInclude Include="Integration\reLink\Settings.hpp" />
     <ClInclude Include="RenderPass\RenderPassExpandedRootSignature.h" />
     <ClInclude Include="ShaderPatch\ShaderPatchCache.h" />
     <ClInclude Include="ShaderResource\Runtime\DescriptorHeapReserve.h" />

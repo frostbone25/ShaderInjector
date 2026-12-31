@@ -16,10 +16,11 @@ namespace Globals
 	extern HWND mainWindow;
 
 	//Key to open/close the ImGui menu (INSERT by default)
-	extern int keyOpenShaderInjectorGUI;
+	extern std::atomic<int> keyOpenShaderInjectorGUI;
+	extern std::atomic<int> padOpenShaderInjectorGUI;
 
-	//Key to enable/disable shader injection (HOME by default)
-	extern int keyToggleShaderInjector;
+	//Key to enable/disable shader injection (DELETE by default)
+	extern std::atomic<int> keyToggleShaderInjector;
 
 	//Shared runtime state. These must be extern rather than static so every translation unit
 	//observes the settings loaded from ShaderInjector.ini instead of keeping its own copy.

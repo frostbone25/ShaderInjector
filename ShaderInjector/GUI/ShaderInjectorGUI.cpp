@@ -28,13 +28,19 @@
 #include "StringHelper.h"
 #include "GUI/ShaderInjectorGUITooltips.h"
 #include "Input/Keycodes.h"
+#include "Integration/reLink/sdk/ImGuiOverlay.hpp"
 #include "ShaderInjectorVersion.h"
 
 namespace
 {
-	bool DrawKeycodeCombo(const char* label, int& keycode)
+	bool DrawKeycodeCombo(const char* label, std::atomic<int>& binding)
 	{
-		const std::string preview = Keycodes::KeycodeToString(keycode) + " (" + std::to_string(keycode) + ")";
+		const int keycode = binding.load();
+		std::string preview;
+		if (keycode & RF_KEY_CTRL) preview += "Ctrl + ";
+		if (keycode & RF_KEY_SHIFT) preview += "Shift + ";
+		if (keycode & RF_KEY_ALT) preview += "Alt + ";
+		preview += keycode ? Keycodes::KeycodeToString(keycode & 255) : "Unassigned";
 		bool changed = false;
 
 		//scope the hidden combo ID by its label so the two hotkey controls stay independent.
@@ -48,7 +54,7 @@ namespace
 
 				if (ImGui::Selectable(optionLabel.c_str(), selected))
 				{
-					keycode = option.value;
+					binding = option.value;
 					changed = true;
 				}
 
@@ -86,6 +92,7 @@ namespace ShaderInjectorGUI
 		//shader injector window start
 		if (ImGui::Begin(windowTitle.c_str(), context.showWindow, flags))
 		{
+			rf::ImGuiOverlay::CenterWindow();
 			//fps counter
 			if (context.framesPerSecondCounterActive)
 				ImGui::Text("FPS: %.1f (%.4fms)", context.framesPerSecond, context.frameTimeMilliseconds);

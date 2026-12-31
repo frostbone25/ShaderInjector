@@ -7,6 +7,7 @@
 #include "Globals.h"
 #include "GUI/ShaderInjectorGUI.h"
 #include "Input/HookInput.h"
+#include "Integration/reLink/Settings.hpp"
 #include "IO/ShaderInjectorIO.h"
 #include "Performance/PerformanceMetrics.h"
 #include "Performance/RenderPassGPUProfiler.h"
@@ -270,7 +271,10 @@ namespace HookD3D12
 		UpdateDescriptorTrackingPause();
 
 		if (gOverlayRenderingDisabled)
+		{
+			rf::ImGuiOverlay::Ready(false);
 			return CallOriginalPresent();
+		}
 
 		//the first present creates overlay resources after the game has supplied a swap chain.
 		if (!gInitialized)
@@ -430,7 +434,10 @@ namespace HookD3D12
 		//a fullscreen debug preview keeps the overlay drawing while the menu itself is hidden.
 		const bool fullscreenDebugPreview = DebugTextureCapture::IsFullscreen();
 
-		if ((!Globals::gShowShaderInjectorGUI && !fullscreenDebugPreview) || gOverlayRenderingDisabled)
+		rf::ImGuiOverlay::Ready(!gShutdown && overlayWindow && Globals::mainWindow == overlayWindow);
+		ShaderInjectorSettings::ProcessShortcut();
+		const bool fromMenu = rf::ImGuiOverlay::Requested();
+		if ((!fromMenu && !Globals::gShowShaderInjectorGUI && !fullscreenDebugPreview) || gOverlayRenderingDisabled)
 			return CallOriginalPresent();
 
 		if (gOverlayInitializedTick && GetTickCount64() - gOverlayInitializedTick < 5000)
@@ -502,7 +509,7 @@ namespace HookD3D12
 
 			ImGuiContext* imguiContext = ImGui::GetCurrentContext();
 			ImGuiIO& io = ImGui::GetIO();
-			io.MouseDrawCursor = Globals::gShowShaderInjectorGUI;
+			bool showOverlay = rf::ImGuiOverlay::BeginFrame(Globals::gShowShaderInjectorGUI, GetForegroundWindow() == overlayWindow);
 			io.IniFilename = ShaderInjectorIO::imguiSettingsName;
 
 			//NOTE: we did a test earlier, checking if the imgui context we created during initalization is the same as the one now by checking the address, they are infact the same
@@ -523,7 +530,7 @@ namespace HookD3D12
 			//=========================================== IMGUI WINDOW START ===========================================
 
 			ShaderInjectorGUI::MainWindowContext guiContext{};
-			guiContext.showWindow = &Globals::gShowShaderInjectorGUI;
+			guiContext.showWindow = &showOverlay;
 			guiContext.injectorEnabled = Globals::gShaderInjectorEnabled;
 			guiContext.framesPerSecondCounterActive = &FPSCounter::gIsFPSCounterActive;
 			guiContext.framesPerSecond = FPSCounter::gCurrentFramesPerSecond;
@@ -532,6 +539,7 @@ namespace HookD3D12
 			guiContext.drawMenu = &ShaderInjectorGUI::DrawShaderInjectorMenu;
 			ShaderInjectorGUI::DrawDebugFullscreenPreview();
 			ShaderInjectorGUI::DrawMainWindow(guiContext);
+			rf::ImGuiOverlay::EndFrame(showOverlay, Globals::gShowShaderInjectorGUI);
 			//the menu can publish passes too.
 			UpdateDescriptorTrackingPause();
 

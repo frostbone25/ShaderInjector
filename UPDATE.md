@@ -2,21 +2,30 @@
 
 For existing users who already have the mod installed and want to learn how to update...
 
+## Shader cache with reLink
+
+Both layouts include the same cache revision. Compatible reLink builds
+keep the cache on ordinary updates and rebuild it when the author changes
+that revision. If you remove Shader Injector, leave reLink installed for
+one normal launch so it can process the removal. Remove the DLL and its
+manifest together using the same installer. If you also remove reLink,
+use the [manual cache instructions](INSTALL.md#step-1-delete-game-shader-cache).
+
 ## Switching installation methods
 
-Keep the same preset and installation method for routine updates.
-Extract the standalone ZIP into `End/Binaries/Win64` or the reLink ZIP
-into the game root containing `End`. Install only one ZIP per update.
+Close the game and back up your settings. Extract one complete ZIP at
+the game root containing `End`. Update `dsound.dll` and `reLink.json` together.
+Both layouts use the same files except for the location of `dsound.dll`.
+If you disabled a manual standalone installation in reLink, re-enable it
+before updating or switching layouts so no `dsound.dll.disabled` copy remains.
 
-To switch, close the game and back up your settings. Uninstall the old
-package through the same method you used to install it. For manual installs,
-remove only Shader Injector's previous `dsound.dll` and accompanying
-`.sha256` and `.release.json` files. The standalone copy lives in
-`End/Binaries/Win64`. The managed copy lives in `End/Mods/ShaderInjector`
-alongside its `reFramework.json`, which should also be removed when
-switching to standalone. Both layouts use the shader data and settings in
-`End/Binaries/Win64`. Follow [Step 2](INSTALL.md#step-2-install-the-mod)
-for the new layout.
+To switch with Vortex, uninstall the previous version in Vortex and deploy
+the new one. For a manual switch, remove Shader Injector’s old DLL from
+`End/Binaries/Win64` (standalone) or `End/Mods/ShaderInjector` (managed).
+Remove any obsolete Shader Injector `reFramework.json` from that mod folder.
+Keep `End/Binaries/Win64/ShaderInjector.ini` for your existing preferences.
+An optional `ShaderInjector.ini.defaults` seeds missing settings on first run.
+Follow [Step 2](INSTALL.md#step-2-install-the-mod) for the new layout.
 
 # Updating from 1.5.1
 

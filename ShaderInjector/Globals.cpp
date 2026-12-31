@@ -20,10 +20,11 @@ namespace Globals
 	HWND mainWindow = nullptr;
 
 	//key to open/close the ImGui menu
-	int keyOpenShaderInjectorGUI = VK_INSERT;
+	std::atomic<int> keyOpenShaderInjectorGUI = VK_INSERT;
+	std::atomic<int> padOpenShaderInjectorGUI = 0;
 
 	//key to enable/disable shader injection
-	int keyToggleShaderInjector = VK_DELETE;
+	std::atomic<int> keyToggleShaderInjector = VK_DELETE;
 
 	bool gShowShaderInjectorGUI = true;
 	bool gShaderInjectorAdvancedMode = false;
