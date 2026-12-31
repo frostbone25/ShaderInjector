@@ -465,3 +465,5 @@ ShaderInjector/DirectionalLightShadows_BounceExperiment.hlsl
 /PerformanceShaders
 /ShaderInjector/x64
 /x64
+#large shader resource textures (dds) are shipped in the release ZIPs, not in git.
+/ShaderInjectorShaders/ShaderResources/
