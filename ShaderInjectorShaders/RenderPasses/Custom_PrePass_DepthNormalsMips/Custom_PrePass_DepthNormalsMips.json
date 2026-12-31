@@ -1,0 +1,136 @@
+{
+    "format": "ShaderInjector.RenderPass",
+    "schemaVersion": 12,
+    "id": "RenderPass_79",
+    "name": "Custom_PrePass_DepthNormalsMips",
+    "enabled": true,
+    "runOnlyWhenRead": true,
+    "type": "MipChain",
+    "executionMode": "Compute",
+    "operation": "Automatic",
+    "event": {
+        "type": "RenderPass",
+        "id": "RenderPass_84"
+    },
+    "timing": "Before",
+    "resolution": {
+        "mode": "Inherit",
+        "downscaleFactor": 1,
+        "width": 0,
+        "height": 0
+    },
+    "dispatch": {
+        "mode": "InheritOriginal",
+        "threadGroupSizeX": 8,
+        "threadGroupSizeY": 8,
+        "threadGroupSizeZ": 1,
+        "explicitGroupCountX": 0,
+        "explicitGroupCountY": 0,
+        "explicitGroupCountZ": 0
+    },
+    "viewport": {
+        "mode": "InheritOriginal",
+        "width": 0,
+        "height": 0
+    },
+    "textureLayout": "SceneBuffer",
+    "inputs": [
+        {
+            "resourceId": "RenderPass_78:Texture1",
+            "hlslName": "RuntimeInput0",
+            "origin": "Runtime",
+            "access": "ShaderResource",
+            "gameResourceViewType": "ShaderResource",
+            "temporalView": "Current",
+            "shaderRegister": 0,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        }
+    ],
+    "outputs": [
+        {
+            "resourceId": "RenderPass_79:Texture1",
+            "hlslName": "OutputColor",
+            "origin": "Runtime",
+            "access": "UnorderedAccess",
+            "gameResourceViewType": "ShaderResource",
+            "temporalView": "Current",
+            "shaderRegister": 0,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        }
+    ],
+    "runtimeResources": [
+        {
+            "id": "RenderPass_79:Texture1",
+            "name": "Custom DepthNormals Mips",
+            "reuseFromResourceId": "",
+            "texture": {
+                "dimension": "Texture2D",
+                "format": 10,
+                "resolution": {
+                    "mode": "Inherit",
+                    "downscaleFactor": 1,
+                    "width": 0,
+                    "height": 0
+                },
+                "depth": 1,
+                "arraySize": 1,
+                "mipLevels": 1,
+                "sampleCount": 1,
+                "lifetime": "Transient",
+                "matchReferenceTexture": false,
+                "allowRenderTarget": false,
+                "allowUnorderedAccess": true
+            }
+        }
+    ],
+    "chainDownsampleFactor": 8,
+    "consumerMipPadding": 2,
+    "shareSourceBaseLevel": true,
+    "sourceTextureShaderRegister": 0,
+    "sourceTextureRegisterSpace": 0,
+    "trackResourceBindings": true,
+    "maximumTrackedDescriptors": 64,
+    "inheritedGameBindings": {
+        "shaderResources": true,
+        "constantBuffers": true
+    },
+    "samplers": [
+        {
+            "hlslName": "SI_Sampler0",
+            "shaderRegister": 0,
+            "registerSpace": 0,
+            "filter": 21,
+            "addressU": 3,
+            "addressV": 3,
+            "addressW": 3,
+            "mipLodBias": 0.0,
+            "maximumAnisotropy": 1,
+            "comparisonFunction": 8,
+            "borderColor": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+            ],
+            "minimumLod": 0.0,
+            "maximumLod": 3.4028234663852886e+38,
+            "comparisonSampler": false
+        }
+    ],
+    "vertexShaderSourceFile": "",
+    "fragmentShaderSourceFile": "MipChainDownsampleCS.hlsl",
+    "vertexShaderCompiledBlobFile": "",
+    "fragmentShaderCompiledBlobFile": "17987044048715071_244_fragment.blob",
+    "vertexShaderProfile": "vs_6_6",
+    "fragmentShaderProfile": "cs_6_6",
+    "vertexShaderEntryPoint": "main",
+    "fragmentShaderEntryPoint": "main",
+    "upsampleShaderSourceFile": "",
+    "upsampleShaderCompiledBlobFile": "",
+    "upsampleShaderProfile": "cs_6_6",
+    "upsampleShaderEntryPoint": "main"
+}

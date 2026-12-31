@@ -1,0 +1,5088 @@
+# FF7 Rebirth: Dithering Fix.
+# material_noise_mode: 0 = screen-space FAST; 1 = FAST + per-layer offset (one FAST read; a hash of
+#   a coarse cell picks the X/Y/slice offset, so overlapping layers get independent thresholds).
+# material_hash_source: 0 = opacity UV; 1 = world position; 2 = object-local position.
+# material_hash_fallback: 0 = opacity UV; 1 = world; 2 = screen FAST when the source is unavailable.
+# Every shader carrying the coverage gate is patched (depth prepass, velocity, G-buffer): paired
+#   passes must make identical coverage decisions or EQUAL-depth G-buffer pixels stay unwritten.
+# Only opacity coverage gates are modified; dynamic-coverage (Primitive[27].w) gates keep FAST.
+# The UV source uses the interpolant feeding the gate's opacity sample; if it cannot be resolved
+#   the gate stays on FAST (identically in every pass).
+# material_layer_cell_size: world units (cm) for world/local; material_layer_uv_cells: cells per
+#   UV unit. Temporal slices: 8/16/32/64.
+version: 7
+serialization:
+  strip_reflection: false
+env:
+  use_fast_noise_texture: true
+  stbn_temporal_slices: 32
+  modify_stbn_slice_indexing: true
+  material_noise_mode: 1
+  material_hash_source: 2
+  material_hash_fallback: 0
+  material_layer_cell_size: 4.0
+  material_layer_uv_cells: 16.0
+steps:
+- kind: add_resource
+  name: add_custom_noise_texture
+  condition:
+    is: use_fast_noise_texture
+  textures:
+  - handle: fast-noise.dds
+    kind: Texture3D
+    space: 100
+    register_index: 0
+    element_type: F32
+    vector_width: 4
+- kind: apply_rule
+  name: blue_noise_resource_swap
+  condition:
+    is: use_fast_noise_texture
+  rewrite_mode: replace
+  match_mode: match_all
+  required: true
+  rule:
+    name: replace_blue_noise_srv
+    match:
+    - opcode: TextureLoad
+      capture: texture_load
+      operands:
+      - {index: 1, kind: resource, resource_class: SRV, resource_kind: Texture3D, resource_name: View_SpatiotemporalBlueNoiseVolumeTexture, capture: noise_srv}
+      - {index: 3, kind: call, capture: coord_x}
+      - {index: 4, kind: call, capture: coord_y}
+      - {index: 5, kind: call, capture: coord_z}
+    emit:
+    - opcode: TextureLoad
+      result_component_type: F32
+      name: noise_load
+      replace_captured: texture_load
+      operands:
+      - {index: 1, kind: resource, handle: fast-noise.dds}
+      - {index: 2, kind: constant, constant_int_values: [0]}
+      - {index: 3, kind: call, capture: coord_x}
+      - {index: 4, kind: call, capture: coord_y}
+      - {index: 5, kind: call, capture: coord_z}
+      - {index: 6, kind: undefined}
+      - {index: 7, kind: undefined}
+      - {index: 8, kind: undefined}
+- kind: apply_rule
+  name: use_env_stbn_sequence_with_primitive_offset
+  condition:
+    and:
+    - is: modify_stbn_slice_indexing
+    - or:
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 8
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 16
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 32
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 64
+  rewrite_mode: replace
+  match_mode: first
+  required: false
+  rule:
+    name: use_env_stbn_sequence_with_primitive_offset_rule
+    match:
+    - opcode: TextureLoad
+      operands:
+      - {index: 1, kind: resource, resource_kind: Texture3D, resource_name_like: .*(SpatiotemporalBlueNoise|fast-noise).*}
+      - index: 5
+        kind: call
+        capture: slice_offset_original
+        instruction:
+          opcode: and
+          operands:
+          - index: 0
+            kind: call
+            instruction:
+              opcode: add
+              operands:
+              - index: 0
+                kind: call
+                instruction:
+                  opcode: and
+                  operands:
+                  - index: 0
+                    kind: call
+                    capture: slice_offset_frame
+                    instruction:
+                      opcode: extractvalue
+                      extract_index: 0
+                      operands:
+                      - index: 0
+                        kind: call
+                        instruction:
+                          opcode: CBufferLoadLegacy
+                          operands:
+                          - {index: 1, kind: resource, resource_name: View, space: 0}
+                          - {index: 2, kind: constant, component_type: I32, constant_int_values: [175]}
+                  - {index: 1, kind: constant, component_type: I32, constant_int_values: [7]}
+              - index: 1
+                kind: call
+                capture: slice_primitive_offset
+                instruction:
+                  opcode: fptoui
+                  operands:
+                  - index: 0
+                    kind: call
+                    instruction:
+                      opcode: Round_ne
+                      operands:
+                      - {index: 1, kind: call, capture: slice_primitive_context}
+          - {index: 1, kind: constant, component_type: I32, constant_int_values: [63]}
+    emit:
+    - opcode: sub
+      name: slice_offset_mask
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [stbn_temporal_slices]}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [1]}
+    - opcode: add
+      name: slice_offset_sum
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: slice_offset_frame}
+      - {index: 1, kind: call, capture: slice_primitive_offset}
+    - opcode: and
+      name: slice_offset_result
+      result_component_type: I32
+      replace_captured: slice_offset_original
+      operands:
+      - {index: 0, kind: call, capture: slice_offset_sum}
+      - {index: 1, kind: call, capture: slice_offset_mask}
+- kind: apply_rule
+  name: use_env_stbn_sequence_direct
+  condition:
+    and:
+    - is: modify_stbn_slice_indexing
+    - or:
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 8
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 16
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 32
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 64
+  rewrite_mode: replace
+  match_mode: first
+  required: false
+  rule:
+    name: use_env_stbn_sequence_direct_rule
+    match:
+    - opcode: TextureLoad
+      operands:
+      - {index: 1, kind: resource, resource_kind: Texture3D, resource_name_like: .*(SpatiotemporalBlueNoise|fast-noise).*}
+      - index: 5
+        kind: call
+        capture: slice_direct_original
+        instruction:
+          opcode: and
+          operands:
+          - index: 0
+            kind: call
+            capture: slice_direct_frame
+            instruction:
+              opcode: extractvalue
+              extract_index: 0
+              operands:
+              - index: 0
+                kind: call
+                instruction:
+                  opcode: CBufferLoadLegacy
+                  operands:
+                  - {index: 1, kind: resource, resource_name: View, space: 0}
+                  - {index: 2, kind: constant, component_type: I32, constant_int_values: [175]}
+          - {index: 1, kind: constant, component_type: I32}
+    emit:
+    - opcode: sub
+      name: slice_direct_mask
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [stbn_temporal_slices]}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [1]}
+    - opcode: and
+      name: slice_direct_result
+      result_component_type: I32
+      replace_captured: slice_direct_original
+      operands:
+      - {index: 0, kind: call, capture: slice_direct_frame}
+      - {index: 1, kind: call, capture: slice_direct_mask}
+- kind: apply_rule
+  name: identify_hash_view
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: identify_hash_view_rule
+    match:
+    - opcode: CBufferLoadLegacy
+      operands:
+      - {index: 1, kind: resource, resource_name: View, space: 0, capture: geometry_view_handle}
+  condition:
+    eq:
+      lhs: material_noise_mode
+      rhs: 1
+- kind: apply_rule
+  name: identify_hash_primitive
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: identify_hash_primitive_rule
+    match:
+    - opcode: CBufferLoadLegacy
+      operands:
+      - {index: 1, kind: resource, resource_name: Primitive, space: 0, capture: geometry_primitive_handle}
+  condition:
+    eq:
+      lhs: material_noise_mode
+      rhs: 1
+- kind: apply_rule
+  name: identify_coverage_gate_biased
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: identify_coverage_gate_biased_rule
+    match:
+    - opcode: fcmp
+      operands:
+      - index: 0
+        kind: call
+        instruction:
+          opcode: select
+          operands:
+          - index: 0
+            kind: call
+            instruction:
+              opcode: fcmp
+              operands:
+              - {index: 0, kind: call, capture: coverage_opacity_biased}
+              - index: 1
+                kind: call
+                capture: coverage_threshold_biased
+                instruction:
+                  opcode: fadd
+                  operands:
+                  - index: 0
+                    kind: call
+                    instruction:
+                      opcode: fmul
+                      operands:
+                      - index: 0
+                        kind: call
+                        capture: coverage_noise_biased
+                        instruction:
+                          opcode: extractvalue
+                          extract_index: 0
+                          operands:
+                          - index: 0
+                            kind: call
+                            capture: coverage_noise_load_biased
+                            instruction:
+                              opcode: TextureLoad
+                              operands:
+                              - {index: 1, kind: resource, resource_class: SRV, resource_kind: Texture3D, resource_name_like: .*(SpatiotemporalBlueNoise|fast-noise).*}
+                              - {index: 3, kind: call, capture: coverage_x_biased}
+                              - {index: 4, kind: call, capture: coverage_y_biased}
+                              - {index: 5, kind: call, capture: coverage_z_biased}
+                      - {index: 1, kind: constant, constant_float_values: [0.99609375]}
+                  - {index: 1, kind: constant, constant_float_values: [0.001953125]}
+          - {index: 1, kind: constant, constant_float_values: [1.0]}
+          - {index: 2, kind: constant, constant_float_values: [-1.0]}
+      - {index: 1, kind: constant, constant_float_values: [0.0]}
+      capture: coverage_reject_biased
+  condition:
+    eq:
+      lhs: material_noise_mode
+      rhs: 1
+- kind: apply_rule
+  name: identify_coverage_discard_biased_direct
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: identify_coverage_discard_biased_direct_rule
+    match:
+    - opcode: Discard
+      operands:
+      - {index: 1, kind: call, match_capture: coverage_reject_biased}
+  condition:
+    is: identify_coverage_gate_biased
+- kind: apply_rule
+  name: identify_coverage_discard_biased_phi0
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: identify_coverage_discard_biased_phi0_rule
+    match:
+    - opcode: Discard
+      operands:
+      - index: 1
+        kind: call
+        instruction:
+          opcode: phi
+          operands:
+          - {index: 0, kind: call, match_capture: coverage_reject_biased}
+  condition:
+    is: identify_coverage_gate_biased
+- kind: apply_rule
+  name: identify_coverage_discard_biased_phi1
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: identify_coverage_discard_biased_phi1_rule
+    match:
+    - opcode: Discard
+      operands:
+      - index: 1
+        kind: call
+        instruction:
+          opcode: phi
+          operands:
+          - {index: 1, kind: call, match_capture: coverage_reject_biased}
+  condition:
+    is: identify_coverage_gate_biased
+- kind: apply_rule
+  name: identify_hash_position_biased
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: identify_hash_position_biased_rule
+    match:
+    - opcode: TextureLoad
+      match_capture: coverage_noise_load_biased
+      operands:
+      - index: 3
+        kind: call
+        instruction:
+          opcode: and
+          operands:
+          - index: 0
+            kind: call
+            instruction:
+              opcode: fptosi
+              operands:
+              - index: 0
+                kind: call
+                instruction:
+                  opcode: LoadInput
+                  operands:
+                  - {index: 1, kind: constant, component_type: I32, capture: geometry_signature_biased}
+                  - {index: 2, kind: constant, component_type: I32, constant_int_values: [0]}
+                  - {index: 3, kind: constant, component_type: I8, constant_int_values: [0]}
+                capture: geometry_screen_x_biased
+          - {index: 1, kind: constant, component_type: I32, constant_int_values: [127]}
+      - index: 4
+        kind: call
+        instruction:
+          opcode: and
+          operands:
+          - index: 0
+            kind: call
+            instruction:
+              opcode: fptosi
+              operands:
+              - index: 0
+                kind: call
+                instruction:
+                  opcode: LoadInput
+                  operands:
+                  - {index: 1, kind: constant, match_capture: geometry_signature_biased}
+                  - {index: 2, kind: constant, component_type: I32, constant_int_values: [0]}
+                  - {index: 3, kind: constant, component_type: I8, constant_int_values: [1]}
+                capture: geometry_screen_y_biased
+          - {index: 1, kind: constant, component_type: I32, constant_int_values: [127]}
+  condition:
+    and:
+    - eq:
+        lhs: material_noise_mode
+        rhs: 1
+    - and:
+      - is: identify_coverage_gate_biased
+      - or:
+        - is: identify_coverage_discard_biased_direct
+        - is: identify_coverage_discard_biased_phi0
+        - is: identify_coverage_discard_biased_phi1
+- kind: apply_rule
+  name: bind_opacity_sample_biased_direct
+  condition:
+    and:
+    - eq:
+        lhs: material_noise_mode
+        rhs: 1
+    - and:
+      - is: identify_coverage_gate_biased
+      - or:
+        - is: identify_coverage_discard_biased_direct
+        - is: identify_coverage_discard_biased_phi0
+        - is: identify_coverage_discard_biased_phi1
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_sample_biased_direct_rule
+    match:
+    - opcode: extractvalue
+      match_capture: coverage_opacity_biased
+      operands:
+      - index: 0
+        kind: call
+        instruction:
+          operands:
+          - {index: 1, kind: resource, resource_kind: Texture2D}
+          - {index: 2, kind: resource, resource_class: Sampler}
+          - {index: 3, kind: call, capture: opacity_coord_u_biased}
+          - {index: 4, kind: call, capture: opacity_coord_v_biased}
+- kind: apply_rule
+  name: bind_opacity_sample_biased_fadd1
+  condition:
+    and:
+    - eq:
+        lhs: material_noise_mode
+        rhs: 1
+    - and:
+      - is: identify_coverage_gate_biased
+      - or:
+        - is: identify_coverage_discard_biased_direct
+        - is: identify_coverage_discard_biased_phi0
+        - is: identify_coverage_discard_biased_phi1
+    - is: bind_opacity_sample_biased_direct
+      not: true
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_sample_biased_fadd1_rule
+    match:
+    - opcode: fadd
+      match_capture: coverage_opacity_biased
+      operands:
+      - index: 1
+        kind: call
+        instruction:
+          opcode: extractvalue
+          operands:
+          - index: 0
+            kind: call
+            instruction:
+              operands:
+              - {index: 1, kind: resource, resource_kind: Texture2D}
+              - {index: 2, kind: resource, resource_class: Sampler}
+              - {index: 3, kind: call, capture: opacity_coord_u_biased}
+              - {index: 4, kind: call, capture: opacity_coord_v_biased}
+- kind: apply_rule
+  name: bind_opacity_sample_biased_fadd0
+  condition:
+    and:
+    - eq:
+        lhs: material_noise_mode
+        rhs: 1
+    - and:
+      - is: identify_coverage_gate_biased
+      - or:
+        - is: identify_coverage_discard_biased_direct
+        - is: identify_coverage_discard_biased_phi0
+        - is: identify_coverage_discard_biased_phi1
+    - is: bind_opacity_sample_biased_direct
+      not: true
+    - is: bind_opacity_sample_biased_fadd1
+      not: true
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_sample_biased_fadd0_rule
+    match:
+    - opcode: fadd
+      match_capture: coverage_opacity_biased
+      operands:
+      - index: 0
+        kind: call
+        instruction:
+          opcode: extractvalue
+          operands:
+          - index: 0
+            kind: call
+            instruction:
+              operands:
+              - {index: 1, kind: resource, resource_kind: Texture2D}
+              - {index: 2, kind: resource, resource_class: Sampler}
+              - {index: 3, kind: call, capture: opacity_coord_u_biased}
+              - {index: 4, kind: call, capture: opacity_coord_v_biased}
+- kind: apply_rule
+  name: bind_opacity_sample_biased_fmul0
+  condition:
+    and:
+    - eq:
+        lhs: material_noise_mode
+        rhs: 1
+    - and:
+      - is: identify_coverage_gate_biased
+      - or:
+        - is: identify_coverage_discard_biased_direct
+        - is: identify_coverage_discard_biased_phi0
+        - is: identify_coverage_discard_biased_phi1
+    - is: bind_opacity_sample_biased_direct
+      not: true
+    - is: bind_opacity_sample_biased_fadd1
+      not: true
+    - is: bind_opacity_sample_biased_fadd0
+      not: true
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_sample_biased_fmul0_rule
+    match:
+    - opcode: fmul
+      match_capture: coverage_opacity_biased
+      operands:
+      - index: 0
+        kind: call
+        instruction:
+          opcode: extractvalue
+          operands:
+          - index: 0
+            kind: call
+            instruction:
+              operands:
+              - {index: 1, kind: resource, resource_kind: Texture2D}
+              - {index: 2, kind: resource, resource_class: Sampler}
+              - {index: 3, kind: call, capture: opacity_coord_u_biased}
+              - {index: 4, kind: call, capture: opacity_coord_v_biased}
+- kind: apply_rule
+  name: bind_opacity_sample_biased_fmul1
+  condition:
+    and:
+    - eq:
+        lhs: material_noise_mode
+        rhs: 1
+    - and:
+      - is: identify_coverage_gate_biased
+      - or:
+        - is: identify_coverage_discard_biased_direct
+        - is: identify_coverage_discard_biased_phi0
+        - is: identify_coverage_discard_biased_phi1
+    - is: bind_opacity_sample_biased_direct
+      not: true
+    - is: bind_opacity_sample_biased_fadd1
+      not: true
+    - is: bind_opacity_sample_biased_fadd0
+      not: true
+    - is: bind_opacity_sample_biased_fmul0
+      not: true
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_sample_biased_fmul1_rule
+    match:
+    - opcode: fmul
+      match_capture: coverage_opacity_biased
+      operands:
+      - index: 1
+        kind: call
+        instruction:
+          opcode: extractvalue
+          operands:
+          - index: 0
+            kind: call
+            instruction:
+              operands:
+              - {index: 1, kind: resource, resource_kind: Texture2D}
+              - {index: 2, kind: resource, resource_class: Sampler}
+              - {index: 3, kind: call, capture: opacity_coord_u_biased}
+              - {index: 4, kind: call, capture: opacity_coord_v_biased}
+- kind: apply_rule
+  name: bind_opacity_sample_biased_saturate
+  condition:
+    and:
+    - eq:
+        lhs: material_noise_mode
+        rhs: 1
+    - and:
+      - is: identify_coverage_gate_biased
+      - or:
+        - is: identify_coverage_discard_biased_direct
+        - is: identify_coverage_discard_biased_phi0
+        - is: identify_coverage_discard_biased_phi1
+    - is: bind_opacity_sample_biased_direct
+      not: true
+    - is: bind_opacity_sample_biased_fadd1
+      not: true
+    - is: bind_opacity_sample_biased_fadd0
+      not: true
+    - is: bind_opacity_sample_biased_fmul0
+      not: true
+    - is: bind_opacity_sample_biased_fmul1
+      not: true
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_sample_biased_saturate_rule
+    match:
+    - opcode: Saturate
+      match_capture: coverage_opacity_biased
+      operands:
+      - index: 1
+        kind: call
+        instruction:
+          opcode: extractvalue
+          operands:
+          - index: 0
+            kind: call
+            instruction:
+              operands:
+              - {index: 1, kind: resource, resource_kind: Texture2D}
+              - {index: 2, kind: resource, resource_class: Sampler}
+              - {index: 3, kind: call, capture: opacity_coord_u_biased}
+              - {index: 4, kind: call, capture: opacity_coord_v_biased}
+- kind: apply_rule
+  name: bind_opacity_u_biased_load
+  condition:
+    or:
+    - is: bind_opacity_sample_biased_direct
+    - is: bind_opacity_sample_biased_fadd1
+    - is: bind_opacity_sample_biased_fadd0
+    - is: bind_opacity_sample_biased_fmul0
+    - is: bind_opacity_sample_biased_fmul1
+    - is: bind_opacity_sample_biased_saturate
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_u_biased_load_rule
+    match:
+    - opcode: LoadInput
+      match_capture: opacity_coord_u_biased
+      operands:
+      - {index: 1, kind: constant, capture: opacity_u_sig_biased}
+      - {index: 2, kind: constant, capture: opacity_u_row_biased}
+      - {index: 3, kind: constant, capture: opacity_u_col_biased}
+- kind: apply_rule
+  name: bind_opacity_u_biased_fmul0
+  condition:
+    and:
+    - or:
+      - is: bind_opacity_sample_biased_direct
+      - is: bind_opacity_sample_biased_fadd1
+      - is: bind_opacity_sample_biased_fadd0
+      - is: bind_opacity_sample_biased_fmul0
+      - is: bind_opacity_sample_biased_fmul1
+      - is: bind_opacity_sample_biased_saturate
+    - is: bind_opacity_u_biased_load
+      not: true
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_u_biased_fmul0_rule
+    match:
+    - opcode: fmul
+      match_capture: opacity_coord_u_biased
+      operands:
+      - index: 0
+        kind: call
+        instruction:
+          opcode: LoadInput
+          operands:
+          - {index: 1, kind: constant, capture: opacity_u_sig_biased}
+          - {index: 2, kind: constant, capture: opacity_u_row_biased}
+          - {index: 3, kind: constant, capture: opacity_u_col_biased}
+- kind: apply_rule
+  name: bind_opacity_u_biased_fmul1
+  condition:
+    and:
+    - or:
+      - is: bind_opacity_sample_biased_direct
+      - is: bind_opacity_sample_biased_fadd1
+      - is: bind_opacity_sample_biased_fadd0
+      - is: bind_opacity_sample_biased_fmul0
+      - is: bind_opacity_sample_biased_fmul1
+      - is: bind_opacity_sample_biased_saturate
+    - is: bind_opacity_u_biased_load
+      not: true
+    - is: bind_opacity_u_biased_fmul0
+      not: true
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_u_biased_fmul1_rule
+    match:
+    - opcode: fmul
+      match_capture: opacity_coord_u_biased
+      operands:
+      - index: 1
+        kind: call
+        instruction:
+          opcode: LoadInput
+          operands:
+          - {index: 1, kind: constant, capture: opacity_u_sig_biased}
+          - {index: 2, kind: constant, capture: opacity_u_row_biased}
+          - {index: 3, kind: constant, capture: opacity_u_col_biased}
+- kind: apply_rule
+  name: bind_opacity_u_biased_fadd0
+  condition:
+    and:
+    - or:
+      - is: bind_opacity_sample_biased_direct
+      - is: bind_opacity_sample_biased_fadd1
+      - is: bind_opacity_sample_biased_fadd0
+      - is: bind_opacity_sample_biased_fmul0
+      - is: bind_opacity_sample_biased_fmul1
+      - is: bind_opacity_sample_biased_saturate
+    - is: bind_opacity_u_biased_load
+      not: true
+    - is: bind_opacity_u_biased_fmul0
+      not: true
+    - is: bind_opacity_u_biased_fmul1
+      not: true
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_u_biased_fadd0_rule
+    match:
+    - opcode: fadd
+      match_capture: opacity_coord_u_biased
+      operands:
+      - index: 0
+        kind: call
+        instruction:
+          opcode: LoadInput
+          operands:
+          - {index: 1, kind: constant, capture: opacity_u_sig_biased}
+          - {index: 2, kind: constant, capture: opacity_u_row_biased}
+          - {index: 3, kind: constant, capture: opacity_u_col_biased}
+- kind: apply_rule
+  name: bind_opacity_u_biased_fadd1
+  condition:
+    and:
+    - or:
+      - is: bind_opacity_sample_biased_direct
+      - is: bind_opacity_sample_biased_fadd1
+      - is: bind_opacity_sample_biased_fadd0
+      - is: bind_opacity_sample_biased_fmul0
+      - is: bind_opacity_sample_biased_fmul1
+      - is: bind_opacity_sample_biased_saturate
+    - is: bind_opacity_u_biased_load
+      not: true
+    - is: bind_opacity_u_biased_fmul0
+      not: true
+    - is: bind_opacity_u_biased_fmul1
+      not: true
+    - is: bind_opacity_u_biased_fadd0
+      not: true
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_u_biased_fadd1_rule
+    match:
+    - opcode: fadd
+      match_capture: opacity_coord_u_biased
+      operands:
+      - index: 1
+        kind: call
+        instruction:
+          opcode: LoadInput
+          operands:
+          - {index: 1, kind: constant, capture: opacity_u_sig_biased}
+          - {index: 2, kind: constant, capture: opacity_u_row_biased}
+          - {index: 3, kind: constant, capture: opacity_u_col_biased}
+- kind: apply_rule
+  name: bind_opacity_u_biased_fmad1
+  condition:
+    and:
+    - or:
+      - is: bind_opacity_sample_biased_direct
+      - is: bind_opacity_sample_biased_fadd1
+      - is: bind_opacity_sample_biased_fadd0
+      - is: bind_opacity_sample_biased_fmul0
+      - is: bind_opacity_sample_biased_fmul1
+      - is: bind_opacity_sample_biased_saturate
+    - is: bind_opacity_u_biased_load
+      not: true
+    - is: bind_opacity_u_biased_fmul0
+      not: true
+    - is: bind_opacity_u_biased_fmul1
+      not: true
+    - is: bind_opacity_u_biased_fadd0
+      not: true
+    - is: bind_opacity_u_biased_fadd1
+      not: true
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_u_biased_fmad1_rule
+    match:
+    - opcode: FMad
+      match_capture: opacity_coord_u_biased
+      operands:
+      - index: 1
+        kind: call
+        instruction:
+          opcode: LoadInput
+          operands:
+          - {index: 1, kind: constant, capture: opacity_u_sig_biased}
+          - {index: 2, kind: constant, capture: opacity_u_row_biased}
+          - {index: 3, kind: constant, capture: opacity_u_col_biased}
+- kind: apply_rule
+  name: bind_opacity_u_biased_fmad2
+  condition:
+    and:
+    - or:
+      - is: bind_opacity_sample_biased_direct
+      - is: bind_opacity_sample_biased_fadd1
+      - is: bind_opacity_sample_biased_fadd0
+      - is: bind_opacity_sample_biased_fmul0
+      - is: bind_opacity_sample_biased_fmul1
+      - is: bind_opacity_sample_biased_saturate
+    - is: bind_opacity_u_biased_load
+      not: true
+    - is: bind_opacity_u_biased_fmul0
+      not: true
+    - is: bind_opacity_u_biased_fmul1
+      not: true
+    - is: bind_opacity_u_biased_fadd0
+      not: true
+    - is: bind_opacity_u_biased_fadd1
+      not: true
+    - is: bind_opacity_u_biased_fmad1
+      not: true
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_u_biased_fmad2_rule
+    match:
+    - opcode: FMad
+      match_capture: opacity_coord_u_biased
+      operands:
+      - index: 2
+        kind: call
+        instruction:
+          opcode: LoadInput
+          operands:
+          - {index: 1, kind: constant, capture: opacity_u_sig_biased}
+          - {index: 2, kind: constant, capture: opacity_u_row_biased}
+          - {index: 3, kind: constant, capture: opacity_u_col_biased}
+- kind: apply_rule
+  name: bind_opacity_v_biased_load
+  condition:
+    or:
+    - is: bind_opacity_sample_biased_direct
+    - is: bind_opacity_sample_biased_fadd1
+    - is: bind_opacity_sample_biased_fadd0
+    - is: bind_opacity_sample_biased_fmul0
+    - is: bind_opacity_sample_biased_fmul1
+    - is: bind_opacity_sample_biased_saturate
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_v_biased_load_rule
+    match:
+    - opcode: LoadInput
+      match_capture: opacity_coord_v_biased
+      operands:
+      - {index: 1, kind: constant, capture: opacity_v_sig_biased}
+      - {index: 2, kind: constant, capture: opacity_v_row_biased}
+      - {index: 3, kind: constant, capture: opacity_v_col_biased}
+- kind: apply_rule
+  name: bind_opacity_v_biased_fmul0
+  condition:
+    and:
+    - or:
+      - is: bind_opacity_sample_biased_direct
+      - is: bind_opacity_sample_biased_fadd1
+      - is: bind_opacity_sample_biased_fadd0
+      - is: bind_opacity_sample_biased_fmul0
+      - is: bind_opacity_sample_biased_fmul1
+      - is: bind_opacity_sample_biased_saturate
+    - is: bind_opacity_v_biased_load
+      not: true
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_v_biased_fmul0_rule
+    match:
+    - opcode: fmul
+      match_capture: opacity_coord_v_biased
+      operands:
+      - index: 0
+        kind: call
+        instruction:
+          opcode: LoadInput
+          operands:
+          - {index: 1, kind: constant, capture: opacity_v_sig_biased}
+          - {index: 2, kind: constant, capture: opacity_v_row_biased}
+          - {index: 3, kind: constant, capture: opacity_v_col_biased}
+- kind: apply_rule
+  name: bind_opacity_v_biased_fmul1
+  condition:
+    and:
+    - or:
+      - is: bind_opacity_sample_biased_direct
+      - is: bind_opacity_sample_biased_fadd1
+      - is: bind_opacity_sample_biased_fadd0
+      - is: bind_opacity_sample_biased_fmul0
+      - is: bind_opacity_sample_biased_fmul1
+      - is: bind_opacity_sample_biased_saturate
+    - is: bind_opacity_v_biased_load
+      not: true
+    - is: bind_opacity_v_biased_fmul0
+      not: true
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_v_biased_fmul1_rule
+    match:
+    - opcode: fmul
+      match_capture: opacity_coord_v_biased
+      operands:
+      - index: 1
+        kind: call
+        instruction:
+          opcode: LoadInput
+          operands:
+          - {index: 1, kind: constant, capture: opacity_v_sig_biased}
+          - {index: 2, kind: constant, capture: opacity_v_row_biased}
+          - {index: 3, kind: constant, capture: opacity_v_col_biased}
+- kind: apply_rule
+  name: bind_opacity_v_biased_fadd0
+  condition:
+    and:
+    - or:
+      - is: bind_opacity_sample_biased_direct
+      - is: bind_opacity_sample_biased_fadd1
+      - is: bind_opacity_sample_biased_fadd0
+      - is: bind_opacity_sample_biased_fmul0
+      - is: bind_opacity_sample_biased_fmul1
+      - is: bind_opacity_sample_biased_saturate
+    - is: bind_opacity_v_biased_load
+      not: true
+    - is: bind_opacity_v_biased_fmul0
+      not: true
+    - is: bind_opacity_v_biased_fmul1
+      not: true
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_v_biased_fadd0_rule
+    match:
+    - opcode: fadd
+      match_capture: opacity_coord_v_biased
+      operands:
+      - index: 0
+        kind: call
+        instruction:
+          opcode: LoadInput
+          operands:
+          - {index: 1, kind: constant, capture: opacity_v_sig_biased}
+          - {index: 2, kind: constant, capture: opacity_v_row_biased}
+          - {index: 3, kind: constant, capture: opacity_v_col_biased}
+- kind: apply_rule
+  name: bind_opacity_v_biased_fadd1
+  condition:
+    and:
+    - or:
+      - is: bind_opacity_sample_biased_direct
+      - is: bind_opacity_sample_biased_fadd1
+      - is: bind_opacity_sample_biased_fadd0
+      - is: bind_opacity_sample_biased_fmul0
+      - is: bind_opacity_sample_biased_fmul1
+      - is: bind_opacity_sample_biased_saturate
+    - is: bind_opacity_v_biased_load
+      not: true
+    - is: bind_opacity_v_biased_fmul0
+      not: true
+    - is: bind_opacity_v_biased_fmul1
+      not: true
+    - is: bind_opacity_v_biased_fadd0
+      not: true
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_v_biased_fadd1_rule
+    match:
+    - opcode: fadd
+      match_capture: opacity_coord_v_biased
+      operands:
+      - index: 1
+        kind: call
+        instruction:
+          opcode: LoadInput
+          operands:
+          - {index: 1, kind: constant, capture: opacity_v_sig_biased}
+          - {index: 2, kind: constant, capture: opacity_v_row_biased}
+          - {index: 3, kind: constant, capture: opacity_v_col_biased}
+- kind: apply_rule
+  name: bind_opacity_v_biased_fmad1
+  condition:
+    and:
+    - or:
+      - is: bind_opacity_sample_biased_direct
+      - is: bind_opacity_sample_biased_fadd1
+      - is: bind_opacity_sample_biased_fadd0
+      - is: bind_opacity_sample_biased_fmul0
+      - is: bind_opacity_sample_biased_fmul1
+      - is: bind_opacity_sample_biased_saturate
+    - is: bind_opacity_v_biased_load
+      not: true
+    - is: bind_opacity_v_biased_fmul0
+      not: true
+    - is: bind_opacity_v_biased_fmul1
+      not: true
+    - is: bind_opacity_v_biased_fadd0
+      not: true
+    - is: bind_opacity_v_biased_fadd1
+      not: true
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_v_biased_fmad1_rule
+    match:
+    - opcode: FMad
+      match_capture: opacity_coord_v_biased
+      operands:
+      - index: 1
+        kind: call
+        instruction:
+          opcode: LoadInput
+          operands:
+          - {index: 1, kind: constant, capture: opacity_v_sig_biased}
+          - {index: 2, kind: constant, capture: opacity_v_row_biased}
+          - {index: 3, kind: constant, capture: opacity_v_col_biased}
+- kind: apply_rule
+  name: bind_opacity_v_biased_fmad2
+  condition:
+    and:
+    - or:
+      - is: bind_opacity_sample_biased_direct
+      - is: bind_opacity_sample_biased_fadd1
+      - is: bind_opacity_sample_biased_fadd0
+      - is: bind_opacity_sample_biased_fmul0
+      - is: bind_opacity_sample_biased_fmul1
+      - is: bind_opacity_sample_biased_saturate
+    - is: bind_opacity_v_biased_load
+      not: true
+    - is: bind_opacity_v_biased_fmul0
+      not: true
+    - is: bind_opacity_v_biased_fmul1
+      not: true
+    - is: bind_opacity_v_biased_fadd0
+      not: true
+    - is: bind_opacity_v_biased_fadd1
+      not: true
+    - is: bind_opacity_v_biased_fmad1
+      not: true
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_v_biased_fmad2_rule
+    match:
+    - opcode: FMad
+      match_capture: opacity_coord_v_biased
+      operands:
+      - index: 2
+        kind: call
+        instruction:
+          opcode: LoadInput
+          operands:
+          - {index: 1, kind: constant, capture: opacity_v_sig_biased}
+          - {index: 2, kind: constant, capture: opacity_v_row_biased}
+          - {index: 3, kind: constant, capture: opacity_v_col_biased}
+- kind: apply_rule
+  name: apply_material_layer_offset_biased_local
+  condition:
+    and:
+    - eq:
+        lhs: material_noise_mode
+        rhs: 1
+    - is: use_fast_noise_texture
+    - or:
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 8
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 16
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 32
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 64
+    - and:
+      - is: identify_coverage_gate_biased
+      - or:
+        - is: identify_coverage_discard_biased_direct
+        - is: identify_coverage_discard_biased_phi0
+        - is: identify_coverage_discard_biased_phi1
+    - eq:
+        lhs: material_hash_source
+        rhs: 2
+    - gt:
+        lhs: material_layer_cell_size
+        rhs: 0.0
+    - and:
+      - is: identify_hash_view
+      - is: identify_hash_position_biased
+      - is: identify_hash_primitive
+  rewrite_mode: before
+  match_mode: first
+  required: false
+  rule:
+    name: apply_material_layer_offset_biased_local_rule
+    match:
+    - opcode: TextureLoad
+      match_capture: coverage_noise_load_biased
+    emit:
+    - opcode: LoadInput
+      name: geometry_screen_z_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [4]}
+      - {index: 1, kind: call, capture: geometry_signature_biased}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [0]}
+      - {index: 3, kind: constant, component_type: I8, constant_int_values: [2]}
+      - {index: 4, kind: undefined}
+    - opcode: CBufferLoadLegacy
+      name: geometry_sv_matrix_0_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [59]}
+      - {index: 1, kind: call, capture: geometry_view_handle}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [52]}
+    - name: geometry_sv_matrix_0_0_m3_biased
+      aggregate: geometry_sv_matrix_0_m3_biased
+      extract_index: 0
+    - name: geometry_sv_matrix_0_1_m3_biased
+      aggregate: geometry_sv_matrix_0_m3_biased
+      extract_index: 1
+    - name: geometry_sv_matrix_0_2_m3_biased
+      aggregate: geometry_sv_matrix_0_m3_biased
+      extract_index: 2
+    - name: geometry_sv_matrix_0_3_m3_biased
+      aggregate: geometry_sv_matrix_0_m3_biased
+      extract_index: 3
+    - opcode: CBufferLoadLegacy
+      name: geometry_sv_matrix_1_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [59]}
+      - {index: 1, kind: call, capture: geometry_view_handle}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [53]}
+    - name: geometry_sv_matrix_1_0_m3_biased
+      aggregate: geometry_sv_matrix_1_m3_biased
+      extract_index: 0
+    - name: geometry_sv_matrix_1_1_m3_biased
+      aggregate: geometry_sv_matrix_1_m3_biased
+      extract_index: 1
+    - name: geometry_sv_matrix_1_2_m3_biased
+      aggregate: geometry_sv_matrix_1_m3_biased
+      extract_index: 2
+    - name: geometry_sv_matrix_1_3_m3_biased
+      aggregate: geometry_sv_matrix_1_m3_biased
+      extract_index: 3
+    - opcode: CBufferLoadLegacy
+      name: geometry_sv_matrix_2_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [59]}
+      - {index: 1, kind: call, capture: geometry_view_handle}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [54]}
+    - name: geometry_sv_matrix_2_0_m3_biased
+      aggregate: geometry_sv_matrix_2_m3_biased
+      extract_index: 0
+    - name: geometry_sv_matrix_2_1_m3_biased
+      aggregate: geometry_sv_matrix_2_m3_biased
+      extract_index: 1
+    - name: geometry_sv_matrix_2_2_m3_biased
+      aggregate: geometry_sv_matrix_2_m3_biased
+      extract_index: 2
+    - name: geometry_sv_matrix_2_3_m3_biased
+      aggregate: geometry_sv_matrix_2_m3_biased
+      extract_index: 3
+    - opcode: CBufferLoadLegacy
+      name: geometry_sv_matrix_3_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [59]}
+      - {index: 1, kind: call, capture: geometry_view_handle}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [55]}
+    - name: geometry_sv_matrix_3_0_m3_biased
+      aggregate: geometry_sv_matrix_3_m3_biased
+      extract_index: 0
+    - name: geometry_sv_matrix_3_1_m3_biased
+      aggregate: geometry_sv_matrix_3_m3_biased
+      extract_index: 1
+    - name: geometry_sv_matrix_3_2_m3_biased
+      aggregate: geometry_sv_matrix_3_m3_biased
+      extract_index: 2
+    - name: geometry_sv_matrix_3_3_m3_biased
+      aggregate: geometry_sv_matrix_3_m3_biased
+      extract_index: 3
+    - opcode: fmul
+      name: geometry_h_0_mul0_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_x_biased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_0_0_m3_biased}
+    - opcode: fmul
+      name: geometry_h_0_mul1_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_y_biased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_1_0_m3_biased}
+    - opcode: fmul
+      name: geometry_h_0_mul2_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_z_m3_biased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_2_0_m3_biased}
+    - opcode: fadd
+      name: geometry_h_0_sum_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_0_mul0_m3_biased}
+      - {index: 1, kind: call, capture: geometry_h_0_mul1_m3_biased}
+    - opcode: fadd
+      name: geometry_h_0_sum2_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_0_sum_m3_biased}
+      - {index: 1, kind: call, capture: geometry_h_0_mul2_m3_biased}
+    - opcode: fadd
+      name: geometry_h_0_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_0_sum2_m3_biased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_3_0_m3_biased}
+    - opcode: fmul
+      name: geometry_h_1_mul0_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_x_biased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_0_1_m3_biased}
+    - opcode: fmul
+      name: geometry_h_1_mul1_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_y_biased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_1_1_m3_biased}
+    - opcode: fmul
+      name: geometry_h_1_mul2_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_z_m3_biased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_2_1_m3_biased}
+    - opcode: fadd
+      name: geometry_h_1_sum_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_1_mul0_m3_biased}
+      - {index: 1, kind: call, capture: geometry_h_1_mul1_m3_biased}
+    - opcode: fadd
+      name: geometry_h_1_sum2_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_1_sum_m3_biased}
+      - {index: 1, kind: call, capture: geometry_h_1_mul2_m3_biased}
+    - opcode: fadd
+      name: geometry_h_1_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_1_sum2_m3_biased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_3_1_m3_biased}
+    - opcode: fmul
+      name: geometry_h_2_mul0_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_x_biased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_0_2_m3_biased}
+    - opcode: fmul
+      name: geometry_h_2_mul1_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_y_biased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_1_2_m3_biased}
+    - opcode: fmul
+      name: geometry_h_2_mul2_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_z_m3_biased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_2_2_m3_biased}
+    - opcode: fadd
+      name: geometry_h_2_sum_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_2_mul0_m3_biased}
+      - {index: 1, kind: call, capture: geometry_h_2_mul1_m3_biased}
+    - opcode: fadd
+      name: geometry_h_2_sum2_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_2_sum_m3_biased}
+      - {index: 1, kind: call, capture: geometry_h_2_mul2_m3_biased}
+    - opcode: fadd
+      name: geometry_h_2_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_2_sum2_m3_biased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_3_2_m3_biased}
+    - opcode: fmul
+      name: geometry_h_3_mul0_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_x_biased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_0_3_m3_biased}
+    - opcode: fmul
+      name: geometry_h_3_mul1_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_y_biased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_1_3_m3_biased}
+    - opcode: fmul
+      name: geometry_h_3_mul2_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_z_m3_biased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_2_3_m3_biased}
+    - opcode: fadd
+      name: geometry_h_3_sum_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_3_mul0_m3_biased}
+      - {index: 1, kind: call, capture: geometry_h_3_mul1_m3_biased}
+    - opcode: fadd
+      name: geometry_h_3_sum2_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_3_sum_m3_biased}
+      - {index: 1, kind: call, capture: geometry_h_3_mul2_m3_biased}
+    - opcode: fadd
+      name: geometry_h_3_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_3_sum2_m3_biased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_3_3_m3_biased}
+    - opcode: CBufferLoadLegacy
+      name: geometry_pretranslation_0_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [59]}
+      - {index: 1, kind: call, capture: geometry_view_handle}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [78]}
+    - name: geometry_pretranslation_0_0_m3_biased
+      aggregate: geometry_pretranslation_0_m3_biased
+      extract_index: 0
+    - name: geometry_pretranslation_0_1_m3_biased
+      aggregate: geometry_pretranslation_0_m3_biased
+      extract_index: 1
+    - name: geometry_pretranslation_0_2_m3_biased
+      aggregate: geometry_pretranslation_0_m3_biased
+      extract_index: 2
+    - name: geometry_pretranslation_0_3_m3_biased
+      aggregate: geometry_pretranslation_0_m3_biased
+      extract_index: 3
+    - opcode: fdiv
+      name: geometry_translated_x_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_0_m3_biased}
+      - {index: 1, kind: call, capture: geometry_h_3_m3_biased}
+    - opcode: fsub
+      name: geometry_world_x_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_translated_x_m3_biased}
+      - {index: 1, kind: call, capture: geometry_pretranslation_0_0_m3_biased}
+    - opcode: fdiv
+      name: geometry_translated_y_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_1_m3_biased}
+      - {index: 1, kind: call, capture: geometry_h_3_m3_biased}
+    - opcode: fsub
+      name: geometry_world_y_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_translated_y_m3_biased}
+      - {index: 1, kind: call, capture: geometry_pretranslation_0_1_m3_biased}
+    - opcode: fdiv
+      name: geometry_translated_z_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_2_m3_biased}
+      - {index: 1, kind: call, capture: geometry_h_3_m3_biased}
+    - opcode: fsub
+      name: geometry_world_z_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_translated_z_m3_biased}
+      - {index: 1, kind: call, capture: geometry_pretranslation_0_2_m3_biased}
+    - opcode: CBufferLoadLegacy
+      name: geometry_local_matrix_0_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [59]}
+      - {index: 1, kind: call, capture: geometry_primitive_handle}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [6]}
+    - name: geometry_local_matrix_0_0_m3_biased
+      aggregate: geometry_local_matrix_0_m3_biased
+      extract_index: 0
+    - name: geometry_local_matrix_0_1_m3_biased
+      aggregate: geometry_local_matrix_0_m3_biased
+      extract_index: 1
+    - name: geometry_local_matrix_0_2_m3_biased
+      aggregate: geometry_local_matrix_0_m3_biased
+      extract_index: 2
+    - name: geometry_local_matrix_0_3_m3_biased
+      aggregate: geometry_local_matrix_0_m3_biased
+      extract_index: 3
+    - opcode: CBufferLoadLegacy
+      name: geometry_local_matrix_1_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [59]}
+      - {index: 1, kind: call, capture: geometry_primitive_handle}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [7]}
+    - name: geometry_local_matrix_1_0_m3_biased
+      aggregate: geometry_local_matrix_1_m3_biased
+      extract_index: 0
+    - name: geometry_local_matrix_1_1_m3_biased
+      aggregate: geometry_local_matrix_1_m3_biased
+      extract_index: 1
+    - name: geometry_local_matrix_1_2_m3_biased
+      aggregate: geometry_local_matrix_1_m3_biased
+      extract_index: 2
+    - name: geometry_local_matrix_1_3_m3_biased
+      aggregate: geometry_local_matrix_1_m3_biased
+      extract_index: 3
+    - opcode: CBufferLoadLegacy
+      name: geometry_local_matrix_2_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [59]}
+      - {index: 1, kind: call, capture: geometry_primitive_handle}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [8]}
+    - name: geometry_local_matrix_2_0_m3_biased
+      aggregate: geometry_local_matrix_2_m3_biased
+      extract_index: 0
+    - name: geometry_local_matrix_2_1_m3_biased
+      aggregate: geometry_local_matrix_2_m3_biased
+      extract_index: 1
+    - name: geometry_local_matrix_2_2_m3_biased
+      aggregate: geometry_local_matrix_2_m3_biased
+      extract_index: 2
+    - name: geometry_local_matrix_2_3_m3_biased
+      aggregate: geometry_local_matrix_2_m3_biased
+      extract_index: 3
+    - opcode: CBufferLoadLegacy
+      name: geometry_local_matrix_3_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [59]}
+      - {index: 1, kind: call, capture: geometry_primitive_handle}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [9]}
+    - name: geometry_local_matrix_3_0_m3_biased
+      aggregate: geometry_local_matrix_3_m3_biased
+      extract_index: 0
+    - name: geometry_local_matrix_3_1_m3_biased
+      aggregate: geometry_local_matrix_3_m3_biased
+      extract_index: 1
+    - name: geometry_local_matrix_3_2_m3_biased
+      aggregate: geometry_local_matrix_3_m3_biased
+      extract_index: 2
+    - name: geometry_local_matrix_3_3_m3_biased
+      aggregate: geometry_local_matrix_3_m3_biased
+      extract_index: 3
+    - opcode: fmul
+      name: geometry_local_0_mul0_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_world_x_m3_biased}
+      - {index: 1, kind: call, capture: geometry_local_matrix_0_0_m3_biased}
+    - opcode: fmul
+      name: geometry_local_0_mul1_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_world_y_m3_biased}
+      - {index: 1, kind: call, capture: geometry_local_matrix_1_0_m3_biased}
+    - opcode: fmul
+      name: geometry_local_0_mul2_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_world_z_m3_biased}
+      - {index: 1, kind: call, capture: geometry_local_matrix_2_0_m3_biased}
+    - opcode: fadd
+      name: geometry_local_0_sum_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_local_0_mul0_m3_biased}
+      - {index: 1, kind: call, capture: geometry_local_0_mul1_m3_biased}
+    - opcode: fadd
+      name: geometry_local_0_sum2_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_local_0_sum_m3_biased}
+      - {index: 1, kind: call, capture: geometry_local_0_mul2_m3_biased}
+    - opcode: fadd
+      name: geometry_local_0_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_local_0_sum2_m3_biased}
+      - {index: 1, kind: call, capture: geometry_local_matrix_3_0_m3_biased}
+    - opcode: fmul
+      name: geometry_local_1_mul0_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_world_x_m3_biased}
+      - {index: 1, kind: call, capture: geometry_local_matrix_0_1_m3_biased}
+    - opcode: fmul
+      name: geometry_local_1_mul1_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_world_y_m3_biased}
+      - {index: 1, kind: call, capture: geometry_local_matrix_1_1_m3_biased}
+    - opcode: fmul
+      name: geometry_local_1_mul2_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_world_z_m3_biased}
+      - {index: 1, kind: call, capture: geometry_local_matrix_2_1_m3_biased}
+    - opcode: fadd
+      name: geometry_local_1_sum_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_local_1_mul0_m3_biased}
+      - {index: 1, kind: call, capture: geometry_local_1_mul1_m3_biased}
+    - opcode: fadd
+      name: geometry_local_1_sum2_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_local_1_sum_m3_biased}
+      - {index: 1, kind: call, capture: geometry_local_1_mul2_m3_biased}
+    - opcode: fadd
+      name: geometry_local_1_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_local_1_sum2_m3_biased}
+      - {index: 1, kind: call, capture: geometry_local_matrix_3_1_m3_biased}
+    - opcode: fmul
+      name: geometry_local_2_mul0_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_world_x_m3_biased}
+      - {index: 1, kind: call, capture: geometry_local_matrix_0_2_m3_biased}
+    - opcode: fmul
+      name: geometry_local_2_mul1_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_world_y_m3_biased}
+      - {index: 1, kind: call, capture: geometry_local_matrix_1_2_m3_biased}
+    - opcode: fmul
+      name: geometry_local_2_mul2_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_world_z_m3_biased}
+      - {index: 1, kind: call, capture: geometry_local_matrix_2_2_m3_biased}
+    - opcode: fadd
+      name: geometry_local_2_sum_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_local_2_mul0_m3_biased}
+      - {index: 1, kind: call, capture: geometry_local_2_mul1_m3_biased}
+    - opcode: fadd
+      name: geometry_local_2_sum2_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_local_2_sum_m3_biased}
+      - {index: 1, kind: call, capture: geometry_local_2_mul2_m3_biased}
+    - opcode: fadd
+      name: geometry_local_2_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_local_2_sum2_m3_biased}
+      - {index: 1, kind: call, capture: geometry_local_matrix_3_2_m3_biased}
+    - opcode: fdiv
+      name: m3_local_biased_inv_cell
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: F32, constant_float_values: [1.0]}
+      - {index: 1, kind: constant, component_type: F32, constant_float_values: [material_layer_cell_size]}
+    - opcode: fmul
+      name: m3_local_biased_s0
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_local_0_m3_biased}
+      - {index: 1, kind: call, capture: m3_local_biased_inv_cell}
+    - opcode: Round_ni
+      name: m3_local_biased_f0
+      result_component_type: F32
+      operands:
+      - {index: 1, kind: call, capture: m3_local_biased_s0}
+    - opcode: fptosi
+      name: m3_local_biased_i0
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_biased_f0}
+    - opcode: mul
+      name: m3_local_biased_k0
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_biased_i0}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [1597334677]}
+    - opcode: fmul
+      name: m3_local_biased_s1
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_local_1_m3_biased}
+      - {index: 1, kind: call, capture: m3_local_biased_inv_cell}
+    - opcode: Round_ni
+      name: m3_local_biased_f1
+      result_component_type: F32
+      operands:
+      - {index: 1, kind: call, capture: m3_local_biased_s1}
+    - opcode: fptosi
+      name: m3_local_biased_i1
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_biased_f1}
+    - opcode: mul
+      name: m3_local_biased_k1
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_biased_i1}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [3812015801]}
+    - opcode: fmul
+      name: m3_local_biased_s2
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_local_2_m3_biased}
+      - {index: 1, kind: call, capture: m3_local_biased_inv_cell}
+    - opcode: Round_ni
+      name: m3_local_biased_f2
+      result_component_type: F32
+      operands:
+      - {index: 1, kind: call, capture: m3_local_biased_s2}
+    - opcode: fptosi
+      name: m3_local_biased_i2
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_biased_f2}
+    - opcode: mul
+      name: m3_local_biased_k2
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_biased_i2}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [3266489917]}
+    - opcode: xor
+      name: m3_local_biased_x1
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_biased_k0}
+      - {index: 1, kind: call, capture: m3_local_biased_k1}
+    - opcode: xor
+      name: m3_local_biased_x2
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_biased_x1}
+      - {index: 1, kind: call, capture: m3_local_biased_k2}
+    - opcode: add
+      name: m3_local_biased_seed
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_biased_x2}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [2654435769]}
+    - opcode: lshr
+      name: m3_local_biased_r16a
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_biased_seed}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [16]}
+    - opcode: xor
+      name: m3_local_biased_m0
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_biased_seed}
+      - {index: 1, kind: call, capture: m3_local_biased_r16a}
+    - opcode: mul
+      name: m3_local_biased_m1
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_biased_m0}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [2246822519]}
+    - opcode: lshr
+      name: m3_local_biased_r13
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_biased_m1}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [13]}
+    - opcode: xor
+      name: m3_local_biased_m2
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_biased_m1}
+      - {index: 1, kind: call, capture: m3_local_biased_r13}
+    - opcode: mul
+      name: m3_local_biased_m3
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_biased_m2}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [3266489917]}
+    - opcode: lshr
+      name: m3_local_biased_r16b
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_biased_m3}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [16]}
+    - opcode: xor
+      name: m3_local_biased_hash
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_biased_m3}
+      - {index: 1, kind: call, capture: m3_local_biased_r16b}
+    - opcode: sub
+      name: m3_local_biased_slice_mask
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [stbn_temporal_slices]}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [1]}
+    - opcode: add
+      name: m3_local_biased_x_sum
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: coverage_x_biased}
+      - {index: 1, kind: call, capture: m3_local_biased_hash}
+    - opcode: and
+      name: m3_local_biased_x
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_biased_x_sum}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [127]}
+    - opcode: lshr
+      name: m3_local_biased_y_off
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_biased_hash}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [7]}
+    - opcode: add
+      name: m3_local_biased_y_sum
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: coverage_y_biased}
+      - {index: 1, kind: call, capture: m3_local_biased_y_off}
+    - opcode: and
+      name: m3_local_biased_y
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_biased_y_sum}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [127]}
+    - opcode: lshr
+      name: m3_local_biased_z_off
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_biased_hash}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [14]}
+    - opcode: add
+      name: m3_local_biased_z_sum
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: coverage_z_biased}
+      - {index: 1, kind: call, capture: m3_local_biased_z_off}
+    - opcode: and
+      name: m3_local_biased_z
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_biased_z_sum}
+      - {index: 1, kind: call, capture: m3_local_biased_slice_mask}
+    - opcode: TextureLoad
+      name: m3_local_biased_noise
+      result_component_type: F32
+      operands:
+      - {index: 1, kind: resource, handle: fast-noise.dds}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [0]}
+      - {index: 3, kind: call, capture: m3_local_biased_x}
+      - {index: 4, kind: call, capture: m3_local_biased_y}
+      - {index: 5, kind: call, capture: m3_local_biased_z}
+      - {index: 6, kind: undefined}
+      - {index: 7, kind: undefined}
+      - {index: 8, kind: undefined}
+    - name: m3_local_biased_noise_x
+      aggregate: m3_local_biased_noise
+      extract_index: 0
+    - opcode: fmul
+      name: m3_local_biased_scaled
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_biased_noise_x}
+      - {index: 1, kind: constant, component_type: F32, constant_float_values: [0.99609375]}
+    - opcode: fadd
+      name: m3_local_biased_threshold
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_biased_scaled}
+      - {index: 1, kind: constant, component_type: F32, constant_float_values: [0.001953125]}
+      replace_captured: coverage_threshold_biased
+- kind: apply_rule
+  name: apply_material_layer_offset_biased_world
+  condition:
+    and:
+    - eq:
+        lhs: material_noise_mode
+        rhs: 1
+    - is: use_fast_noise_texture
+    - or:
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 8
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 16
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 32
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 64
+    - and:
+      - is: identify_coverage_gate_biased
+      - or:
+        - is: identify_coverage_discard_biased_direct
+        - is: identify_coverage_discard_biased_phi0
+        - is: identify_coverage_discard_biased_phi1
+    - is: apply_material_layer_offset_biased_local
+      not: true
+    - gt:
+        lhs: material_layer_cell_size
+        rhs: 0.0
+    - and:
+      - is: identify_hash_view
+      - is: identify_hash_position_biased
+    - or:
+      - eq:
+          lhs: material_hash_source
+          rhs: 1
+      - and:
+        - eq:
+            lhs: material_hash_source
+            rhs: 2
+        - eq:
+            lhs: material_hash_fallback
+            rhs: 1
+  rewrite_mode: before
+  match_mode: first
+  required: false
+  rule:
+    name: apply_material_layer_offset_biased_world_rule
+    match:
+    - opcode: TextureLoad
+      match_capture: coverage_noise_load_biased
+    emit:
+    - opcode: LoadInput
+      name: geometry_screen_z_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [4]}
+      - {index: 1, kind: call, capture: geometry_signature_biased}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [0]}
+      - {index: 3, kind: constant, component_type: I8, constant_int_values: [2]}
+      - {index: 4, kind: undefined}
+    - opcode: CBufferLoadLegacy
+      name: geometry_sv_matrix_0_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [59]}
+      - {index: 1, kind: call, capture: geometry_view_handle}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [52]}
+    - name: geometry_sv_matrix_0_0_m3_biased
+      aggregate: geometry_sv_matrix_0_m3_biased
+      extract_index: 0
+    - name: geometry_sv_matrix_0_1_m3_biased
+      aggregate: geometry_sv_matrix_0_m3_biased
+      extract_index: 1
+    - name: geometry_sv_matrix_0_2_m3_biased
+      aggregate: geometry_sv_matrix_0_m3_biased
+      extract_index: 2
+    - name: geometry_sv_matrix_0_3_m3_biased
+      aggregate: geometry_sv_matrix_0_m3_biased
+      extract_index: 3
+    - opcode: CBufferLoadLegacy
+      name: geometry_sv_matrix_1_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [59]}
+      - {index: 1, kind: call, capture: geometry_view_handle}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [53]}
+    - name: geometry_sv_matrix_1_0_m3_biased
+      aggregate: geometry_sv_matrix_1_m3_biased
+      extract_index: 0
+    - name: geometry_sv_matrix_1_1_m3_biased
+      aggregate: geometry_sv_matrix_1_m3_biased
+      extract_index: 1
+    - name: geometry_sv_matrix_1_2_m3_biased
+      aggregate: geometry_sv_matrix_1_m3_biased
+      extract_index: 2
+    - name: geometry_sv_matrix_1_3_m3_biased
+      aggregate: geometry_sv_matrix_1_m3_biased
+      extract_index: 3
+    - opcode: CBufferLoadLegacy
+      name: geometry_sv_matrix_2_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [59]}
+      - {index: 1, kind: call, capture: geometry_view_handle}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [54]}
+    - name: geometry_sv_matrix_2_0_m3_biased
+      aggregate: geometry_sv_matrix_2_m3_biased
+      extract_index: 0
+    - name: geometry_sv_matrix_2_1_m3_biased
+      aggregate: geometry_sv_matrix_2_m3_biased
+      extract_index: 1
+    - name: geometry_sv_matrix_2_2_m3_biased
+      aggregate: geometry_sv_matrix_2_m3_biased
+      extract_index: 2
+    - name: geometry_sv_matrix_2_3_m3_biased
+      aggregate: geometry_sv_matrix_2_m3_biased
+      extract_index: 3
+    - opcode: CBufferLoadLegacy
+      name: geometry_sv_matrix_3_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [59]}
+      - {index: 1, kind: call, capture: geometry_view_handle}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [55]}
+    - name: geometry_sv_matrix_3_0_m3_biased
+      aggregate: geometry_sv_matrix_3_m3_biased
+      extract_index: 0
+    - name: geometry_sv_matrix_3_1_m3_biased
+      aggregate: geometry_sv_matrix_3_m3_biased
+      extract_index: 1
+    - name: geometry_sv_matrix_3_2_m3_biased
+      aggregate: geometry_sv_matrix_3_m3_biased
+      extract_index: 2
+    - name: geometry_sv_matrix_3_3_m3_biased
+      aggregate: geometry_sv_matrix_3_m3_biased
+      extract_index: 3
+    - opcode: fmul
+      name: geometry_h_0_mul0_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_x_biased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_0_0_m3_biased}
+    - opcode: fmul
+      name: geometry_h_0_mul1_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_y_biased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_1_0_m3_biased}
+    - opcode: fmul
+      name: geometry_h_0_mul2_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_z_m3_biased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_2_0_m3_biased}
+    - opcode: fadd
+      name: geometry_h_0_sum_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_0_mul0_m3_biased}
+      - {index: 1, kind: call, capture: geometry_h_0_mul1_m3_biased}
+    - opcode: fadd
+      name: geometry_h_0_sum2_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_0_sum_m3_biased}
+      - {index: 1, kind: call, capture: geometry_h_0_mul2_m3_biased}
+    - opcode: fadd
+      name: geometry_h_0_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_0_sum2_m3_biased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_3_0_m3_biased}
+    - opcode: fmul
+      name: geometry_h_1_mul0_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_x_biased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_0_1_m3_biased}
+    - opcode: fmul
+      name: geometry_h_1_mul1_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_y_biased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_1_1_m3_biased}
+    - opcode: fmul
+      name: geometry_h_1_mul2_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_z_m3_biased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_2_1_m3_biased}
+    - opcode: fadd
+      name: geometry_h_1_sum_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_1_mul0_m3_biased}
+      - {index: 1, kind: call, capture: geometry_h_1_mul1_m3_biased}
+    - opcode: fadd
+      name: geometry_h_1_sum2_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_1_sum_m3_biased}
+      - {index: 1, kind: call, capture: geometry_h_1_mul2_m3_biased}
+    - opcode: fadd
+      name: geometry_h_1_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_1_sum2_m3_biased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_3_1_m3_biased}
+    - opcode: fmul
+      name: geometry_h_2_mul0_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_x_biased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_0_2_m3_biased}
+    - opcode: fmul
+      name: geometry_h_2_mul1_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_y_biased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_1_2_m3_biased}
+    - opcode: fmul
+      name: geometry_h_2_mul2_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_z_m3_biased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_2_2_m3_biased}
+    - opcode: fadd
+      name: geometry_h_2_sum_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_2_mul0_m3_biased}
+      - {index: 1, kind: call, capture: geometry_h_2_mul1_m3_biased}
+    - opcode: fadd
+      name: geometry_h_2_sum2_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_2_sum_m3_biased}
+      - {index: 1, kind: call, capture: geometry_h_2_mul2_m3_biased}
+    - opcode: fadd
+      name: geometry_h_2_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_2_sum2_m3_biased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_3_2_m3_biased}
+    - opcode: fmul
+      name: geometry_h_3_mul0_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_x_biased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_0_3_m3_biased}
+    - opcode: fmul
+      name: geometry_h_3_mul1_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_y_biased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_1_3_m3_biased}
+    - opcode: fmul
+      name: geometry_h_3_mul2_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_z_m3_biased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_2_3_m3_biased}
+    - opcode: fadd
+      name: geometry_h_3_sum_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_3_mul0_m3_biased}
+      - {index: 1, kind: call, capture: geometry_h_3_mul1_m3_biased}
+    - opcode: fadd
+      name: geometry_h_3_sum2_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_3_sum_m3_biased}
+      - {index: 1, kind: call, capture: geometry_h_3_mul2_m3_biased}
+    - opcode: fadd
+      name: geometry_h_3_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_3_sum2_m3_biased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_3_3_m3_biased}
+    - opcode: CBufferLoadLegacy
+      name: geometry_pretranslation_0_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [59]}
+      - {index: 1, kind: call, capture: geometry_view_handle}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [78]}
+    - name: geometry_pretranslation_0_0_m3_biased
+      aggregate: geometry_pretranslation_0_m3_biased
+      extract_index: 0
+    - name: geometry_pretranslation_0_1_m3_biased
+      aggregate: geometry_pretranslation_0_m3_biased
+      extract_index: 1
+    - name: geometry_pretranslation_0_2_m3_biased
+      aggregate: geometry_pretranslation_0_m3_biased
+      extract_index: 2
+    - name: geometry_pretranslation_0_3_m3_biased
+      aggregate: geometry_pretranslation_0_m3_biased
+      extract_index: 3
+    - opcode: fdiv
+      name: geometry_translated_x_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_0_m3_biased}
+      - {index: 1, kind: call, capture: geometry_h_3_m3_biased}
+    - opcode: fsub
+      name: geometry_world_x_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_translated_x_m3_biased}
+      - {index: 1, kind: call, capture: geometry_pretranslation_0_0_m3_biased}
+    - opcode: fdiv
+      name: geometry_translated_y_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_1_m3_biased}
+      - {index: 1, kind: call, capture: geometry_h_3_m3_biased}
+    - opcode: fsub
+      name: geometry_world_y_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_translated_y_m3_biased}
+      - {index: 1, kind: call, capture: geometry_pretranslation_0_1_m3_biased}
+    - opcode: fdiv
+      name: geometry_translated_z_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_2_m3_biased}
+      - {index: 1, kind: call, capture: geometry_h_3_m3_biased}
+    - opcode: fsub
+      name: geometry_world_z_m3_biased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_translated_z_m3_biased}
+      - {index: 1, kind: call, capture: geometry_pretranslation_0_2_m3_biased}
+    - opcode: fdiv
+      name: m3_world_biased_inv_cell
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: F32, constant_float_values: [1.0]}
+      - {index: 1, kind: constant, component_type: F32, constant_float_values: [material_layer_cell_size]}
+    - opcode: fmul
+      name: m3_world_biased_s0
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_world_x_m3_biased}
+      - {index: 1, kind: call, capture: m3_world_biased_inv_cell}
+    - opcode: Round_ni
+      name: m3_world_biased_f0
+      result_component_type: F32
+      operands:
+      - {index: 1, kind: call, capture: m3_world_biased_s0}
+    - opcode: fptosi
+      name: m3_world_biased_i0
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_biased_f0}
+    - opcode: mul
+      name: m3_world_biased_k0
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_biased_i0}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [1597334677]}
+    - opcode: fmul
+      name: m3_world_biased_s1
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_world_y_m3_biased}
+      - {index: 1, kind: call, capture: m3_world_biased_inv_cell}
+    - opcode: Round_ni
+      name: m3_world_biased_f1
+      result_component_type: F32
+      operands:
+      - {index: 1, kind: call, capture: m3_world_biased_s1}
+    - opcode: fptosi
+      name: m3_world_biased_i1
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_biased_f1}
+    - opcode: mul
+      name: m3_world_biased_k1
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_biased_i1}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [3812015801]}
+    - opcode: fmul
+      name: m3_world_biased_s2
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_world_z_m3_biased}
+      - {index: 1, kind: call, capture: m3_world_biased_inv_cell}
+    - opcode: Round_ni
+      name: m3_world_biased_f2
+      result_component_type: F32
+      operands:
+      - {index: 1, kind: call, capture: m3_world_biased_s2}
+    - opcode: fptosi
+      name: m3_world_biased_i2
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_biased_f2}
+    - opcode: mul
+      name: m3_world_biased_k2
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_biased_i2}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [3266489917]}
+    - opcode: xor
+      name: m3_world_biased_x1
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_biased_k0}
+      - {index: 1, kind: call, capture: m3_world_biased_k1}
+    - opcode: xor
+      name: m3_world_biased_x2
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_biased_x1}
+      - {index: 1, kind: call, capture: m3_world_biased_k2}
+    - opcode: add
+      name: m3_world_biased_seed
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_biased_x2}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [2654435769]}
+    - opcode: lshr
+      name: m3_world_biased_r16a
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_biased_seed}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [16]}
+    - opcode: xor
+      name: m3_world_biased_m0
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_biased_seed}
+      - {index: 1, kind: call, capture: m3_world_biased_r16a}
+    - opcode: mul
+      name: m3_world_biased_m1
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_biased_m0}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [2246822519]}
+    - opcode: lshr
+      name: m3_world_biased_r13
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_biased_m1}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [13]}
+    - opcode: xor
+      name: m3_world_biased_m2
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_biased_m1}
+      - {index: 1, kind: call, capture: m3_world_biased_r13}
+    - opcode: mul
+      name: m3_world_biased_m3
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_biased_m2}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [3266489917]}
+    - opcode: lshr
+      name: m3_world_biased_r16b
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_biased_m3}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [16]}
+    - opcode: xor
+      name: m3_world_biased_hash
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_biased_m3}
+      - {index: 1, kind: call, capture: m3_world_biased_r16b}
+    - opcode: sub
+      name: m3_world_biased_slice_mask
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [stbn_temporal_slices]}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [1]}
+    - opcode: add
+      name: m3_world_biased_x_sum
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: coverage_x_biased}
+      - {index: 1, kind: call, capture: m3_world_biased_hash}
+    - opcode: and
+      name: m3_world_biased_x
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_biased_x_sum}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [127]}
+    - opcode: lshr
+      name: m3_world_biased_y_off
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_biased_hash}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [7]}
+    - opcode: add
+      name: m3_world_biased_y_sum
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: coverage_y_biased}
+      - {index: 1, kind: call, capture: m3_world_biased_y_off}
+    - opcode: and
+      name: m3_world_biased_y
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_biased_y_sum}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [127]}
+    - opcode: lshr
+      name: m3_world_biased_z_off
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_biased_hash}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [14]}
+    - opcode: add
+      name: m3_world_biased_z_sum
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: coverage_z_biased}
+      - {index: 1, kind: call, capture: m3_world_biased_z_off}
+    - opcode: and
+      name: m3_world_biased_z
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_biased_z_sum}
+      - {index: 1, kind: call, capture: m3_world_biased_slice_mask}
+    - opcode: TextureLoad
+      name: m3_world_biased_noise
+      result_component_type: F32
+      operands:
+      - {index: 1, kind: resource, handle: fast-noise.dds}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [0]}
+      - {index: 3, kind: call, capture: m3_world_biased_x}
+      - {index: 4, kind: call, capture: m3_world_biased_y}
+      - {index: 5, kind: call, capture: m3_world_biased_z}
+      - {index: 6, kind: undefined}
+      - {index: 7, kind: undefined}
+      - {index: 8, kind: undefined}
+    - name: m3_world_biased_noise_x
+      aggregate: m3_world_biased_noise
+      extract_index: 0
+    - opcode: fmul
+      name: m3_world_biased_scaled
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_biased_noise_x}
+      - {index: 1, kind: constant, component_type: F32, constant_float_values: [0.99609375]}
+    - opcode: fadd
+      name: m3_world_biased_threshold
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_biased_scaled}
+      - {index: 1, kind: constant, component_type: F32, constant_float_values: [0.001953125]}
+      replace_captured: coverage_threshold_biased
+- kind: apply_rule
+  name: apply_material_layer_offset_biased_uv
+  condition:
+    and:
+    - eq:
+        lhs: material_noise_mode
+        rhs: 1
+    - is: use_fast_noise_texture
+    - or:
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 8
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 16
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 32
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 64
+    - and:
+      - is: identify_coverage_gate_biased
+      - or:
+        - is: identify_coverage_discard_biased_direct
+        - is: identify_coverage_discard_biased_phi0
+        - is: identify_coverage_discard_biased_phi1
+    - is: apply_material_layer_offset_biased_local
+      not: true
+    - is: apply_material_layer_offset_biased_world
+      not: true
+    - gt:
+        lhs: material_layer_uv_cells
+        rhs: 0.0
+    - and:
+      - or:
+        - is: bind_opacity_u_biased_load
+        - is: bind_opacity_u_biased_fmul0
+        - is: bind_opacity_u_biased_fmul1
+        - is: bind_opacity_u_biased_fadd0
+        - is: bind_opacity_u_biased_fadd1
+        - is: bind_opacity_u_biased_fmad1
+        - is: bind_opacity_u_biased_fmad2
+      - or:
+        - is: bind_opacity_v_biased_load
+        - is: bind_opacity_v_biased_fmul0
+        - is: bind_opacity_v_biased_fmul1
+        - is: bind_opacity_v_biased_fadd0
+        - is: bind_opacity_v_biased_fadd1
+        - is: bind_opacity_v_biased_fmad1
+        - is: bind_opacity_v_biased_fmad2
+    - or:
+      - eq:
+          lhs: material_hash_source
+          rhs: 0
+      - eq:
+          lhs: material_hash_fallback
+          rhs: 0
+  rewrite_mode: before
+  match_mode: first
+  required: false
+  rule:
+    name: apply_material_layer_offset_biased_uv_rule
+    match:
+    - opcode: TextureLoad
+      match_capture: coverage_noise_load_biased
+    emit:
+    - opcode: LoadInput
+      name: m3_uv_biased_uv_u_biased
+      result_component_type: F32
+      operands:
+      - {index: 1, kind: call, capture: opacity_u_sig_biased}
+      - {index: 2, kind: call, capture: opacity_u_row_biased}
+      - {index: 3, kind: call, capture: opacity_u_col_biased}
+      - {index: 4, kind: undefined}
+    - opcode: LoadInput
+      name: m3_uv_biased_uv_v_biased
+      result_component_type: F32
+      operands:
+      - {index: 1, kind: call, capture: opacity_v_sig_biased}
+      - {index: 2, kind: call, capture: opacity_v_row_biased}
+      - {index: 3, kind: call, capture: opacity_v_col_biased}
+      - {index: 4, kind: undefined}
+    - opcode: fmul
+      name: m3_uv_biased_s0
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_biased_uv_u_biased}
+      - {index: 1, kind: constant, component_type: F32, constant_float_values: [material_layer_uv_cells]}
+    - opcode: Round_ni
+      name: m3_uv_biased_f0
+      result_component_type: F32
+      operands:
+      - {index: 1, kind: call, capture: m3_uv_biased_s0}
+    - opcode: fptosi
+      name: m3_uv_biased_i0
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_biased_f0}
+    - opcode: mul
+      name: m3_uv_biased_k0
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_biased_i0}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [1597334677]}
+    - opcode: fmul
+      name: m3_uv_biased_s1
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_biased_uv_v_biased}
+      - {index: 1, kind: constant, component_type: F32, constant_float_values: [material_layer_uv_cells]}
+    - opcode: Round_ni
+      name: m3_uv_biased_f1
+      result_component_type: F32
+      operands:
+      - {index: 1, kind: call, capture: m3_uv_biased_s1}
+    - opcode: fptosi
+      name: m3_uv_biased_i1
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_biased_f1}
+    - opcode: mul
+      name: m3_uv_biased_k1
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_biased_i1}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [3812015801]}
+    - opcode: xor
+      name: m3_uv_biased_x1
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_biased_k0}
+      - {index: 1, kind: call, capture: m3_uv_biased_k1}
+    - opcode: add
+      name: m3_uv_biased_seed
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_biased_x1}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [2654435769]}
+    - opcode: lshr
+      name: m3_uv_biased_r16a
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_biased_seed}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [16]}
+    - opcode: xor
+      name: m3_uv_biased_m0
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_biased_seed}
+      - {index: 1, kind: call, capture: m3_uv_biased_r16a}
+    - opcode: mul
+      name: m3_uv_biased_m1
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_biased_m0}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [2246822519]}
+    - opcode: lshr
+      name: m3_uv_biased_r13
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_biased_m1}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [13]}
+    - opcode: xor
+      name: m3_uv_biased_m2
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_biased_m1}
+      - {index: 1, kind: call, capture: m3_uv_biased_r13}
+    - opcode: mul
+      name: m3_uv_biased_m3
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_biased_m2}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [3266489917]}
+    - opcode: lshr
+      name: m3_uv_biased_r16b
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_biased_m3}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [16]}
+    - opcode: xor
+      name: m3_uv_biased_hash
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_biased_m3}
+      - {index: 1, kind: call, capture: m3_uv_biased_r16b}
+    - opcode: sub
+      name: m3_uv_biased_slice_mask
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [stbn_temporal_slices]}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [1]}
+    - opcode: add
+      name: m3_uv_biased_x_sum
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: coverage_x_biased}
+      - {index: 1, kind: call, capture: m3_uv_biased_hash}
+    - opcode: and
+      name: m3_uv_biased_x
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_biased_x_sum}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [127]}
+    - opcode: lshr
+      name: m3_uv_biased_y_off
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_biased_hash}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [7]}
+    - opcode: add
+      name: m3_uv_biased_y_sum
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: coverage_y_biased}
+      - {index: 1, kind: call, capture: m3_uv_biased_y_off}
+    - opcode: and
+      name: m3_uv_biased_y
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_biased_y_sum}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [127]}
+    - opcode: lshr
+      name: m3_uv_biased_z_off
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_biased_hash}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [14]}
+    - opcode: add
+      name: m3_uv_biased_z_sum
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: coverage_z_biased}
+      - {index: 1, kind: call, capture: m3_uv_biased_z_off}
+    - opcode: and
+      name: m3_uv_biased_z
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_biased_z_sum}
+      - {index: 1, kind: call, capture: m3_uv_biased_slice_mask}
+    - opcode: TextureLoad
+      name: m3_uv_biased_noise
+      result_component_type: F32
+      operands:
+      - {index: 1, kind: resource, handle: fast-noise.dds}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [0]}
+      - {index: 3, kind: call, capture: m3_uv_biased_x}
+      - {index: 4, kind: call, capture: m3_uv_biased_y}
+      - {index: 5, kind: call, capture: m3_uv_biased_z}
+      - {index: 6, kind: undefined}
+      - {index: 7, kind: undefined}
+      - {index: 8, kind: undefined}
+    - name: m3_uv_biased_noise_x
+      aggregate: m3_uv_biased_noise
+      extract_index: 0
+    - opcode: fmul
+      name: m3_uv_biased_scaled
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_biased_noise_x}
+      - {index: 1, kind: constant, component_type: F32, constant_float_values: [0.99609375]}
+    - opcode: fadd
+      name: m3_uv_biased_threshold
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_biased_scaled}
+      - {index: 1, kind: constant, component_type: F32, constant_float_values: [0.001953125]}
+      replace_captured: coverage_threshold_biased
+- kind: apply_rule
+  name: identify_coverage_gate_unbiased
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: identify_coverage_gate_unbiased_rule
+    match:
+    - opcode: fcmp
+      operands:
+      - index: 0
+        kind: call
+        instruction:
+          opcode: select
+          operands:
+          - index: 0
+            kind: call
+            instruction:
+              opcode: fcmp
+              operands:
+              - {index: 0, kind: call, capture: coverage_opacity_unbiased}
+              - index: 1
+                kind: call
+                capture: coverage_threshold_unbiased
+                instruction:
+                  opcode: fmul
+                  operands:
+                  - index: 0
+                    kind: call
+                    capture: coverage_noise_unbiased
+                    instruction:
+                      opcode: extractvalue
+                      extract_index: 0
+                      operands:
+                      - index: 0
+                        kind: call
+                        capture: coverage_noise_load_unbiased
+                        instruction:
+                          opcode: TextureLoad
+                          operands:
+                          - {index: 1, kind: resource, resource_class: SRV, resource_kind: Texture3D, resource_name_like: .*(SpatiotemporalBlueNoise|fast-noise).*}
+                          - {index: 3, kind: call, capture: coverage_x_unbiased}
+                          - {index: 4, kind: call, capture: coverage_y_unbiased}
+                          - {index: 5, kind: call, capture: coverage_z_unbiased}
+                  - {index: 1, kind: constant, constant_float_values: [0.99609375]}
+          - {index: 1, kind: constant, constant_float_values: [1.0]}
+          - {index: 2, kind: constant, constant_float_values: [-1.0]}
+      - {index: 1, kind: constant, constant_float_values: [0.0]}
+      capture: coverage_reject_unbiased
+  condition:
+    eq:
+      lhs: material_noise_mode
+      rhs: 1
+- kind: apply_rule
+  name: identify_coverage_discard_unbiased_direct
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: identify_coverage_discard_unbiased_direct_rule
+    match:
+    - opcode: Discard
+      operands:
+      - {index: 1, kind: call, match_capture: coverage_reject_unbiased}
+  condition:
+    is: identify_coverage_gate_unbiased
+- kind: apply_rule
+  name: identify_coverage_discard_unbiased_phi0
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: identify_coverage_discard_unbiased_phi0_rule
+    match:
+    - opcode: Discard
+      operands:
+      - index: 1
+        kind: call
+        instruction:
+          opcode: phi
+          operands:
+          - {index: 0, kind: call, match_capture: coverage_reject_unbiased}
+  condition:
+    is: identify_coverage_gate_unbiased
+- kind: apply_rule
+  name: identify_coverage_discard_unbiased_phi1
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: identify_coverage_discard_unbiased_phi1_rule
+    match:
+    - opcode: Discard
+      operands:
+      - index: 1
+        kind: call
+        instruction:
+          opcode: phi
+          operands:
+          - {index: 1, kind: call, match_capture: coverage_reject_unbiased}
+  condition:
+    is: identify_coverage_gate_unbiased
+- kind: apply_rule
+  name: identify_hash_position_unbiased
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: identify_hash_position_unbiased_rule
+    match:
+    - opcode: TextureLoad
+      match_capture: coverage_noise_load_unbiased
+      operands:
+      - index: 3
+        kind: call
+        instruction:
+          opcode: and
+          operands:
+          - index: 0
+            kind: call
+            instruction:
+              opcode: fptosi
+              operands:
+              - index: 0
+                kind: call
+                instruction:
+                  opcode: LoadInput
+                  operands:
+                  - {index: 1, kind: constant, component_type: I32, capture: geometry_signature_unbiased}
+                  - {index: 2, kind: constant, component_type: I32, constant_int_values: [0]}
+                  - {index: 3, kind: constant, component_type: I8, constant_int_values: [0]}
+                capture: geometry_screen_x_unbiased
+          - {index: 1, kind: constant, component_type: I32, constant_int_values: [127]}
+      - index: 4
+        kind: call
+        instruction:
+          opcode: and
+          operands:
+          - index: 0
+            kind: call
+            instruction:
+              opcode: fptosi
+              operands:
+              - index: 0
+                kind: call
+                instruction:
+                  opcode: LoadInput
+                  operands:
+                  - {index: 1, kind: constant, match_capture: geometry_signature_unbiased}
+                  - {index: 2, kind: constant, component_type: I32, constant_int_values: [0]}
+                  - {index: 3, kind: constant, component_type: I8, constant_int_values: [1]}
+                capture: geometry_screen_y_unbiased
+          - {index: 1, kind: constant, component_type: I32, constant_int_values: [127]}
+  condition:
+    and:
+    - eq:
+        lhs: material_noise_mode
+        rhs: 1
+    - and:
+      - is: identify_coverage_gate_unbiased
+      - or:
+        - is: identify_coverage_discard_unbiased_direct
+        - is: identify_coverage_discard_unbiased_phi0
+        - is: identify_coverage_discard_unbiased_phi1
+- kind: apply_rule
+  name: bind_opacity_sample_unbiased_direct
+  condition:
+    and:
+    - eq:
+        lhs: material_noise_mode
+        rhs: 1
+    - and:
+      - is: identify_coverage_gate_unbiased
+      - or:
+        - is: identify_coverage_discard_unbiased_direct
+        - is: identify_coverage_discard_unbiased_phi0
+        - is: identify_coverage_discard_unbiased_phi1
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_sample_unbiased_direct_rule
+    match:
+    - opcode: extractvalue
+      match_capture: coverage_opacity_unbiased
+      operands:
+      - index: 0
+        kind: call
+        instruction:
+          operands:
+          - {index: 1, kind: resource, resource_kind: Texture2D}
+          - {index: 2, kind: resource, resource_class: Sampler}
+          - {index: 3, kind: call, capture: opacity_coord_u_unbiased}
+          - {index: 4, kind: call, capture: opacity_coord_v_unbiased}
+- kind: apply_rule
+  name: bind_opacity_sample_unbiased_fadd1
+  condition:
+    and:
+    - eq:
+        lhs: material_noise_mode
+        rhs: 1
+    - and:
+      - is: identify_coverage_gate_unbiased
+      - or:
+        - is: identify_coverage_discard_unbiased_direct
+        - is: identify_coverage_discard_unbiased_phi0
+        - is: identify_coverage_discard_unbiased_phi1
+    - is: bind_opacity_sample_unbiased_direct
+      not: true
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_sample_unbiased_fadd1_rule
+    match:
+    - opcode: fadd
+      match_capture: coverage_opacity_unbiased
+      operands:
+      - index: 1
+        kind: call
+        instruction:
+          opcode: extractvalue
+          operands:
+          - index: 0
+            kind: call
+            instruction:
+              operands:
+              - {index: 1, kind: resource, resource_kind: Texture2D}
+              - {index: 2, kind: resource, resource_class: Sampler}
+              - {index: 3, kind: call, capture: opacity_coord_u_unbiased}
+              - {index: 4, kind: call, capture: opacity_coord_v_unbiased}
+- kind: apply_rule
+  name: bind_opacity_sample_unbiased_fadd0
+  condition:
+    and:
+    - eq:
+        lhs: material_noise_mode
+        rhs: 1
+    - and:
+      - is: identify_coverage_gate_unbiased
+      - or:
+        - is: identify_coverage_discard_unbiased_direct
+        - is: identify_coverage_discard_unbiased_phi0
+        - is: identify_coverage_discard_unbiased_phi1
+    - is: bind_opacity_sample_unbiased_direct
+      not: true
+    - is: bind_opacity_sample_unbiased_fadd1
+      not: true
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_sample_unbiased_fadd0_rule
+    match:
+    - opcode: fadd
+      match_capture: coverage_opacity_unbiased
+      operands:
+      - index: 0
+        kind: call
+        instruction:
+          opcode: extractvalue
+          operands:
+          - index: 0
+            kind: call
+            instruction:
+              operands:
+              - {index: 1, kind: resource, resource_kind: Texture2D}
+              - {index: 2, kind: resource, resource_class: Sampler}
+              - {index: 3, kind: call, capture: opacity_coord_u_unbiased}
+              - {index: 4, kind: call, capture: opacity_coord_v_unbiased}
+- kind: apply_rule
+  name: bind_opacity_sample_unbiased_fmul0
+  condition:
+    and:
+    - eq:
+        lhs: material_noise_mode
+        rhs: 1
+    - and:
+      - is: identify_coverage_gate_unbiased
+      - or:
+        - is: identify_coverage_discard_unbiased_direct
+        - is: identify_coverage_discard_unbiased_phi0
+        - is: identify_coverage_discard_unbiased_phi1
+    - is: bind_opacity_sample_unbiased_direct
+      not: true
+    - is: bind_opacity_sample_unbiased_fadd1
+      not: true
+    - is: bind_opacity_sample_unbiased_fadd0
+      not: true
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_sample_unbiased_fmul0_rule
+    match:
+    - opcode: fmul
+      match_capture: coverage_opacity_unbiased
+      operands:
+      - index: 0
+        kind: call
+        instruction:
+          opcode: extractvalue
+          operands:
+          - index: 0
+            kind: call
+            instruction:
+              operands:
+              - {index: 1, kind: resource, resource_kind: Texture2D}
+              - {index: 2, kind: resource, resource_class: Sampler}
+              - {index: 3, kind: call, capture: opacity_coord_u_unbiased}
+              - {index: 4, kind: call, capture: opacity_coord_v_unbiased}
+- kind: apply_rule
+  name: bind_opacity_sample_unbiased_fmul1
+  condition:
+    and:
+    - eq:
+        lhs: material_noise_mode
+        rhs: 1
+    - and:
+      - is: identify_coverage_gate_unbiased
+      - or:
+        - is: identify_coverage_discard_unbiased_direct
+        - is: identify_coverage_discard_unbiased_phi0
+        - is: identify_coverage_discard_unbiased_phi1
+    - is: bind_opacity_sample_unbiased_direct
+      not: true
+    - is: bind_opacity_sample_unbiased_fadd1
+      not: true
+    - is: bind_opacity_sample_unbiased_fadd0
+      not: true
+    - is: bind_opacity_sample_unbiased_fmul0
+      not: true
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_sample_unbiased_fmul1_rule
+    match:
+    - opcode: fmul
+      match_capture: coverage_opacity_unbiased
+      operands:
+      - index: 1
+        kind: call
+        instruction:
+          opcode: extractvalue
+          operands:
+          - index: 0
+            kind: call
+            instruction:
+              operands:
+              - {index: 1, kind: resource, resource_kind: Texture2D}
+              - {index: 2, kind: resource, resource_class: Sampler}
+              - {index: 3, kind: call, capture: opacity_coord_u_unbiased}
+              - {index: 4, kind: call, capture: opacity_coord_v_unbiased}
+- kind: apply_rule
+  name: bind_opacity_sample_unbiased_saturate
+  condition:
+    and:
+    - eq:
+        lhs: material_noise_mode
+        rhs: 1
+    - and:
+      - is: identify_coverage_gate_unbiased
+      - or:
+        - is: identify_coverage_discard_unbiased_direct
+        - is: identify_coverage_discard_unbiased_phi0
+        - is: identify_coverage_discard_unbiased_phi1
+    - is: bind_opacity_sample_unbiased_direct
+      not: true
+    - is: bind_opacity_sample_unbiased_fadd1
+      not: true
+    - is: bind_opacity_sample_unbiased_fadd0
+      not: true
+    - is: bind_opacity_sample_unbiased_fmul0
+      not: true
+    - is: bind_opacity_sample_unbiased_fmul1
+      not: true
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_sample_unbiased_saturate_rule
+    match:
+    - opcode: Saturate
+      match_capture: coverage_opacity_unbiased
+      operands:
+      - index: 1
+        kind: call
+        instruction:
+          opcode: extractvalue
+          operands:
+          - index: 0
+            kind: call
+            instruction:
+              operands:
+              - {index: 1, kind: resource, resource_kind: Texture2D}
+              - {index: 2, kind: resource, resource_class: Sampler}
+              - {index: 3, kind: call, capture: opacity_coord_u_unbiased}
+              - {index: 4, kind: call, capture: opacity_coord_v_unbiased}
+- kind: apply_rule
+  name: bind_opacity_u_unbiased_load
+  condition:
+    or:
+    - is: bind_opacity_sample_unbiased_direct
+    - is: bind_opacity_sample_unbiased_fadd1
+    - is: bind_opacity_sample_unbiased_fadd0
+    - is: bind_opacity_sample_unbiased_fmul0
+    - is: bind_opacity_sample_unbiased_fmul1
+    - is: bind_opacity_sample_unbiased_saturate
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_u_unbiased_load_rule
+    match:
+    - opcode: LoadInput
+      match_capture: opacity_coord_u_unbiased
+      operands:
+      - {index: 1, kind: constant, capture: opacity_u_sig_unbiased}
+      - {index: 2, kind: constant, capture: opacity_u_row_unbiased}
+      - {index: 3, kind: constant, capture: opacity_u_col_unbiased}
+- kind: apply_rule
+  name: bind_opacity_u_unbiased_fmul0
+  condition:
+    and:
+    - or:
+      - is: bind_opacity_sample_unbiased_direct
+      - is: bind_opacity_sample_unbiased_fadd1
+      - is: bind_opacity_sample_unbiased_fadd0
+      - is: bind_opacity_sample_unbiased_fmul0
+      - is: bind_opacity_sample_unbiased_fmul1
+      - is: bind_opacity_sample_unbiased_saturate
+    - is: bind_opacity_u_unbiased_load
+      not: true
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_u_unbiased_fmul0_rule
+    match:
+    - opcode: fmul
+      match_capture: opacity_coord_u_unbiased
+      operands:
+      - index: 0
+        kind: call
+        instruction:
+          opcode: LoadInput
+          operands:
+          - {index: 1, kind: constant, capture: opacity_u_sig_unbiased}
+          - {index: 2, kind: constant, capture: opacity_u_row_unbiased}
+          - {index: 3, kind: constant, capture: opacity_u_col_unbiased}
+- kind: apply_rule
+  name: bind_opacity_u_unbiased_fmul1
+  condition:
+    and:
+    - or:
+      - is: bind_opacity_sample_unbiased_direct
+      - is: bind_opacity_sample_unbiased_fadd1
+      - is: bind_opacity_sample_unbiased_fadd0
+      - is: bind_opacity_sample_unbiased_fmul0
+      - is: bind_opacity_sample_unbiased_fmul1
+      - is: bind_opacity_sample_unbiased_saturate
+    - is: bind_opacity_u_unbiased_load
+      not: true
+    - is: bind_opacity_u_unbiased_fmul0
+      not: true
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_u_unbiased_fmul1_rule
+    match:
+    - opcode: fmul
+      match_capture: opacity_coord_u_unbiased
+      operands:
+      - index: 1
+        kind: call
+        instruction:
+          opcode: LoadInput
+          operands:
+          - {index: 1, kind: constant, capture: opacity_u_sig_unbiased}
+          - {index: 2, kind: constant, capture: opacity_u_row_unbiased}
+          - {index: 3, kind: constant, capture: opacity_u_col_unbiased}
+- kind: apply_rule
+  name: bind_opacity_u_unbiased_fadd0
+  condition:
+    and:
+    - or:
+      - is: bind_opacity_sample_unbiased_direct
+      - is: bind_opacity_sample_unbiased_fadd1
+      - is: bind_opacity_sample_unbiased_fadd0
+      - is: bind_opacity_sample_unbiased_fmul0
+      - is: bind_opacity_sample_unbiased_fmul1
+      - is: bind_opacity_sample_unbiased_saturate
+    - is: bind_opacity_u_unbiased_load
+      not: true
+    - is: bind_opacity_u_unbiased_fmul0
+      not: true
+    - is: bind_opacity_u_unbiased_fmul1
+      not: true
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_u_unbiased_fadd0_rule
+    match:
+    - opcode: fadd
+      match_capture: opacity_coord_u_unbiased
+      operands:
+      - index: 0
+        kind: call
+        instruction:
+          opcode: LoadInput
+          operands:
+          - {index: 1, kind: constant, capture: opacity_u_sig_unbiased}
+          - {index: 2, kind: constant, capture: opacity_u_row_unbiased}
+          - {index: 3, kind: constant, capture: opacity_u_col_unbiased}
+- kind: apply_rule
+  name: bind_opacity_u_unbiased_fadd1
+  condition:
+    and:
+    - or:
+      - is: bind_opacity_sample_unbiased_direct
+      - is: bind_opacity_sample_unbiased_fadd1
+      - is: bind_opacity_sample_unbiased_fadd0
+      - is: bind_opacity_sample_unbiased_fmul0
+      - is: bind_opacity_sample_unbiased_fmul1
+      - is: bind_opacity_sample_unbiased_saturate
+    - is: bind_opacity_u_unbiased_load
+      not: true
+    - is: bind_opacity_u_unbiased_fmul0
+      not: true
+    - is: bind_opacity_u_unbiased_fmul1
+      not: true
+    - is: bind_opacity_u_unbiased_fadd0
+      not: true
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_u_unbiased_fadd1_rule
+    match:
+    - opcode: fadd
+      match_capture: opacity_coord_u_unbiased
+      operands:
+      - index: 1
+        kind: call
+        instruction:
+          opcode: LoadInput
+          operands:
+          - {index: 1, kind: constant, capture: opacity_u_sig_unbiased}
+          - {index: 2, kind: constant, capture: opacity_u_row_unbiased}
+          - {index: 3, kind: constant, capture: opacity_u_col_unbiased}
+- kind: apply_rule
+  name: bind_opacity_u_unbiased_fmad1
+  condition:
+    and:
+    - or:
+      - is: bind_opacity_sample_unbiased_direct
+      - is: bind_opacity_sample_unbiased_fadd1
+      - is: bind_opacity_sample_unbiased_fadd0
+      - is: bind_opacity_sample_unbiased_fmul0
+      - is: bind_opacity_sample_unbiased_fmul1
+      - is: bind_opacity_sample_unbiased_saturate
+    - is: bind_opacity_u_unbiased_load
+      not: true
+    - is: bind_opacity_u_unbiased_fmul0
+      not: true
+    - is: bind_opacity_u_unbiased_fmul1
+      not: true
+    - is: bind_opacity_u_unbiased_fadd0
+      not: true
+    - is: bind_opacity_u_unbiased_fadd1
+      not: true
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_u_unbiased_fmad1_rule
+    match:
+    - opcode: FMad
+      match_capture: opacity_coord_u_unbiased
+      operands:
+      - index: 1
+        kind: call
+        instruction:
+          opcode: LoadInput
+          operands:
+          - {index: 1, kind: constant, capture: opacity_u_sig_unbiased}
+          - {index: 2, kind: constant, capture: opacity_u_row_unbiased}
+          - {index: 3, kind: constant, capture: opacity_u_col_unbiased}
+- kind: apply_rule
+  name: bind_opacity_u_unbiased_fmad2
+  condition:
+    and:
+    - or:
+      - is: bind_opacity_sample_unbiased_direct
+      - is: bind_opacity_sample_unbiased_fadd1
+      - is: bind_opacity_sample_unbiased_fadd0
+      - is: bind_opacity_sample_unbiased_fmul0
+      - is: bind_opacity_sample_unbiased_fmul1
+      - is: bind_opacity_sample_unbiased_saturate
+    - is: bind_opacity_u_unbiased_load
+      not: true
+    - is: bind_opacity_u_unbiased_fmul0
+      not: true
+    - is: bind_opacity_u_unbiased_fmul1
+      not: true
+    - is: bind_opacity_u_unbiased_fadd0
+      not: true
+    - is: bind_opacity_u_unbiased_fadd1
+      not: true
+    - is: bind_opacity_u_unbiased_fmad1
+      not: true
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_u_unbiased_fmad2_rule
+    match:
+    - opcode: FMad
+      match_capture: opacity_coord_u_unbiased
+      operands:
+      - index: 2
+        kind: call
+        instruction:
+          opcode: LoadInput
+          operands:
+          - {index: 1, kind: constant, capture: opacity_u_sig_unbiased}
+          - {index: 2, kind: constant, capture: opacity_u_row_unbiased}
+          - {index: 3, kind: constant, capture: opacity_u_col_unbiased}
+- kind: apply_rule
+  name: bind_opacity_v_unbiased_load
+  condition:
+    or:
+    - is: bind_opacity_sample_unbiased_direct
+    - is: bind_opacity_sample_unbiased_fadd1
+    - is: bind_opacity_sample_unbiased_fadd0
+    - is: bind_opacity_sample_unbiased_fmul0
+    - is: bind_opacity_sample_unbiased_fmul1
+    - is: bind_opacity_sample_unbiased_saturate
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_v_unbiased_load_rule
+    match:
+    - opcode: LoadInput
+      match_capture: opacity_coord_v_unbiased
+      operands:
+      - {index: 1, kind: constant, capture: opacity_v_sig_unbiased}
+      - {index: 2, kind: constant, capture: opacity_v_row_unbiased}
+      - {index: 3, kind: constant, capture: opacity_v_col_unbiased}
+- kind: apply_rule
+  name: bind_opacity_v_unbiased_fmul0
+  condition:
+    and:
+    - or:
+      - is: bind_opacity_sample_unbiased_direct
+      - is: bind_opacity_sample_unbiased_fadd1
+      - is: bind_opacity_sample_unbiased_fadd0
+      - is: bind_opacity_sample_unbiased_fmul0
+      - is: bind_opacity_sample_unbiased_fmul1
+      - is: bind_opacity_sample_unbiased_saturate
+    - is: bind_opacity_v_unbiased_load
+      not: true
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_v_unbiased_fmul0_rule
+    match:
+    - opcode: fmul
+      match_capture: opacity_coord_v_unbiased
+      operands:
+      - index: 0
+        kind: call
+        instruction:
+          opcode: LoadInput
+          operands:
+          - {index: 1, kind: constant, capture: opacity_v_sig_unbiased}
+          - {index: 2, kind: constant, capture: opacity_v_row_unbiased}
+          - {index: 3, kind: constant, capture: opacity_v_col_unbiased}
+- kind: apply_rule
+  name: bind_opacity_v_unbiased_fmul1
+  condition:
+    and:
+    - or:
+      - is: bind_opacity_sample_unbiased_direct
+      - is: bind_opacity_sample_unbiased_fadd1
+      - is: bind_opacity_sample_unbiased_fadd0
+      - is: bind_opacity_sample_unbiased_fmul0
+      - is: bind_opacity_sample_unbiased_fmul1
+      - is: bind_opacity_sample_unbiased_saturate
+    - is: bind_opacity_v_unbiased_load
+      not: true
+    - is: bind_opacity_v_unbiased_fmul0
+      not: true
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_v_unbiased_fmul1_rule
+    match:
+    - opcode: fmul
+      match_capture: opacity_coord_v_unbiased
+      operands:
+      - index: 1
+        kind: call
+        instruction:
+          opcode: LoadInput
+          operands:
+          - {index: 1, kind: constant, capture: opacity_v_sig_unbiased}
+          - {index: 2, kind: constant, capture: opacity_v_row_unbiased}
+          - {index: 3, kind: constant, capture: opacity_v_col_unbiased}
+- kind: apply_rule
+  name: bind_opacity_v_unbiased_fadd0
+  condition:
+    and:
+    - or:
+      - is: bind_opacity_sample_unbiased_direct
+      - is: bind_opacity_sample_unbiased_fadd1
+      - is: bind_opacity_sample_unbiased_fadd0
+      - is: bind_opacity_sample_unbiased_fmul0
+      - is: bind_opacity_sample_unbiased_fmul1
+      - is: bind_opacity_sample_unbiased_saturate
+    - is: bind_opacity_v_unbiased_load
+      not: true
+    - is: bind_opacity_v_unbiased_fmul0
+      not: true
+    - is: bind_opacity_v_unbiased_fmul1
+      not: true
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_v_unbiased_fadd0_rule
+    match:
+    - opcode: fadd
+      match_capture: opacity_coord_v_unbiased
+      operands:
+      - index: 0
+        kind: call
+        instruction:
+          opcode: LoadInput
+          operands:
+          - {index: 1, kind: constant, capture: opacity_v_sig_unbiased}
+          - {index: 2, kind: constant, capture: opacity_v_row_unbiased}
+          - {index: 3, kind: constant, capture: opacity_v_col_unbiased}
+- kind: apply_rule
+  name: bind_opacity_v_unbiased_fadd1
+  condition:
+    and:
+    - or:
+      - is: bind_opacity_sample_unbiased_direct
+      - is: bind_opacity_sample_unbiased_fadd1
+      - is: bind_opacity_sample_unbiased_fadd0
+      - is: bind_opacity_sample_unbiased_fmul0
+      - is: bind_opacity_sample_unbiased_fmul1
+      - is: bind_opacity_sample_unbiased_saturate
+    - is: bind_opacity_v_unbiased_load
+      not: true
+    - is: bind_opacity_v_unbiased_fmul0
+      not: true
+    - is: bind_opacity_v_unbiased_fmul1
+      not: true
+    - is: bind_opacity_v_unbiased_fadd0
+      not: true
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_v_unbiased_fadd1_rule
+    match:
+    - opcode: fadd
+      match_capture: opacity_coord_v_unbiased
+      operands:
+      - index: 1
+        kind: call
+        instruction:
+          opcode: LoadInput
+          operands:
+          - {index: 1, kind: constant, capture: opacity_v_sig_unbiased}
+          - {index: 2, kind: constant, capture: opacity_v_row_unbiased}
+          - {index: 3, kind: constant, capture: opacity_v_col_unbiased}
+- kind: apply_rule
+  name: bind_opacity_v_unbiased_fmad1
+  condition:
+    and:
+    - or:
+      - is: bind_opacity_sample_unbiased_direct
+      - is: bind_opacity_sample_unbiased_fadd1
+      - is: bind_opacity_sample_unbiased_fadd0
+      - is: bind_opacity_sample_unbiased_fmul0
+      - is: bind_opacity_sample_unbiased_fmul1
+      - is: bind_opacity_sample_unbiased_saturate
+    - is: bind_opacity_v_unbiased_load
+      not: true
+    - is: bind_opacity_v_unbiased_fmul0
+      not: true
+    - is: bind_opacity_v_unbiased_fmul1
+      not: true
+    - is: bind_opacity_v_unbiased_fadd0
+      not: true
+    - is: bind_opacity_v_unbiased_fadd1
+      not: true
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_v_unbiased_fmad1_rule
+    match:
+    - opcode: FMad
+      match_capture: opacity_coord_v_unbiased
+      operands:
+      - index: 1
+        kind: call
+        instruction:
+          opcode: LoadInput
+          operands:
+          - {index: 1, kind: constant, capture: opacity_v_sig_unbiased}
+          - {index: 2, kind: constant, capture: opacity_v_row_unbiased}
+          - {index: 3, kind: constant, capture: opacity_v_col_unbiased}
+- kind: apply_rule
+  name: bind_opacity_v_unbiased_fmad2
+  condition:
+    and:
+    - or:
+      - is: bind_opacity_sample_unbiased_direct
+      - is: bind_opacity_sample_unbiased_fadd1
+      - is: bind_opacity_sample_unbiased_fadd0
+      - is: bind_opacity_sample_unbiased_fmul0
+      - is: bind_opacity_sample_unbiased_fmul1
+      - is: bind_opacity_sample_unbiased_saturate
+    - is: bind_opacity_v_unbiased_load
+      not: true
+    - is: bind_opacity_v_unbiased_fmul0
+      not: true
+    - is: bind_opacity_v_unbiased_fmul1
+      not: true
+    - is: bind_opacity_v_unbiased_fadd0
+      not: true
+    - is: bind_opacity_v_unbiased_fadd1
+      not: true
+    - is: bind_opacity_v_unbiased_fmad1
+      not: true
+  rewrite_mode: none
+  match_mode: first
+  required: false
+  rule:
+    name: bind_opacity_v_unbiased_fmad2_rule
+    match:
+    - opcode: FMad
+      match_capture: opacity_coord_v_unbiased
+      operands:
+      - index: 2
+        kind: call
+        instruction:
+          opcode: LoadInput
+          operands:
+          - {index: 1, kind: constant, capture: opacity_v_sig_unbiased}
+          - {index: 2, kind: constant, capture: opacity_v_row_unbiased}
+          - {index: 3, kind: constant, capture: opacity_v_col_unbiased}
+- kind: apply_rule
+  name: apply_material_layer_offset_unbiased_local
+  condition:
+    and:
+    - eq:
+        lhs: material_noise_mode
+        rhs: 1
+    - is: use_fast_noise_texture
+    - or:
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 8
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 16
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 32
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 64
+    - and:
+      - is: identify_coverage_gate_unbiased
+      - or:
+        - is: identify_coverage_discard_unbiased_direct
+        - is: identify_coverage_discard_unbiased_phi0
+        - is: identify_coverage_discard_unbiased_phi1
+    - eq:
+        lhs: material_hash_source
+        rhs: 2
+    - gt:
+        lhs: material_layer_cell_size
+        rhs: 0.0
+    - and:
+      - is: identify_hash_view
+      - is: identify_hash_position_unbiased
+      - is: identify_hash_primitive
+  rewrite_mode: before
+  match_mode: first
+  required: false
+  rule:
+    name: apply_material_layer_offset_unbiased_local_rule
+    match:
+    - opcode: TextureLoad
+      match_capture: coverage_noise_load_unbiased
+    emit:
+    - opcode: LoadInput
+      name: geometry_screen_z_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [4]}
+      - {index: 1, kind: call, capture: geometry_signature_unbiased}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [0]}
+      - {index: 3, kind: constant, component_type: I8, constant_int_values: [2]}
+      - {index: 4, kind: undefined}
+    - opcode: CBufferLoadLegacy
+      name: geometry_sv_matrix_0_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [59]}
+      - {index: 1, kind: call, capture: geometry_view_handle}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [52]}
+    - name: geometry_sv_matrix_0_0_m3_unbiased
+      aggregate: geometry_sv_matrix_0_m3_unbiased
+      extract_index: 0
+    - name: geometry_sv_matrix_0_1_m3_unbiased
+      aggregate: geometry_sv_matrix_0_m3_unbiased
+      extract_index: 1
+    - name: geometry_sv_matrix_0_2_m3_unbiased
+      aggregate: geometry_sv_matrix_0_m3_unbiased
+      extract_index: 2
+    - name: geometry_sv_matrix_0_3_m3_unbiased
+      aggregate: geometry_sv_matrix_0_m3_unbiased
+      extract_index: 3
+    - opcode: CBufferLoadLegacy
+      name: geometry_sv_matrix_1_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [59]}
+      - {index: 1, kind: call, capture: geometry_view_handle}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [53]}
+    - name: geometry_sv_matrix_1_0_m3_unbiased
+      aggregate: geometry_sv_matrix_1_m3_unbiased
+      extract_index: 0
+    - name: geometry_sv_matrix_1_1_m3_unbiased
+      aggregate: geometry_sv_matrix_1_m3_unbiased
+      extract_index: 1
+    - name: geometry_sv_matrix_1_2_m3_unbiased
+      aggregate: geometry_sv_matrix_1_m3_unbiased
+      extract_index: 2
+    - name: geometry_sv_matrix_1_3_m3_unbiased
+      aggregate: geometry_sv_matrix_1_m3_unbiased
+      extract_index: 3
+    - opcode: CBufferLoadLegacy
+      name: geometry_sv_matrix_2_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [59]}
+      - {index: 1, kind: call, capture: geometry_view_handle}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [54]}
+    - name: geometry_sv_matrix_2_0_m3_unbiased
+      aggregate: geometry_sv_matrix_2_m3_unbiased
+      extract_index: 0
+    - name: geometry_sv_matrix_2_1_m3_unbiased
+      aggregate: geometry_sv_matrix_2_m3_unbiased
+      extract_index: 1
+    - name: geometry_sv_matrix_2_2_m3_unbiased
+      aggregate: geometry_sv_matrix_2_m3_unbiased
+      extract_index: 2
+    - name: geometry_sv_matrix_2_3_m3_unbiased
+      aggregate: geometry_sv_matrix_2_m3_unbiased
+      extract_index: 3
+    - opcode: CBufferLoadLegacy
+      name: geometry_sv_matrix_3_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [59]}
+      - {index: 1, kind: call, capture: geometry_view_handle}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [55]}
+    - name: geometry_sv_matrix_3_0_m3_unbiased
+      aggregate: geometry_sv_matrix_3_m3_unbiased
+      extract_index: 0
+    - name: geometry_sv_matrix_3_1_m3_unbiased
+      aggregate: geometry_sv_matrix_3_m3_unbiased
+      extract_index: 1
+    - name: geometry_sv_matrix_3_2_m3_unbiased
+      aggregate: geometry_sv_matrix_3_m3_unbiased
+      extract_index: 2
+    - name: geometry_sv_matrix_3_3_m3_unbiased
+      aggregate: geometry_sv_matrix_3_m3_unbiased
+      extract_index: 3
+    - opcode: fmul
+      name: geometry_h_0_mul0_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_x_unbiased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_0_0_m3_unbiased}
+    - opcode: fmul
+      name: geometry_h_0_mul1_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_y_unbiased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_1_0_m3_unbiased}
+    - opcode: fmul
+      name: geometry_h_0_mul2_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_z_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_2_0_m3_unbiased}
+    - opcode: fadd
+      name: geometry_h_0_sum_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_0_mul0_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_h_0_mul1_m3_unbiased}
+    - opcode: fadd
+      name: geometry_h_0_sum2_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_0_sum_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_h_0_mul2_m3_unbiased}
+    - opcode: fadd
+      name: geometry_h_0_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_0_sum2_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_3_0_m3_unbiased}
+    - opcode: fmul
+      name: geometry_h_1_mul0_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_x_unbiased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_0_1_m3_unbiased}
+    - opcode: fmul
+      name: geometry_h_1_mul1_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_y_unbiased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_1_1_m3_unbiased}
+    - opcode: fmul
+      name: geometry_h_1_mul2_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_z_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_2_1_m3_unbiased}
+    - opcode: fadd
+      name: geometry_h_1_sum_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_1_mul0_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_h_1_mul1_m3_unbiased}
+    - opcode: fadd
+      name: geometry_h_1_sum2_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_1_sum_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_h_1_mul2_m3_unbiased}
+    - opcode: fadd
+      name: geometry_h_1_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_1_sum2_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_3_1_m3_unbiased}
+    - opcode: fmul
+      name: geometry_h_2_mul0_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_x_unbiased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_0_2_m3_unbiased}
+    - opcode: fmul
+      name: geometry_h_2_mul1_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_y_unbiased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_1_2_m3_unbiased}
+    - opcode: fmul
+      name: geometry_h_2_mul2_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_z_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_2_2_m3_unbiased}
+    - opcode: fadd
+      name: geometry_h_2_sum_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_2_mul0_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_h_2_mul1_m3_unbiased}
+    - opcode: fadd
+      name: geometry_h_2_sum2_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_2_sum_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_h_2_mul2_m3_unbiased}
+    - opcode: fadd
+      name: geometry_h_2_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_2_sum2_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_3_2_m3_unbiased}
+    - opcode: fmul
+      name: geometry_h_3_mul0_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_x_unbiased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_0_3_m3_unbiased}
+    - opcode: fmul
+      name: geometry_h_3_mul1_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_y_unbiased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_1_3_m3_unbiased}
+    - opcode: fmul
+      name: geometry_h_3_mul2_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_z_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_2_3_m3_unbiased}
+    - opcode: fadd
+      name: geometry_h_3_sum_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_3_mul0_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_h_3_mul1_m3_unbiased}
+    - opcode: fadd
+      name: geometry_h_3_sum2_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_3_sum_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_h_3_mul2_m3_unbiased}
+    - opcode: fadd
+      name: geometry_h_3_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_3_sum2_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_3_3_m3_unbiased}
+    - opcode: CBufferLoadLegacy
+      name: geometry_pretranslation_0_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [59]}
+      - {index: 1, kind: call, capture: geometry_view_handle}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [78]}
+    - name: geometry_pretranslation_0_0_m3_unbiased
+      aggregate: geometry_pretranslation_0_m3_unbiased
+      extract_index: 0
+    - name: geometry_pretranslation_0_1_m3_unbiased
+      aggregate: geometry_pretranslation_0_m3_unbiased
+      extract_index: 1
+    - name: geometry_pretranslation_0_2_m3_unbiased
+      aggregate: geometry_pretranslation_0_m3_unbiased
+      extract_index: 2
+    - name: geometry_pretranslation_0_3_m3_unbiased
+      aggregate: geometry_pretranslation_0_m3_unbiased
+      extract_index: 3
+    - opcode: fdiv
+      name: geometry_translated_x_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_0_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_h_3_m3_unbiased}
+    - opcode: fsub
+      name: geometry_world_x_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_translated_x_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_pretranslation_0_0_m3_unbiased}
+    - opcode: fdiv
+      name: geometry_translated_y_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_1_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_h_3_m3_unbiased}
+    - opcode: fsub
+      name: geometry_world_y_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_translated_y_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_pretranslation_0_1_m3_unbiased}
+    - opcode: fdiv
+      name: geometry_translated_z_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_2_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_h_3_m3_unbiased}
+    - opcode: fsub
+      name: geometry_world_z_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_translated_z_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_pretranslation_0_2_m3_unbiased}
+    - opcode: CBufferLoadLegacy
+      name: geometry_local_matrix_0_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [59]}
+      - {index: 1, kind: call, capture: geometry_primitive_handle}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [6]}
+    - name: geometry_local_matrix_0_0_m3_unbiased
+      aggregate: geometry_local_matrix_0_m3_unbiased
+      extract_index: 0
+    - name: geometry_local_matrix_0_1_m3_unbiased
+      aggregate: geometry_local_matrix_0_m3_unbiased
+      extract_index: 1
+    - name: geometry_local_matrix_0_2_m3_unbiased
+      aggregate: geometry_local_matrix_0_m3_unbiased
+      extract_index: 2
+    - name: geometry_local_matrix_0_3_m3_unbiased
+      aggregate: geometry_local_matrix_0_m3_unbiased
+      extract_index: 3
+    - opcode: CBufferLoadLegacy
+      name: geometry_local_matrix_1_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [59]}
+      - {index: 1, kind: call, capture: geometry_primitive_handle}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [7]}
+    - name: geometry_local_matrix_1_0_m3_unbiased
+      aggregate: geometry_local_matrix_1_m3_unbiased
+      extract_index: 0
+    - name: geometry_local_matrix_1_1_m3_unbiased
+      aggregate: geometry_local_matrix_1_m3_unbiased
+      extract_index: 1
+    - name: geometry_local_matrix_1_2_m3_unbiased
+      aggregate: geometry_local_matrix_1_m3_unbiased
+      extract_index: 2
+    - name: geometry_local_matrix_1_3_m3_unbiased
+      aggregate: geometry_local_matrix_1_m3_unbiased
+      extract_index: 3
+    - opcode: CBufferLoadLegacy
+      name: geometry_local_matrix_2_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [59]}
+      - {index: 1, kind: call, capture: geometry_primitive_handle}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [8]}
+    - name: geometry_local_matrix_2_0_m3_unbiased
+      aggregate: geometry_local_matrix_2_m3_unbiased
+      extract_index: 0
+    - name: geometry_local_matrix_2_1_m3_unbiased
+      aggregate: geometry_local_matrix_2_m3_unbiased
+      extract_index: 1
+    - name: geometry_local_matrix_2_2_m3_unbiased
+      aggregate: geometry_local_matrix_2_m3_unbiased
+      extract_index: 2
+    - name: geometry_local_matrix_2_3_m3_unbiased
+      aggregate: geometry_local_matrix_2_m3_unbiased
+      extract_index: 3
+    - opcode: CBufferLoadLegacy
+      name: geometry_local_matrix_3_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [59]}
+      - {index: 1, kind: call, capture: geometry_primitive_handle}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [9]}
+    - name: geometry_local_matrix_3_0_m3_unbiased
+      aggregate: geometry_local_matrix_3_m3_unbiased
+      extract_index: 0
+    - name: geometry_local_matrix_3_1_m3_unbiased
+      aggregate: geometry_local_matrix_3_m3_unbiased
+      extract_index: 1
+    - name: geometry_local_matrix_3_2_m3_unbiased
+      aggregate: geometry_local_matrix_3_m3_unbiased
+      extract_index: 2
+    - name: geometry_local_matrix_3_3_m3_unbiased
+      aggregate: geometry_local_matrix_3_m3_unbiased
+      extract_index: 3
+    - opcode: fmul
+      name: geometry_local_0_mul0_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_world_x_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_local_matrix_0_0_m3_unbiased}
+    - opcode: fmul
+      name: geometry_local_0_mul1_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_world_y_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_local_matrix_1_0_m3_unbiased}
+    - opcode: fmul
+      name: geometry_local_0_mul2_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_world_z_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_local_matrix_2_0_m3_unbiased}
+    - opcode: fadd
+      name: geometry_local_0_sum_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_local_0_mul0_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_local_0_mul1_m3_unbiased}
+    - opcode: fadd
+      name: geometry_local_0_sum2_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_local_0_sum_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_local_0_mul2_m3_unbiased}
+    - opcode: fadd
+      name: geometry_local_0_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_local_0_sum2_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_local_matrix_3_0_m3_unbiased}
+    - opcode: fmul
+      name: geometry_local_1_mul0_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_world_x_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_local_matrix_0_1_m3_unbiased}
+    - opcode: fmul
+      name: geometry_local_1_mul1_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_world_y_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_local_matrix_1_1_m3_unbiased}
+    - opcode: fmul
+      name: geometry_local_1_mul2_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_world_z_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_local_matrix_2_1_m3_unbiased}
+    - opcode: fadd
+      name: geometry_local_1_sum_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_local_1_mul0_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_local_1_mul1_m3_unbiased}
+    - opcode: fadd
+      name: geometry_local_1_sum2_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_local_1_sum_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_local_1_mul2_m3_unbiased}
+    - opcode: fadd
+      name: geometry_local_1_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_local_1_sum2_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_local_matrix_3_1_m3_unbiased}
+    - opcode: fmul
+      name: geometry_local_2_mul0_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_world_x_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_local_matrix_0_2_m3_unbiased}
+    - opcode: fmul
+      name: geometry_local_2_mul1_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_world_y_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_local_matrix_1_2_m3_unbiased}
+    - opcode: fmul
+      name: geometry_local_2_mul2_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_world_z_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_local_matrix_2_2_m3_unbiased}
+    - opcode: fadd
+      name: geometry_local_2_sum_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_local_2_mul0_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_local_2_mul1_m3_unbiased}
+    - opcode: fadd
+      name: geometry_local_2_sum2_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_local_2_sum_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_local_2_mul2_m3_unbiased}
+    - opcode: fadd
+      name: geometry_local_2_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_local_2_sum2_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_local_matrix_3_2_m3_unbiased}
+    - opcode: fdiv
+      name: m3_local_unbiased_inv_cell
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: F32, constant_float_values: [1.0]}
+      - {index: 1, kind: constant, component_type: F32, constant_float_values: [material_layer_cell_size]}
+    - opcode: fmul
+      name: m3_local_unbiased_s0
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_local_0_m3_unbiased}
+      - {index: 1, kind: call, capture: m3_local_unbiased_inv_cell}
+    - opcode: Round_ni
+      name: m3_local_unbiased_f0
+      result_component_type: F32
+      operands:
+      - {index: 1, kind: call, capture: m3_local_unbiased_s0}
+    - opcode: fptosi
+      name: m3_local_unbiased_i0
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_unbiased_f0}
+    - opcode: mul
+      name: m3_local_unbiased_k0
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_unbiased_i0}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [1597334677]}
+    - opcode: fmul
+      name: m3_local_unbiased_s1
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_local_1_m3_unbiased}
+      - {index: 1, kind: call, capture: m3_local_unbiased_inv_cell}
+    - opcode: Round_ni
+      name: m3_local_unbiased_f1
+      result_component_type: F32
+      operands:
+      - {index: 1, kind: call, capture: m3_local_unbiased_s1}
+    - opcode: fptosi
+      name: m3_local_unbiased_i1
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_unbiased_f1}
+    - opcode: mul
+      name: m3_local_unbiased_k1
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_unbiased_i1}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [3812015801]}
+    - opcode: fmul
+      name: m3_local_unbiased_s2
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_local_2_m3_unbiased}
+      - {index: 1, kind: call, capture: m3_local_unbiased_inv_cell}
+    - opcode: Round_ni
+      name: m3_local_unbiased_f2
+      result_component_type: F32
+      operands:
+      - {index: 1, kind: call, capture: m3_local_unbiased_s2}
+    - opcode: fptosi
+      name: m3_local_unbiased_i2
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_unbiased_f2}
+    - opcode: mul
+      name: m3_local_unbiased_k2
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_unbiased_i2}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [3266489917]}
+    - opcode: xor
+      name: m3_local_unbiased_x1
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_unbiased_k0}
+      - {index: 1, kind: call, capture: m3_local_unbiased_k1}
+    - opcode: xor
+      name: m3_local_unbiased_x2
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_unbiased_x1}
+      - {index: 1, kind: call, capture: m3_local_unbiased_k2}
+    - opcode: add
+      name: m3_local_unbiased_seed
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_unbiased_x2}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [2654435769]}
+    - opcode: lshr
+      name: m3_local_unbiased_r16a
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_unbiased_seed}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [16]}
+    - opcode: xor
+      name: m3_local_unbiased_m0
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_unbiased_seed}
+      - {index: 1, kind: call, capture: m3_local_unbiased_r16a}
+    - opcode: mul
+      name: m3_local_unbiased_m1
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_unbiased_m0}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [2246822519]}
+    - opcode: lshr
+      name: m3_local_unbiased_r13
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_unbiased_m1}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [13]}
+    - opcode: xor
+      name: m3_local_unbiased_m2
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_unbiased_m1}
+      - {index: 1, kind: call, capture: m3_local_unbiased_r13}
+    - opcode: mul
+      name: m3_local_unbiased_m3
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_unbiased_m2}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [3266489917]}
+    - opcode: lshr
+      name: m3_local_unbiased_r16b
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_unbiased_m3}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [16]}
+    - opcode: xor
+      name: m3_local_unbiased_hash
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_unbiased_m3}
+      - {index: 1, kind: call, capture: m3_local_unbiased_r16b}
+    - opcode: sub
+      name: m3_local_unbiased_slice_mask
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [stbn_temporal_slices]}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [1]}
+    - opcode: add
+      name: m3_local_unbiased_x_sum
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: coverage_x_unbiased}
+      - {index: 1, kind: call, capture: m3_local_unbiased_hash}
+    - opcode: and
+      name: m3_local_unbiased_x
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_unbiased_x_sum}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [127]}
+    - opcode: lshr
+      name: m3_local_unbiased_y_off
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_unbiased_hash}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [7]}
+    - opcode: add
+      name: m3_local_unbiased_y_sum
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: coverage_y_unbiased}
+      - {index: 1, kind: call, capture: m3_local_unbiased_y_off}
+    - opcode: and
+      name: m3_local_unbiased_y
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_unbiased_y_sum}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [127]}
+    - opcode: lshr
+      name: m3_local_unbiased_z_off
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_unbiased_hash}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [14]}
+    - opcode: add
+      name: m3_local_unbiased_z_sum
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: coverage_z_unbiased}
+      - {index: 1, kind: call, capture: m3_local_unbiased_z_off}
+    - opcode: and
+      name: m3_local_unbiased_z
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_unbiased_z_sum}
+      - {index: 1, kind: call, capture: m3_local_unbiased_slice_mask}
+    - opcode: TextureLoad
+      name: m3_local_unbiased_noise
+      result_component_type: F32
+      operands:
+      - {index: 1, kind: resource, handle: fast-noise.dds}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [0]}
+      - {index: 3, kind: call, capture: m3_local_unbiased_x}
+      - {index: 4, kind: call, capture: m3_local_unbiased_y}
+      - {index: 5, kind: call, capture: m3_local_unbiased_z}
+      - {index: 6, kind: undefined}
+      - {index: 7, kind: undefined}
+      - {index: 8, kind: undefined}
+    - name: m3_local_unbiased_noise_x
+      aggregate: m3_local_unbiased_noise
+      extract_index: 0
+    - opcode: fmul
+      name: m3_local_unbiased_threshold
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: m3_local_unbiased_noise_x}
+      - {index: 1, kind: constant, component_type: F32, constant_float_values: [0.99609375]}
+      replace_captured: coverage_threshold_unbiased
+- kind: apply_rule
+  name: apply_material_layer_offset_unbiased_world
+  condition:
+    and:
+    - eq:
+        lhs: material_noise_mode
+        rhs: 1
+    - is: use_fast_noise_texture
+    - or:
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 8
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 16
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 32
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 64
+    - and:
+      - is: identify_coverage_gate_unbiased
+      - or:
+        - is: identify_coverage_discard_unbiased_direct
+        - is: identify_coverage_discard_unbiased_phi0
+        - is: identify_coverage_discard_unbiased_phi1
+    - is: apply_material_layer_offset_unbiased_local
+      not: true
+    - gt:
+        lhs: material_layer_cell_size
+        rhs: 0.0
+    - and:
+      - is: identify_hash_view
+      - is: identify_hash_position_unbiased
+    - or:
+      - eq:
+          lhs: material_hash_source
+          rhs: 1
+      - and:
+        - eq:
+            lhs: material_hash_source
+            rhs: 2
+        - eq:
+            lhs: material_hash_fallback
+            rhs: 1
+  rewrite_mode: before
+  match_mode: first
+  required: false
+  rule:
+    name: apply_material_layer_offset_unbiased_world_rule
+    match:
+    - opcode: TextureLoad
+      match_capture: coverage_noise_load_unbiased
+    emit:
+    - opcode: LoadInput
+      name: geometry_screen_z_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [4]}
+      - {index: 1, kind: call, capture: geometry_signature_unbiased}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [0]}
+      - {index: 3, kind: constant, component_type: I8, constant_int_values: [2]}
+      - {index: 4, kind: undefined}
+    - opcode: CBufferLoadLegacy
+      name: geometry_sv_matrix_0_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [59]}
+      - {index: 1, kind: call, capture: geometry_view_handle}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [52]}
+    - name: geometry_sv_matrix_0_0_m3_unbiased
+      aggregate: geometry_sv_matrix_0_m3_unbiased
+      extract_index: 0
+    - name: geometry_sv_matrix_0_1_m3_unbiased
+      aggregate: geometry_sv_matrix_0_m3_unbiased
+      extract_index: 1
+    - name: geometry_sv_matrix_0_2_m3_unbiased
+      aggregate: geometry_sv_matrix_0_m3_unbiased
+      extract_index: 2
+    - name: geometry_sv_matrix_0_3_m3_unbiased
+      aggregate: geometry_sv_matrix_0_m3_unbiased
+      extract_index: 3
+    - opcode: CBufferLoadLegacy
+      name: geometry_sv_matrix_1_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [59]}
+      - {index: 1, kind: call, capture: geometry_view_handle}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [53]}
+    - name: geometry_sv_matrix_1_0_m3_unbiased
+      aggregate: geometry_sv_matrix_1_m3_unbiased
+      extract_index: 0
+    - name: geometry_sv_matrix_1_1_m3_unbiased
+      aggregate: geometry_sv_matrix_1_m3_unbiased
+      extract_index: 1
+    - name: geometry_sv_matrix_1_2_m3_unbiased
+      aggregate: geometry_sv_matrix_1_m3_unbiased
+      extract_index: 2
+    - name: geometry_sv_matrix_1_3_m3_unbiased
+      aggregate: geometry_sv_matrix_1_m3_unbiased
+      extract_index: 3
+    - opcode: CBufferLoadLegacy
+      name: geometry_sv_matrix_2_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [59]}
+      - {index: 1, kind: call, capture: geometry_view_handle}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [54]}
+    - name: geometry_sv_matrix_2_0_m3_unbiased
+      aggregate: geometry_sv_matrix_2_m3_unbiased
+      extract_index: 0
+    - name: geometry_sv_matrix_2_1_m3_unbiased
+      aggregate: geometry_sv_matrix_2_m3_unbiased
+      extract_index: 1
+    - name: geometry_sv_matrix_2_2_m3_unbiased
+      aggregate: geometry_sv_matrix_2_m3_unbiased
+      extract_index: 2
+    - name: geometry_sv_matrix_2_3_m3_unbiased
+      aggregate: geometry_sv_matrix_2_m3_unbiased
+      extract_index: 3
+    - opcode: CBufferLoadLegacy
+      name: geometry_sv_matrix_3_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [59]}
+      - {index: 1, kind: call, capture: geometry_view_handle}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [55]}
+    - name: geometry_sv_matrix_3_0_m3_unbiased
+      aggregate: geometry_sv_matrix_3_m3_unbiased
+      extract_index: 0
+    - name: geometry_sv_matrix_3_1_m3_unbiased
+      aggregate: geometry_sv_matrix_3_m3_unbiased
+      extract_index: 1
+    - name: geometry_sv_matrix_3_2_m3_unbiased
+      aggregate: geometry_sv_matrix_3_m3_unbiased
+      extract_index: 2
+    - name: geometry_sv_matrix_3_3_m3_unbiased
+      aggregate: geometry_sv_matrix_3_m3_unbiased
+      extract_index: 3
+    - opcode: fmul
+      name: geometry_h_0_mul0_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_x_unbiased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_0_0_m3_unbiased}
+    - opcode: fmul
+      name: geometry_h_0_mul1_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_y_unbiased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_1_0_m3_unbiased}
+    - opcode: fmul
+      name: geometry_h_0_mul2_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_z_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_2_0_m3_unbiased}
+    - opcode: fadd
+      name: geometry_h_0_sum_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_0_mul0_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_h_0_mul1_m3_unbiased}
+    - opcode: fadd
+      name: geometry_h_0_sum2_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_0_sum_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_h_0_mul2_m3_unbiased}
+    - opcode: fadd
+      name: geometry_h_0_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_0_sum2_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_3_0_m3_unbiased}
+    - opcode: fmul
+      name: geometry_h_1_mul0_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_x_unbiased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_0_1_m3_unbiased}
+    - opcode: fmul
+      name: geometry_h_1_mul1_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_y_unbiased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_1_1_m3_unbiased}
+    - opcode: fmul
+      name: geometry_h_1_mul2_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_z_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_2_1_m3_unbiased}
+    - opcode: fadd
+      name: geometry_h_1_sum_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_1_mul0_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_h_1_mul1_m3_unbiased}
+    - opcode: fadd
+      name: geometry_h_1_sum2_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_1_sum_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_h_1_mul2_m3_unbiased}
+    - opcode: fadd
+      name: geometry_h_1_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_1_sum2_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_3_1_m3_unbiased}
+    - opcode: fmul
+      name: geometry_h_2_mul0_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_x_unbiased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_0_2_m3_unbiased}
+    - opcode: fmul
+      name: geometry_h_2_mul1_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_y_unbiased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_1_2_m3_unbiased}
+    - opcode: fmul
+      name: geometry_h_2_mul2_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_z_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_2_2_m3_unbiased}
+    - opcode: fadd
+      name: geometry_h_2_sum_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_2_mul0_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_h_2_mul1_m3_unbiased}
+    - opcode: fadd
+      name: geometry_h_2_sum2_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_2_sum_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_h_2_mul2_m3_unbiased}
+    - opcode: fadd
+      name: geometry_h_2_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_2_sum2_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_3_2_m3_unbiased}
+    - opcode: fmul
+      name: geometry_h_3_mul0_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_x_unbiased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_0_3_m3_unbiased}
+    - opcode: fmul
+      name: geometry_h_3_mul1_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_y_unbiased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_1_3_m3_unbiased}
+    - opcode: fmul
+      name: geometry_h_3_mul2_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_screen_z_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_2_3_m3_unbiased}
+    - opcode: fadd
+      name: geometry_h_3_sum_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_3_mul0_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_h_3_mul1_m3_unbiased}
+    - opcode: fadd
+      name: geometry_h_3_sum2_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_3_sum_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_h_3_mul2_m3_unbiased}
+    - opcode: fadd
+      name: geometry_h_3_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_3_sum2_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_sv_matrix_3_3_m3_unbiased}
+    - opcode: CBufferLoadLegacy
+      name: geometry_pretranslation_0_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [59]}
+      - {index: 1, kind: call, capture: geometry_view_handle}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [78]}
+    - name: geometry_pretranslation_0_0_m3_unbiased
+      aggregate: geometry_pretranslation_0_m3_unbiased
+      extract_index: 0
+    - name: geometry_pretranslation_0_1_m3_unbiased
+      aggregate: geometry_pretranslation_0_m3_unbiased
+      extract_index: 1
+    - name: geometry_pretranslation_0_2_m3_unbiased
+      aggregate: geometry_pretranslation_0_m3_unbiased
+      extract_index: 2
+    - name: geometry_pretranslation_0_3_m3_unbiased
+      aggregate: geometry_pretranslation_0_m3_unbiased
+      extract_index: 3
+    - opcode: fdiv
+      name: geometry_translated_x_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_0_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_h_3_m3_unbiased}
+    - opcode: fsub
+      name: geometry_world_x_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_translated_x_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_pretranslation_0_0_m3_unbiased}
+    - opcode: fdiv
+      name: geometry_translated_y_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_1_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_h_3_m3_unbiased}
+    - opcode: fsub
+      name: geometry_world_y_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_translated_y_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_pretranslation_0_1_m3_unbiased}
+    - opcode: fdiv
+      name: geometry_translated_z_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_h_2_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_h_3_m3_unbiased}
+    - opcode: fsub
+      name: geometry_world_z_m3_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_translated_z_m3_unbiased}
+      - {index: 1, kind: call, capture: geometry_pretranslation_0_2_m3_unbiased}
+    - opcode: fdiv
+      name: m3_world_unbiased_inv_cell
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: constant, component_type: F32, constant_float_values: [1.0]}
+      - {index: 1, kind: constant, component_type: F32, constant_float_values: [material_layer_cell_size]}
+    - opcode: fmul
+      name: m3_world_unbiased_s0
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_world_x_m3_unbiased}
+      - {index: 1, kind: call, capture: m3_world_unbiased_inv_cell}
+    - opcode: Round_ni
+      name: m3_world_unbiased_f0
+      result_component_type: F32
+      operands:
+      - {index: 1, kind: call, capture: m3_world_unbiased_s0}
+    - opcode: fptosi
+      name: m3_world_unbiased_i0
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_unbiased_f0}
+    - opcode: mul
+      name: m3_world_unbiased_k0
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_unbiased_i0}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [1597334677]}
+    - opcode: fmul
+      name: m3_world_unbiased_s1
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_world_y_m3_unbiased}
+      - {index: 1, kind: call, capture: m3_world_unbiased_inv_cell}
+    - opcode: Round_ni
+      name: m3_world_unbiased_f1
+      result_component_type: F32
+      operands:
+      - {index: 1, kind: call, capture: m3_world_unbiased_s1}
+    - opcode: fptosi
+      name: m3_world_unbiased_i1
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_unbiased_f1}
+    - opcode: mul
+      name: m3_world_unbiased_k1
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_unbiased_i1}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [3812015801]}
+    - opcode: fmul
+      name: m3_world_unbiased_s2
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: geometry_world_z_m3_unbiased}
+      - {index: 1, kind: call, capture: m3_world_unbiased_inv_cell}
+    - opcode: Round_ni
+      name: m3_world_unbiased_f2
+      result_component_type: F32
+      operands:
+      - {index: 1, kind: call, capture: m3_world_unbiased_s2}
+    - opcode: fptosi
+      name: m3_world_unbiased_i2
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_unbiased_f2}
+    - opcode: mul
+      name: m3_world_unbiased_k2
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_unbiased_i2}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [3266489917]}
+    - opcode: xor
+      name: m3_world_unbiased_x1
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_unbiased_k0}
+      - {index: 1, kind: call, capture: m3_world_unbiased_k1}
+    - opcode: xor
+      name: m3_world_unbiased_x2
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_unbiased_x1}
+      - {index: 1, kind: call, capture: m3_world_unbiased_k2}
+    - opcode: add
+      name: m3_world_unbiased_seed
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_unbiased_x2}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [2654435769]}
+    - opcode: lshr
+      name: m3_world_unbiased_r16a
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_unbiased_seed}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [16]}
+    - opcode: xor
+      name: m3_world_unbiased_m0
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_unbiased_seed}
+      - {index: 1, kind: call, capture: m3_world_unbiased_r16a}
+    - opcode: mul
+      name: m3_world_unbiased_m1
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_unbiased_m0}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [2246822519]}
+    - opcode: lshr
+      name: m3_world_unbiased_r13
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_unbiased_m1}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [13]}
+    - opcode: xor
+      name: m3_world_unbiased_m2
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_unbiased_m1}
+      - {index: 1, kind: call, capture: m3_world_unbiased_r13}
+    - opcode: mul
+      name: m3_world_unbiased_m3
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_unbiased_m2}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [3266489917]}
+    - opcode: lshr
+      name: m3_world_unbiased_r16b
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_unbiased_m3}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [16]}
+    - opcode: xor
+      name: m3_world_unbiased_hash
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_unbiased_m3}
+      - {index: 1, kind: call, capture: m3_world_unbiased_r16b}
+    - opcode: sub
+      name: m3_world_unbiased_slice_mask
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [stbn_temporal_slices]}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [1]}
+    - opcode: add
+      name: m3_world_unbiased_x_sum
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: coverage_x_unbiased}
+      - {index: 1, kind: call, capture: m3_world_unbiased_hash}
+    - opcode: and
+      name: m3_world_unbiased_x
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_unbiased_x_sum}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [127]}
+    - opcode: lshr
+      name: m3_world_unbiased_y_off
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_unbiased_hash}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [7]}
+    - opcode: add
+      name: m3_world_unbiased_y_sum
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: coverage_y_unbiased}
+      - {index: 1, kind: call, capture: m3_world_unbiased_y_off}
+    - opcode: and
+      name: m3_world_unbiased_y
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_unbiased_y_sum}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [127]}
+    - opcode: lshr
+      name: m3_world_unbiased_z_off
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_unbiased_hash}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [14]}
+    - opcode: add
+      name: m3_world_unbiased_z_sum
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: coverage_z_unbiased}
+      - {index: 1, kind: call, capture: m3_world_unbiased_z_off}
+    - opcode: and
+      name: m3_world_unbiased_z
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_unbiased_z_sum}
+      - {index: 1, kind: call, capture: m3_world_unbiased_slice_mask}
+    - opcode: TextureLoad
+      name: m3_world_unbiased_noise
+      result_component_type: F32
+      operands:
+      - {index: 1, kind: resource, handle: fast-noise.dds}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [0]}
+      - {index: 3, kind: call, capture: m3_world_unbiased_x}
+      - {index: 4, kind: call, capture: m3_world_unbiased_y}
+      - {index: 5, kind: call, capture: m3_world_unbiased_z}
+      - {index: 6, kind: undefined}
+      - {index: 7, kind: undefined}
+      - {index: 8, kind: undefined}
+    - name: m3_world_unbiased_noise_x
+      aggregate: m3_world_unbiased_noise
+      extract_index: 0
+    - opcode: fmul
+      name: m3_world_unbiased_threshold
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: m3_world_unbiased_noise_x}
+      - {index: 1, kind: constant, component_type: F32, constant_float_values: [0.99609375]}
+      replace_captured: coverage_threshold_unbiased
+- kind: apply_rule
+  name: apply_material_layer_offset_unbiased_uv
+  condition:
+    and:
+    - eq:
+        lhs: material_noise_mode
+        rhs: 1
+    - is: use_fast_noise_texture
+    - or:
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 8
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 16
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 32
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 64
+    - and:
+      - is: identify_coverage_gate_unbiased
+      - or:
+        - is: identify_coverage_discard_unbiased_direct
+        - is: identify_coverage_discard_unbiased_phi0
+        - is: identify_coverage_discard_unbiased_phi1
+    - is: apply_material_layer_offset_unbiased_local
+      not: true
+    - is: apply_material_layer_offset_unbiased_world
+      not: true
+    - gt:
+        lhs: material_layer_uv_cells
+        rhs: 0.0
+    - and:
+      - or:
+        - is: bind_opacity_u_unbiased_load
+        - is: bind_opacity_u_unbiased_fmul0
+        - is: bind_opacity_u_unbiased_fmul1
+        - is: bind_opacity_u_unbiased_fadd0
+        - is: bind_opacity_u_unbiased_fadd1
+        - is: bind_opacity_u_unbiased_fmad1
+        - is: bind_opacity_u_unbiased_fmad2
+      - or:
+        - is: bind_opacity_v_unbiased_load
+        - is: bind_opacity_v_unbiased_fmul0
+        - is: bind_opacity_v_unbiased_fmul1
+        - is: bind_opacity_v_unbiased_fadd0
+        - is: bind_opacity_v_unbiased_fadd1
+        - is: bind_opacity_v_unbiased_fmad1
+        - is: bind_opacity_v_unbiased_fmad2
+    - or:
+      - eq:
+          lhs: material_hash_source
+          rhs: 0
+      - eq:
+          lhs: material_hash_fallback
+          rhs: 0
+  rewrite_mode: before
+  match_mode: first
+  required: false
+  rule:
+    name: apply_material_layer_offset_unbiased_uv_rule
+    match:
+    - opcode: TextureLoad
+      match_capture: coverage_noise_load_unbiased
+    emit:
+    - opcode: LoadInput
+      name: m3_uv_unbiased_uv_u_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 1, kind: call, capture: opacity_u_sig_unbiased}
+      - {index: 2, kind: call, capture: opacity_u_row_unbiased}
+      - {index: 3, kind: call, capture: opacity_u_col_unbiased}
+      - {index: 4, kind: undefined}
+    - opcode: LoadInput
+      name: m3_uv_unbiased_uv_v_unbiased
+      result_component_type: F32
+      operands:
+      - {index: 1, kind: call, capture: opacity_v_sig_unbiased}
+      - {index: 2, kind: call, capture: opacity_v_row_unbiased}
+      - {index: 3, kind: call, capture: opacity_v_col_unbiased}
+      - {index: 4, kind: undefined}
+    - opcode: fmul
+      name: m3_uv_unbiased_s0
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_unbiased_uv_u_unbiased}
+      - {index: 1, kind: constant, component_type: F32, constant_float_values: [material_layer_uv_cells]}
+    - opcode: Round_ni
+      name: m3_uv_unbiased_f0
+      result_component_type: F32
+      operands:
+      - {index: 1, kind: call, capture: m3_uv_unbiased_s0}
+    - opcode: fptosi
+      name: m3_uv_unbiased_i0
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_unbiased_f0}
+    - opcode: mul
+      name: m3_uv_unbiased_k0
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_unbiased_i0}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [1597334677]}
+    - opcode: fmul
+      name: m3_uv_unbiased_s1
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_unbiased_uv_v_unbiased}
+      - {index: 1, kind: constant, component_type: F32, constant_float_values: [material_layer_uv_cells]}
+    - opcode: Round_ni
+      name: m3_uv_unbiased_f1
+      result_component_type: F32
+      operands:
+      - {index: 1, kind: call, capture: m3_uv_unbiased_s1}
+    - opcode: fptosi
+      name: m3_uv_unbiased_i1
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_unbiased_f1}
+    - opcode: mul
+      name: m3_uv_unbiased_k1
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_unbiased_i1}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [3812015801]}
+    - opcode: xor
+      name: m3_uv_unbiased_x1
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_unbiased_k0}
+      - {index: 1, kind: call, capture: m3_uv_unbiased_k1}
+    - opcode: add
+      name: m3_uv_unbiased_seed
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_unbiased_x1}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [2654435769]}
+    - opcode: lshr
+      name: m3_uv_unbiased_r16a
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_unbiased_seed}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [16]}
+    - opcode: xor
+      name: m3_uv_unbiased_m0
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_unbiased_seed}
+      - {index: 1, kind: call, capture: m3_uv_unbiased_r16a}
+    - opcode: mul
+      name: m3_uv_unbiased_m1
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_unbiased_m0}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [2246822519]}
+    - opcode: lshr
+      name: m3_uv_unbiased_r13
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_unbiased_m1}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [13]}
+    - opcode: xor
+      name: m3_uv_unbiased_m2
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_unbiased_m1}
+      - {index: 1, kind: call, capture: m3_uv_unbiased_r13}
+    - opcode: mul
+      name: m3_uv_unbiased_m3
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_unbiased_m2}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [3266489917]}
+    - opcode: lshr
+      name: m3_uv_unbiased_r16b
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_unbiased_m3}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [16]}
+    - opcode: xor
+      name: m3_uv_unbiased_hash
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_unbiased_m3}
+      - {index: 1, kind: call, capture: m3_uv_unbiased_r16b}
+    - opcode: sub
+      name: m3_uv_unbiased_slice_mask
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: constant, component_type: I32, constant_int_values: [stbn_temporal_slices]}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [1]}
+    - opcode: add
+      name: m3_uv_unbiased_x_sum
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: coverage_x_unbiased}
+      - {index: 1, kind: call, capture: m3_uv_unbiased_hash}
+    - opcode: and
+      name: m3_uv_unbiased_x
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_unbiased_x_sum}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [127]}
+    - opcode: lshr
+      name: m3_uv_unbiased_y_off
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_unbiased_hash}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [7]}
+    - opcode: add
+      name: m3_uv_unbiased_y_sum
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: coverage_y_unbiased}
+      - {index: 1, kind: call, capture: m3_uv_unbiased_y_off}
+    - opcode: and
+      name: m3_uv_unbiased_y
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_unbiased_y_sum}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [127]}
+    - opcode: lshr
+      name: m3_uv_unbiased_z_off
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_unbiased_hash}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [14]}
+    - opcode: add
+      name: m3_uv_unbiased_z_sum
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: coverage_z_unbiased}
+      - {index: 1, kind: call, capture: m3_uv_unbiased_z_off}
+    - opcode: and
+      name: m3_uv_unbiased_z
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_unbiased_z_sum}
+      - {index: 1, kind: call, capture: m3_uv_unbiased_slice_mask}
+    - opcode: TextureLoad
+      name: m3_uv_unbiased_noise
+      result_component_type: F32
+      operands:
+      - {index: 1, kind: resource, handle: fast-noise.dds}
+      - {index: 2, kind: constant, component_type: I32, constant_int_values: [0]}
+      - {index: 3, kind: call, capture: m3_uv_unbiased_x}
+      - {index: 4, kind: call, capture: m3_uv_unbiased_y}
+      - {index: 5, kind: call, capture: m3_uv_unbiased_z}
+      - {index: 6, kind: undefined}
+      - {index: 7, kind: undefined}
+      - {index: 8, kind: undefined}
+    - name: m3_uv_unbiased_noise_x
+      aggregate: m3_uv_unbiased_noise
+      extract_index: 0
+    - opcode: fmul
+      name: m3_uv_unbiased_threshold
+      result_component_type: F32
+      operands:
+      - {index: 0, kind: call, capture: m3_uv_unbiased_noise_x}
+      - {index: 1, kind: constant, component_type: F32, constant_float_values: [0.99609375]}
+      replace_captured: coverage_threshold_unbiased

@@ -1,0 +1,114 @@
+{
+    "format": "ShaderInjector.RenderPass",
+    "schemaVersion": 12,
+    "id": "RenderPass_130",
+    "name": "GameVersion1005_PostProcessFog_CloudTraceDepth",
+    "enabled": true,
+    "runOnlyWhenRead": false,
+    "type": "Custom",
+    "executionMode": "FullscreenPixel",
+    "operation": "Custom",
+    "event": {
+        "type": "RenderPass",
+        "id": "RenderPass_125"
+    },
+    "timing": "Before",
+    "resolution": {
+        "mode": "DownscalePowerOfTwo",
+        "downscaleFactor": 4,
+        "width": 0,
+        "height": 0
+    },
+    "dispatch": {
+        "mode": "InheritOriginal",
+        "threadGroupSizeX": 8,
+        "threadGroupSizeY": 8,
+        "threadGroupSizeZ": 1,
+        "explicitGroupCountX": 0,
+        "explicitGroupCountY": 0,
+        "explicitGroupCountZ": 0
+    },
+    "viewport": {
+        "mode": "MatchOutput",
+        "width": 0,
+        "height": 0
+    },
+    "textureLayout": "ViewLocal",
+    "inputs": [
+        {
+            "resourceId": "RenderPass_129:MipChain",
+            "hlslName": "CloudDepthPyramid",
+            "origin": "Runtime",
+            "access": "ShaderResource",
+            "gameResourceViewType": "ShaderResource",
+            "temporalView": "Current",
+            "shaderRegister": 0,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        }
+    ],
+    "outputs": [
+        {
+            "resourceId": "RenderPass_130:CloudTraceDepth",
+            "hlslName": "CloudTraceDepthOutput",
+            "origin": "Runtime",
+            "access": "RenderTarget",
+            "gameResourceViewType": "ShaderResource",
+            "temporalView": "Current",
+            "shaderRegister": 0,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        }
+    ],
+    "runtimeResources": [
+        {
+            "id": "RenderPass_130:CloudTraceDepth",
+            "name": "Padded Conservative Cloud Trace Depth",
+            "reuseFromResourceId": "",
+            "texture": {
+                "dimension": "Texture2D",
+                "format": 41,
+                "resolution": {
+                    "mode": "DownscalePowerOfTwo",
+                    "downscaleFactor": 4,
+                    "width": 0,
+                    "height": 0
+                },
+                "depth": 1,
+                "arraySize": 1,
+                "mipLevels": 1,
+                "sampleCount": 1,
+                "lifetime": "Transient",
+                "matchReferenceTexture": false,
+                "allowRenderTarget": true,
+                "allowUnorderedAccess": false
+            }
+        }
+    ],
+    "chainDownsampleFactor": 8,
+    "consumerMipPadding": -1,
+    "shareSourceBaseLevel": false,
+    "sourceTextureShaderRegister": 0,
+    "sourceTextureRegisterSpace": 0,
+    "trackResourceBindings": true,
+    "maximumTrackedDescriptors": 64,
+    "inheritedGameBindings": {
+        "shaderResources": false,
+        "constantBuffers": true
+    },
+    "samplers": [],
+    "vertexShaderSourceFile": "FullscreenTriangleVS.hlsl",
+    "fragmentShaderSourceFile": "CloudTraceDepthPS.hlsl",
+    "vertexShaderCompiledBlobFile": "17987044048753015_261_vertex.blob",
+    "fragmentShaderCompiledBlobFile": "17987044048753015_261_fragment.blob",
+    "vertexShaderProfile": "vs_6_6",
+    "fragmentShaderProfile": "ps_6_6",
+    "vertexShaderEntryPoint": "main",
+    "fragmentShaderEntryPoint": "main",
+    "upsampleShaderSourceFile": "",
+    "upsampleShaderCompiledBlobFile": "",
+    "upsampleShaderProfile": "ps_6_6",
+    "upsampleShaderEntryPoint": "main"
+}

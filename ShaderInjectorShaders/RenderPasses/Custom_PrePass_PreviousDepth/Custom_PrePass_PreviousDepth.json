@@ -1,0 +1,105 @@
+{
+    "format": "ShaderInjector.RenderPass",
+    "schemaVersion": 11,
+    "id": "RenderPass_83",
+    "name": "Custom_PrePass_PreviousDepth",
+    "enabled": false,
+    "type": "TemporalHistory",
+    "executionMode": "Automatic",
+    "operation": "Automatic",
+    "event": {
+        "type": "RenderPass",
+        "id": "RenderPass_84"
+    },
+    "timing": "Before",
+    "resolution": {
+        "mode": "Inherit",
+        "downscaleFactor": 1,
+        "width": 0,
+        "height": 0
+    },
+    "dispatch": {
+        "mode": "InheritOriginal",
+        "threadGroupSizeX": 8,
+        "threadGroupSizeY": 8,
+        "threadGroupSizeZ": 1,
+        "explicitGroupCountX": 0,
+        "explicitGroupCountY": 0,
+        "explicitGroupCountZ": 0
+    },
+    "viewport": {
+        "mode": "InheritOriginal",
+        "width": 0,
+        "height": 0
+    },
+    "inputs": [
+        {
+            "resourceId": "RenderPass_79:MipChain",
+            "hlslName": "DepthNormal",
+            "origin": "Runtime",
+            "access": "CopySource",
+            "gameResourceViewType": "UnorderedAccess",
+            "temporalView": "Current",
+            "shaderRegister": 16,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        }
+    ],
+    "outputs": [
+        {
+            "resourceId": "RenderPass_83:History",
+            "hlslName": "SI_TemporalHistory",
+            "origin": "Runtime",
+            "access": "CopyDestination",
+            "gameResourceViewType": "UnorderedAccess",
+            "temporalView": "Current",
+            "shaderRegister": 0,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        }
+    ],
+    "runtimeResources": [
+        {
+            "id": "RenderPass_83:History",
+            "name": "Custom_PrePass_PreviousDepth History",
+            "reuseFromResourceId": "",
+            "texture": {
+                "dimension": "Texture2D",
+                "format": 0,
+                "resolution": {
+                    "mode": "Inherit",
+                    "downscaleFactor": 1,
+                    "width": 0,
+                    "height": 0
+                },
+                "depth": 1,
+                "arraySize": 1,
+                "mipLevels": 1,
+                "sampleCount": 1,
+                "lifetime": "History",
+                "matchReferenceTexture": true,
+                "allowRenderTarget": false,
+                "allowUnorderedAccess": false
+            }
+        }
+    ],
+    "sourceTextureShaderRegister": 16,
+    "sourceTextureRegisterSpace": 0,
+    "trackResourceBindings": true,
+    "maximumTrackedDescriptors": 64,
+    "inheritedGameBindings": {
+        "shaderResources": true,
+        "constantBuffers": true
+    },
+    "samplers": [],
+    "vertexShaderSourceFile": "",
+    "fragmentShaderSourceFile": "",
+    "vertexShaderCompiledBlobFile": "",
+    "fragmentShaderCompiledBlobFile": "",
+    "vertexShaderProfile": "vs_6_6",
+    "fragmentShaderProfile": "ps_6_6",
+    "vertexShaderEntryPoint": "main",
+    "fragmentShaderEntryPoint": "main"
+}

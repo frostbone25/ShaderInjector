@@ -1,0 +1,113 @@
+{
+    "format": "ShaderInjector.RenderPass",
+    "schemaVersion": 12,
+    "id": "RenderPass_101",
+    "name": "GameVersion1005_PostProcessFinal_Replacement",
+    "enabled": true,
+    "runOnlyWhenRead": false,
+    "type": "ReplacementPixelShader",
+    "executionMode": "Automatic",
+    "operation": "Automatic",
+    "event": {
+        "type": "ModifiedShader",
+        "id": "ModifiedShader_Tonemap"
+    },
+    "timing": "Before",
+    "resolution": {
+        "mode": "Inherit",
+        "downscaleFactor": 1,
+        "width": 0,
+        "height": 0
+    },
+    "dispatch": {
+        "mode": "InheritOriginal",
+        "threadGroupSizeX": 8,
+        "threadGroupSizeY": 8,
+        "threadGroupSizeZ": 1,
+        "explicitGroupCountX": 0,
+        "explicitGroupCountY": 0,
+        "explicitGroupCountZ": 0
+    },
+    "viewport": {
+        "mode": "InheritOriginal",
+        "width": 0,
+        "height": 0
+    },
+    "textureLayout": "SceneBuffer",
+    "inputs": [
+        {
+            "resourceId": "RenderPass_99:MipChain",
+            "hlslName": "ColorTexture",
+            "origin": "Runtime",
+            "access": "ShaderResource",
+            "gameResourceViewType": "ShaderResource",
+            "temporalView": "Current",
+            "shaderRegister": 1,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        },
+        {
+            "resourceId": "RenderPass_100:ExposureHistory",
+            "hlslName": "AutoExposureHistory",
+            "origin": "Runtime",
+            "access": "ShaderResource",
+            "gameResourceViewType": "ShaderResource",
+            "temporalView": "Previous",
+            "shaderRegister": 16,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": true
+        },
+        {
+            "resourceId": "RenderPass_139:BlurredLuminance",
+            "hlslName": "LocalExposureBlurredLuminance",
+            "origin": "Runtime",
+            "access": "ShaderResource",
+            "gameResourceViewType": "ShaderResource",
+            "temporalView": "Current",
+            "shaderRegister": 17,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        },
+        {
+            "resourceId": "RenderPass_145:Glare",
+            "hlslName": "GlareStreakTexture",
+            "origin": "Runtime",
+            "access": "ShaderResource",
+            "gameResourceViewType": "ShaderResource",
+            "temporalView": "Current",
+            "shaderRegister": 18,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        }
+    ],
+    "outputs": [],
+    "runtimeResources": [],
+    "chainDownsampleFactor": 8,
+    "consumerMipPadding": -1,
+    "shareSourceBaseLevel": false,
+    "sourceTextureShaderRegister": 0,
+    "sourceTextureRegisterSpace": 0,
+    "trackResourceBindings": true,
+    "maximumTrackedDescriptors": 64,
+    "inheritedGameBindings": {
+        "shaderResources": true,
+        "constantBuffers": true
+    },
+    "samplers": [],
+    "vertexShaderSourceFile": "",
+    "fragmentShaderSourceFile": "ReplacementPixelShader.hlsl",
+    "vertexShaderCompiledBlobFile": "",
+    "fragmentShaderCompiledBlobFile": "17987044048733621_253_fragment.blob",
+    "vertexShaderProfile": "vs_6_6",
+    "fragmentShaderProfile": "ps_6_6",
+    "vertexShaderEntryPoint": "main",
+    "fragmentShaderEntryPoint": "main",
+    "upsampleShaderSourceFile": "",
+    "upsampleShaderCompiledBlobFile": "",
+    "upsampleShaderProfile": "ps_6_6",
+    "upsampleShaderEntryPoint": "main"
+}

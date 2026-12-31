@@ -1,0 +1,217 @@
+{
+    "format": "ShaderInjector.RenderPass",
+    "schemaVersion": 12,
+    "id": "RenderPass_125",
+    "name": "GameVersion1005_PostProcessFog_VolumetricClouds",
+    "enabled": true,
+    "runOnlyWhenRead": false,
+    "type": "Custom",
+    "executionMode": "FullscreenPixel",
+    "operation": "Custom",
+    "event": {
+        "type": "RenderPass",
+        "id": "RenderPass_127"
+    },
+    "timing": "Before",
+    "resolution": {
+        "mode": "DownscalePowerOfTwo",
+        "downscaleFactor": 8,
+        "width": 0,
+        "height": 0
+    },
+    "dispatch": {
+        "mode": "InheritOriginal",
+        "threadGroupSizeX": 8,
+        "threadGroupSizeY": 8,
+        "threadGroupSizeZ": 1,
+        "explicitGroupCountX": 0,
+        "explicitGroupCountY": 0,
+        "explicitGroupCountZ": 0
+    },
+    "viewport": {
+        "mode": "MatchOutput",
+        "width": 0,
+        "height": 0
+    },
+    "textureLayout": "ViewLocal",
+    "inputs": [
+        {
+            "resourceId": "RenderPass_130:CloudTraceDepth",
+            "hlslName": "CloudTraceDepthTexture",
+            "origin": "Runtime",
+            "access": "ShaderResource",
+            "gameResourceViewType": "ShaderResource",
+            "temporalView": "Current",
+            "shaderRegister": 1,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        },
+        {
+            "resourceId": "RenderPass_132:MipChain",
+            "hlslName": "Custom_OuterAtmosphereColor",
+            "origin": "Runtime",
+            "access": "ShaderResource",
+            "gameResourceViewType": "ShaderResource",
+            "temporalView": "Current",
+            "shaderRegister": 13,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        },
+        {
+            "resourceId": "skyLUT_transmittance.dds",
+            "hlslName": "Custom_SkyTransmittanceLUT",
+            "origin": "Disk",
+            "access": "ShaderResource",
+            "gameResourceViewType": "ShaderResource",
+            "temporalView": "Current",
+            "shaderRegister": 6,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        },
+        {
+            "resourceId": "fast_noise.dds",
+            "hlslName": "Custom_FastNoise",
+            "origin": "Disk",
+            "access": "ShaderResource",
+            "gameResourceViewType": "ShaderResource",
+            "temporalView": "Current",
+            "shaderRegister": 10,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        },
+        {
+            "resourceId": "cloud_shape_noise.dds",
+            "hlslName": "Custom_CloudShapeNoise",
+            "origin": "Disk",
+            "access": "ShaderResource",
+            "gameResourceViewType": "ShaderResource",
+            "temporalView": "Current",
+            "shaderRegister": 16,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        },
+        {
+            "resourceId": "cloud_detail_noise.dds",
+            "hlslName": "Custom_CloudDetailNoise",
+            "origin": "Disk",
+            "access": "ShaderResource",
+            "gameResourceViewType": "ShaderResource",
+            "temporalView": "Current",
+            "shaderRegister": 17,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        }
+    ],
+    "outputs": [
+        {
+            "resourceId": "RenderPass_125:VolumetricCloudLayer",
+            "hlslName": "VolumetricCloudOutput",
+            "origin": "Runtime",
+            "access": "RenderTarget",
+            "gameResourceViewType": "ShaderResource",
+            "temporalView": "Current",
+            "shaderRegister": 0,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        }
+    ],
+    "runtimeResources": [
+        {
+            "id": "RenderPass_125:VolumetricCloudLayer",
+            "name": "GameVersion1005_PostProcessFog_VolumetricClouds",
+            "reuseFromResourceId": "",
+            "texture": {
+                "dimension": "Texture2D",
+                "format": 2,
+                "resolution": {
+                    "mode": "DownscalePowerOfTwo",
+                    "downscaleFactor": 8,
+                    "width": 0,
+                    "height": 0
+                },
+                "depth": 1,
+                "arraySize": 1,
+                "mipLevels": 1,
+                "sampleCount": 1,
+                "lifetime": "Transient",
+                "matchReferenceTexture": false,
+                "allowRenderTarget": true,
+                "allowUnorderedAccess": false
+            }
+        }
+    ],
+    "chainDownsampleFactor": 8,
+    "consumerMipPadding": -1,
+    "shareSourceBaseLevel": false,
+    "sourceTextureShaderRegister": 0,
+    "sourceTextureRegisterSpace": 0,
+    "trackResourceBindings": true,
+    "maximumTrackedDescriptors": 64,
+    "inheritedGameBindings": {
+        "shaderResources": false,
+        "constantBuffers": true
+    },
+    "samplers": [
+        {
+            "hlslName": "View_SharedBilinearClampedSampler",
+            "shaderRegister": 1,
+            "registerSpace": 0,
+            "filter": 21,
+            "addressU": 3,
+            "addressV": 3,
+            "addressW": 3,
+            "mipLodBias": 0.0,
+            "maximumAnisotropy": 1,
+            "comparisonFunction": 8,
+            "borderColor": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+            ],
+            "minimumLod": 0.0,
+            "maximumLod": 3.4028234663852886e+38,
+            "comparisonSampler": false
+        },
+        {
+            "hlslName": "Cloud_NoiseWrappedSampler",
+            "shaderRegister": 0,
+            "registerSpace": 0,
+            "filter": 21,
+            "addressU": 1,
+            "addressV": 1,
+            "addressW": 1,
+            "mipLodBias": 0.0,
+            "maximumAnisotropy": 1,
+            "comparisonFunction": 8,
+            "borderColor": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+            ],
+            "minimumLod": 0.0,
+            "maximumLod": 3.4028234663852886e+38,
+            "comparisonSampler": false
+        }
+    ],
+    "vertexShaderSourceFile": "FullscreenTriangleVS.hlsl",
+    "fragmentShaderSourceFile": "CloudPS.hlsl",
+    "vertexShaderCompiledBlobFile": "17987044048779605_265_vertex.blob",
+    "fragmentShaderCompiledBlobFile": "17987044048779605_265_fragment.blob",
+    "vertexShaderProfile": "vs_6_6",
+    "fragmentShaderProfile": "ps_6_6",
+    "vertexShaderEntryPoint": "main",
+    "fragmentShaderEntryPoint": "main",
+    "upsampleShaderSourceFile": "",
+    "upsampleShaderCompiledBlobFile": "",
+    "upsampleShaderProfile": "ps_6_6",
+    "upsampleShaderEntryPoint": "main"
+}

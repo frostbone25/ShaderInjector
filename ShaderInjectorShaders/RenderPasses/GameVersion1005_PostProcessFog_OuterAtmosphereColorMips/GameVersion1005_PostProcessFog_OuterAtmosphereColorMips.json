@@ -1,0 +1,77 @@
+{
+    "format": "ShaderInjector.RenderPass",
+    "schemaVersion": 12,
+    "id": "RenderPass_132",
+    "name": "GameVersion1005_PostProcessFog_OuterAtmosphereColorMips",
+    "enabled": true,
+    "runOnlyWhenRead": false,
+    "type": "MipChain",
+    "executionMode": "FullscreenPixel",
+    "operation": "Automatic",
+    "event": {
+        "type": "RenderPass",
+        "id": "RenderPass_125"
+    },
+    "timing": "Before",
+    "resolution": {
+        "mode": "Inherit",
+        "downscaleFactor": 1,
+        "width": 0,
+        "height": 0
+    },
+    "dispatch": {
+        "mode": "InheritOriginal",
+        "threadGroupSizeX": 8,
+        "threadGroupSizeY": 8,
+        "threadGroupSizeZ": 1,
+        "explicitGroupCountX": 0,
+        "explicitGroupCountY": 0,
+        "explicitGroupCountZ": 0
+    },
+    "viewport": {
+        "mode": "MatchOutput",
+        "width": 0,
+        "height": 0
+    },
+    "textureLayout": "ViewLocal",
+    "inputs": [
+        {
+            "resourceId": "RenderPass_123:OuterAtmosphereColor",
+            "hlslName": "SourceSkyColor",
+            "origin": "Runtime",
+            "access": "ShaderResource",
+            "gameResourceViewType": "ShaderResource",
+            "temporalView": "Current",
+            "shaderRegister": 0,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        }
+    ],
+    "outputs": [],
+    "runtimeResources": [],
+    "chainDownsampleFactor": 8,
+    "consumerMipPadding": -1,
+    "shareSourceBaseLevel": false,
+    "sourceTextureShaderRegister": 0,
+    "sourceTextureRegisterSpace": 0,
+    "trackResourceBindings": true,
+    "maximumTrackedDescriptors": 64,
+    "inheritedGameBindings": {
+        "shaderResources": false,
+        "constantBuffers": false
+    },
+    "samplers": [],
+    "vertexShaderSourceFile": "MipChainVS.hlsl",
+    "fragmentShaderSourceFile": "MipChainDownsample.hlsl",
+    "vertexShaderCompiledBlobFile": "17987036275258729_24_vertex.blob",
+    "fragmentShaderCompiledBlobFile": "17987036275258729_24_fragment.blob",
+    "vertexShaderProfile": "vs_6_6",
+    "fragmentShaderProfile": "ps_6_6",
+    "vertexShaderEntryPoint": "main",
+    "fragmentShaderEntryPoint": "main",
+    "upsampleShaderSourceFile": "",
+    "upsampleShaderCompiledBlobFile": "",
+    "upsampleShaderProfile": "ps_6_6",
+    "upsampleShaderEntryPoint": "main"
+}

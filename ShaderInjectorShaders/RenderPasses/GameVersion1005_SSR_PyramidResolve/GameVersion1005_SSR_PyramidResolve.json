@@ -1,0 +1,198 @@
+{
+    "format": "ShaderInjector.RenderPass",
+    "schemaVersion": 12,
+    "id": "RenderPass_122",
+    "name": "GameVersion1005_SSR_PyramidResolve",
+    "enabled": true,
+    "runOnlyWhenRead": false,
+    "type": "Custom",
+    "executionMode": "FullscreenPixel",
+    "operation": "Custom",
+    "event": {
+        "type": "RenderPass",
+        "id": "RenderPass_141"
+    },
+    "timing": "Before",
+    "resolution": {
+        "mode": "Inherit",
+        "downscaleFactor": 1,
+        "width": 0,
+        "height": 0
+    },
+    "dispatch": {
+        "mode": "InheritOriginal",
+        "threadGroupSizeX": 8,
+        "threadGroupSizeY": 8,
+        "threadGroupSizeZ": 1,
+        "explicitGroupCountX": 0,
+        "explicitGroupCountY": 0,
+        "explicitGroupCountZ": 0
+    },
+    "viewport": {
+        "mode": "MatchOutput",
+        "width": 0,
+        "height": 0
+    },
+    "textureLayout": "SceneBuffer",
+    "inputs": [
+        {
+            "resourceId": "RenderPass_79:MipChain",
+            "hlslName": "DepthNormals",
+            "origin": "Runtime",
+            "access": "ShaderResource",
+            "gameResourceViewType": "ShaderResource",
+            "temporalView": "Current",
+            "shaderRegister": 6,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": true
+        },
+        {
+            "resourceId": "RenderPass_142:History",
+            "hlslName": "SSRTrace",
+            "origin": "Runtime",
+            "access": "ShaderResource",
+            "gameResourceViewType": "ShaderResource",
+            "temporalView": "Current",
+            "shaderRegister": 8,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        },
+        {
+            "resourceId": "RenderPass_105:PyramidLevel",
+            "hlslName": "SSRPyramidLevel1",
+            "origin": "Runtime",
+            "access": "ShaderResource",
+            "gameResourceViewType": "ShaderResource",
+            "temporalView": "Current",
+            "shaderRegister": 10,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        },
+        {
+            "resourceId": "RenderPass_106:PyramidLevel",
+            "hlslName": "SSRPyramidLevel2",
+            "origin": "Runtime",
+            "access": "ShaderResource",
+            "gameResourceViewType": "ShaderResource",
+            "temporalView": "Current",
+            "shaderRegister": 11,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        },
+        {
+            "resourceId": "RenderPass_107:PyramidLevel",
+            "hlslName": "SSRPyramidLevel3",
+            "origin": "Runtime",
+            "access": "ShaderResource",
+            "gameResourceViewType": "ShaderResource",
+            "temporalView": "Current",
+            "shaderRegister": 12,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        },
+        {
+            "resourceId": "RenderPass_108:PyramidLevel",
+            "hlslName": "SSRPyramidLevel4",
+            "origin": "Runtime",
+            "access": "ShaderResource",
+            "gameResourceViewType": "ShaderResource",
+            "temporalView": "Current",
+            "shaderRegister": 13,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        },
+        {
+            "resourceId": "RenderPass_109:PyramidLevel",
+            "hlslName": "SSRPyramidLevel5",
+            "origin": "Runtime",
+            "access": "ShaderResource",
+            "gameResourceViewType": "ShaderResource",
+            "temporalView": "Current",
+            "shaderRegister": 14,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        },
+        {
+            "resourceId": "RenderPass_110:PyramidLevel",
+            "hlslName": "SSRPyramidLevel6",
+            "origin": "Runtime",
+            "access": "ShaderResource",
+            "gameResourceViewType": "ShaderResource",
+            "temporalView": "Current",
+            "shaderRegister": 15,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        }
+    ],
+    "outputs": [
+        {
+            "resourceId": "RenderPass_122:FullColor",
+            "hlslName": "SSRFullColor",
+            "origin": "Runtime",
+            "access": "RenderTarget",
+            "gameResourceViewType": "ShaderResource",
+            "temporalView": "Current",
+            "shaderRegister": 0,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        }
+    ],
+    "runtimeResources": [
+        {
+            "id": "RenderPass_122:FullColor",
+            "name": "SSR Guided Pyramid Resolve",
+            "reuseFromResourceId": "",
+            "texture": {
+                "dimension": "Texture2D",
+                "format": 10,
+                "resolution": {
+                    "mode": "Inherit",
+                    "downscaleFactor": 1,
+                    "width": 0,
+                    "height": 0
+                },
+                "depth": 1,
+                "arraySize": 1,
+                "mipLevels": 1,
+                "sampleCount": 1,
+                "lifetime": "Transient",
+                "matchReferenceTexture": false,
+                "allowRenderTarget": true,
+                "allowUnorderedAccess": false
+            }
+        }
+    ],
+    "chainDownsampleFactor": 8,
+    "consumerMipPadding": -1,
+    "shareSourceBaseLevel": false,
+    "sourceTextureShaderRegister": 0,
+    "sourceTextureRegisterSpace": 0,
+    "trackResourceBindings": true,
+    "maximumTrackedDescriptors": 64,
+    "inheritedGameBindings": {
+        "shaderResources": true,
+        "constantBuffers": true
+    },
+    "samplers": [],
+    "vertexShaderSourceFile": "FullscreenTriangleVS.hlsl",
+    "fragmentShaderSourceFile": "Fragment.hlsl",
+    "vertexShaderCompiledBlobFile": "17987044048803392_267_vertex.blob",
+    "fragmentShaderCompiledBlobFile": "17987044048803392_267_fragment.blob",
+    "vertexShaderProfile": "vs_6_6",
+    "fragmentShaderProfile": "ps_6_6",
+    "vertexShaderEntryPoint": "main",
+    "fragmentShaderEntryPoint": "main",
+    "upsampleShaderSourceFile": "",
+    "upsampleShaderCompiledBlobFile": "",
+    "upsampleShaderProfile": "ps_6_6",
+    "upsampleShaderEntryPoint": "main"
+}

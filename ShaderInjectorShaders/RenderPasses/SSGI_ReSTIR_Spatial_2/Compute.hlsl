@@ -1,0 +1,2 @@
+#define RESTIR_SPATIAL_PASS_INDEX 2
+#include "RenderPass_SSGI_ComputeShaderPass_ReSTIR_Spatial.hlsl"

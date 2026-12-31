@@ -1,0 +1,3 @@
+#define DYNAMIC_SKY_OUTER_ATMOSPHERE_TRANSMITTANCE_PASS
+
+#include "RenderPass_PixelShaderPass_PostProcessFog_OuterAtmosphere.hlsl"

@@ -1,0 +1,101 @@
+{
+    "format": "ShaderInjector.RenderPass",
+    "schemaVersion": 12,
+    "id": "RenderPass_124",
+    "name": "GameVersion1005_PostProcessFog_OuterAtmosphereTransmittance",
+    "enabled": true,
+    "runOnlyWhenRead": false,
+    "type": "Custom",
+    "executionMode": "FullscreenPixel",
+    "operation": "Custom",
+    "event": {
+        "type": "RenderPass",
+        "id": "RenderPass_4"
+    },
+    "timing": "Before",
+    "resolution": {
+        "mode": "Explicit",
+        "downscaleFactor": 1,
+        "width": 128,
+        "height": 128
+    },
+    "dispatch": {
+        "mode": "InheritOriginal",
+        "threadGroupSizeX": 8,
+        "threadGroupSizeY": 8,
+        "threadGroupSizeZ": 1,
+        "explicitGroupCountX": 0,
+        "explicitGroupCountY": 0,
+        "explicitGroupCountZ": 0
+    },
+    "viewport": {
+        "mode": "MatchOutput",
+        "width": 128,
+        "height": 128
+    },
+    "textureLayout": "ViewLocal",
+    "inputs": [],
+    "outputs": [
+        {
+            "resourceId": "RenderPass_124:OuterAtmosphereTransmittance",
+            "hlslName": "Custom_OuterAtmosphereTransmittance",
+            "origin": "Runtime",
+            "access": "RenderTarget",
+            "gameResourceViewType": "ShaderResource",
+            "temporalView": "Current",
+            "shaderRegister": 0,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        }
+    ],
+    "runtimeResources": [
+        {
+            "id": "RenderPass_124:OuterAtmosphereTransmittance",
+            "name": "Outer Atmosphere Transmittance",
+            "reuseFromResourceId": "",
+            "texture": {
+                "dimension": "Texture2D",
+                "format": 10,
+                "resolution": {
+                    "mode": "Explicit",
+                    "downscaleFactor": 1,
+                    "width": 128,
+                    "height": 128
+                },
+                "depth": 1,
+                "arraySize": 1,
+                "mipLevels": 1,
+                "sampleCount": 1,
+                "lifetime": "Transient",
+                "matchReferenceTexture": false,
+                "allowRenderTarget": true,
+                "allowUnorderedAccess": false
+            }
+        }
+    ],
+    "chainDownsampleFactor": 8,
+    "consumerMipPadding": -1,
+    "shareSourceBaseLevel": false,
+    "sourceTextureShaderRegister": 0,
+    "sourceTextureRegisterSpace": 0,
+    "trackResourceBindings": true,
+    "maximumTrackedDescriptors": 64,
+    "inheritedGameBindings": {
+        "shaderResources": false,
+        "constantBuffers": true
+    },
+    "samplers": [],
+    "vertexShaderSourceFile": "FullscreenTriangleVS.hlsl",
+    "fragmentShaderSourceFile": "OuterAtmospherePS.hlsl",
+    "vertexShaderCompiledBlobFile": "17987044048767630_264_vertex.blob",
+    "fragmentShaderCompiledBlobFile": "17987044048767630_264_fragment.blob",
+    "vertexShaderProfile": "vs_6_6",
+    "fragmentShaderProfile": "ps_6_6",
+    "vertexShaderEntryPoint": "main",
+    "fragmentShaderEntryPoint": "main",
+    "upsampleShaderSourceFile": "",
+    "upsampleShaderCompiledBlobFile": "",
+    "upsampleShaderProfile": "ps_6_6",
+    "upsampleShaderEntryPoint": "main"
+}

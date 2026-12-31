@@ -1,0 +1,210 @@
+# FF7 Rebirth: compute-pass FAST noise only (volumetric fog, screen-space SSS). 
+# Fog keeps its 8 depth groups (tid.z & 7) as slice offsets of 8; at 8 slices fog stays vanilla.
+# stbn_temporal_slices: 8/16/32/64.
+version: 4
+serialization:
+  strip_reflection: false
+env:
+  use_fast_noise_texture: true
+  stbn_temporal_slices: 32
+  modify_stbn_slice_indexing: true
+steps:
+- kind: add_resource
+  name: add_custom_noise_texture
+  condition:
+    is: use_fast_noise_texture
+  textures:
+  - handle: fast-noise.dds
+    kind: Texture3D
+    space: 100
+    register_index: 0
+    element_type: F32
+    vector_width: 4
+- kind: apply_rule
+  name: blue_noise_resource_swap
+  condition:
+    is: use_fast_noise_texture
+  rewrite_mode: replace
+  match_mode: match_all
+  required: true
+  rule:
+    name: replace_blue_noise_srv
+    match:
+    - opcode: TextureLoad
+      capture: texture_load
+      operands:
+      - {index: 1, kind: resource, resource_class: SRV, resource_kind: Texture3D, resource_name: View_SpatiotemporalBlueNoiseVolumeTexture, capture: noise_srv}
+      - {index: 3, kind: call, capture: coord_x}
+      - {index: 4, kind: call, capture: coord_y}
+      - {index: 5, kind: call, capture: coord_z}
+    emit:
+    - opcode: TextureLoad
+      result_component_type: F32
+      name: noise_load
+      replace_captured: texture_load
+      operands:
+      - {index: 1, kind: resource, handle: fast-noise.dds}
+      - {index: 2, kind: constant, constant_int_values: [0]}
+      - {index: 3, kind: call, capture: coord_x}
+      - {index: 4, kind: call, capture: coord_y}
+      - {index: 5, kind: call, capture: coord_z}
+      - {index: 6, kind: undefined}
+      - {index: 7, kind: undefined}
+      - {index: 8, kind: undefined}
+- kind: apply_rule
+  name: use_env_stbn_sequence_preserve_fog_grouping
+  condition:
+    and:
+    - is: modify_stbn_slice_indexing
+    - or:
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 16
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 32
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 64
+  rewrite_mode: replace
+  match_mode: first
+  required: false
+  rule:
+    name: use_env_stbn_sequence_preserve_fog_grouping_rule
+    match:
+    - opcode: TextureLoad
+      operands:
+      - {index: 1, kind: resource, resource_kind: Texture3D, resource_name_like: .*(SpatiotemporalBlueNoise|fast-noise).*}
+      - index: 5
+        kind: call
+        capture: slice_fog_original
+        instruction:
+          opcode: or
+          operands:
+          - index: 0
+            kind: call
+            instruction:
+              opcode: and
+              operands:
+              - index: 0
+                kind: call
+                capture: slice_fog_frame
+                instruction:
+                  opcode: extractvalue
+                  extract_index: 0
+                  operands:
+                  - index: 0
+                    kind: call
+                    instruction:
+                      opcode: CBufferLoadLegacy
+                      operands:
+                      - {index: 1, kind: resource, resource_name: View, space: 0}
+                      - {index: 2, kind: constant, component_type: I32, constant_int_values: [175]}
+              - {index: 1, kind: constant, component_type: I32, constant_int_values: [7]}
+          - index: 1
+            kind: call
+            capture: slice_fog_depth_group
+            instruction:
+              opcode: and
+              operands:
+              - index: 0
+                kind: call
+                instruction:
+                  opcode: shl
+                  operands:
+                  - index: 0
+                    kind: call
+                    instruction:
+                      opcode: ThreadId
+                      operands:
+                      - {index: 1, kind: constant, component_type: I32, constant_int_values: [2]}
+                  - {index: 1, kind: constant, component_type: I32, constant_int_values: [3]}
+              - {index: 1, kind: constant, component_type: I32, constant_int_values: [56]}
+    emit:
+    - opcode: sub
+      name: slice_fog_mask
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: constant, constant_int_values: [stbn_temporal_slices]}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [1]}
+    - opcode: and
+      name: slice_fog_temporal
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: slice_fog_frame}
+      - {index: 1, kind: call, capture: slice_fog_mask}
+    - opcode: add
+      name: slice_fog_sum
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: call, capture: slice_fog_temporal}
+      - {index: 1, kind: call, capture: slice_fog_depth_group}
+    - opcode: and
+      name: slice_fog_result
+      result_component_type: I32
+      replace_captured: slice_fog_original
+      operands:
+      - {index: 0, kind: call, capture: slice_fog_sum}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [63]}
+- kind: apply_rule
+  name: use_env_stbn_sequence_direct
+  condition:
+    and:
+    - is: modify_stbn_slice_indexing
+    - or:
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 8
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 16
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 32
+      - eq:
+          lhs: stbn_temporal_slices
+          rhs: 64
+  rewrite_mode: replace
+  match_mode: first
+  required: false
+  rule:
+    name: use_env_stbn_sequence_direct_rule
+    match:
+    - opcode: TextureLoad
+      operands:
+      - {index: 1, kind: resource, resource_kind: Texture3D, resource_name_like: .*(SpatiotemporalBlueNoise|fast-noise).*}
+      - index: 5
+        kind: call
+        capture: slice_direct_original
+        instruction:
+          opcode: and
+          operands:
+          - index: 0
+            kind: call
+            capture: slice_direct_frame
+            instruction:
+              opcode: extractvalue
+              extract_index: 0
+              operands:
+              - index: 0
+                kind: call
+                instruction:
+                  opcode: CBufferLoadLegacy
+                  operands:
+                  - {index: 1, kind: resource, resource_name: View, space: 0}
+                  - {index: 2, kind: constant, component_type: I32, constant_int_values: [175]}
+          - {index: 1, kind: constant, component_type: I32}
+    emit:
+    - opcode: sub
+      name: slice_direct_mask
+      result_component_type: I32
+      operands:
+      - {index: 0, kind: constant, constant_int_values: [stbn_temporal_slices]}
+      - {index: 1, kind: constant, component_type: I32, constant_int_values: [1]}
+    - opcode: and
+      name: slice_direct_result
+      result_component_type: I32
+      replace_captured: slice_direct_original
+      operands:
+      - {index: 0, kind: call, capture: slice_direct_frame}
+      - {index: 1, kind: call, capture: slice_direct_mask}

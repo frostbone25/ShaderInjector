@@ -1,0 +1,103 @@
+{
+    "format": "ShaderInjector.RenderPass",
+    "schemaVersion": 9,
+    "id": "RenderPass_76",
+    "name": "SSGI_PrePass_DirectLightingCopy",
+    "enabled": true,
+    "type": "Custom",
+    "executionMode": "Automatic",
+    "operation": "Copy",
+    "event": {
+        "type": "RenderPass",
+        "id": "RenderPass_77"
+    },
+    "timing": "Before",
+    "resolution": {
+        "mode": "Inherit",
+        "downscaleFactor": 1,
+        "width": 0,
+        "height": 0
+    },
+    "dispatch": {
+        "mode": "InheritOriginal",
+        "threadGroupSizeX": 8,
+        "threadGroupSizeY": 8,
+        "threadGroupSizeZ": 1,
+        "explicitGroupCountX": 0,
+        "explicitGroupCountY": 0,
+        "explicitGroupCountZ": 0
+    },
+    "viewport": {
+        "mode": "InheritOriginal",
+        "width": 0,
+        "height": 0
+    },
+    "inputs": [
+        {
+            "resourceId": "",
+            "hlslName": "RuntimeInput0",
+            "origin": "Game",
+            "access": "CopySource",
+            "gameResourceViewType": "UnorderedAccess",
+            "temporalView": "Current",
+            "shaderRegister": 0,
+            "registerSpace": 0,
+            "optional": false
+        }
+    ],
+    "outputs": [
+        {
+            "resourceId": "RenderPass_76:Texture1",
+            "hlslName": "OutputColor",
+            "origin": "Runtime",
+            "access": "CopyDestination",
+            "gameResourceViewType": "UnorderedAccess",
+            "temporalView": "Current",
+            "shaderRegister": 0,
+            "registerSpace": 0,
+            "optional": false
+        }
+    ],
+    "runtimeResources": [
+        {
+            "id": "RenderPass_76:Texture1",
+            "name": "SSGI Hybrid DirectLightingCopy",
+            "texture": {
+                "dimension": "Texture2D",
+                "format": 10,
+                "resolution": {
+                    "mode": "Inherit",
+                    "downscaleFactor": 1,
+                    "width": 0,
+                    "height": 0
+                },
+                "depth": 1,
+                "arraySize": 1,
+                "mipLevels": 1,
+                "sampleCount": 1,
+                "lifetime": "Transient",
+                "matchReferenceTexture": true,
+                "allowRenderTarget": false,
+                "allowUnorderedAccess": false
+            }
+        }
+    ],
+    "sourceTextureShaderRegister": 0,
+    "sourceTextureRegisterSpace": 0,
+    "trackResourceBindings": true,
+    "maximumTrackedDescriptors": 64,
+    "inheritedGameBindings": {
+        "shaderResources": true,
+        "constantBuffers": true
+    },
+    "shaderResources": [],
+    "samplers": [],
+    "vertexShaderSourceFile": "",
+    "fragmentShaderSourceFile": "",
+    "vertexShaderCompiledBlobFile": "",
+    "fragmentShaderCompiledBlobFile": "",
+    "vertexShaderProfile": "vs_6_6",
+    "fragmentShaderProfile": "ps_6_6",
+    "vertexShaderEntryPoint": "main",
+    "fragmentShaderEntryPoint": "main"
+}

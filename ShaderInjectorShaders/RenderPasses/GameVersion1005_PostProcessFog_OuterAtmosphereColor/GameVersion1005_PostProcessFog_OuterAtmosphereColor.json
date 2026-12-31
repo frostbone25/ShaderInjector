@@ -1,0 +1,148 @@
+{
+    "format": "ShaderInjector.RenderPass",
+    "schemaVersion": 12,
+    "id": "RenderPass_123",
+    "name": "GameVersion1005_PostProcessFog_OuterAtmosphereColor",
+    "enabled": true,
+    "runOnlyWhenRead": false,
+    "type": "Custom",
+    "executionMode": "FullscreenPixel",
+    "operation": "Custom",
+    "event": {
+        "type": "RenderPass",
+        "id": "RenderPass_124"
+    },
+    "timing": "Before",
+    "resolution": {
+        "mode": "Explicit",
+        "downscaleFactor": 1,
+        "width": 128,
+        "height": 128
+    },
+    "dispatch": {
+        "mode": "InheritOriginal",
+        "threadGroupSizeX": 8,
+        "threadGroupSizeY": 8,
+        "threadGroupSizeZ": 1,
+        "explicitGroupCountX": 0,
+        "explicitGroupCountY": 0,
+        "explicitGroupCountZ": 0
+    },
+    "viewport": {
+        "mode": "MatchOutput",
+        "width": 128,
+        "height": 128
+    },
+    "textureLayout": "ViewLocal",
+    "inputs": [
+        {
+            "resourceId": "skyLUT_multiscattering.dds",
+            "hlslName": "Custom_SkyMultiScatteringLUT",
+            "origin": "Disk",
+            "access": "ShaderResource",
+            "gameResourceViewType": "ShaderResource",
+            "temporalView": "Current",
+            "shaderRegister": 5,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        },
+        {
+            "resourceId": "skyLUT_transmittance.dds",
+            "hlslName": "Custom_SkyTransmittanceLUT",
+            "origin": "Disk",
+            "access": "ShaderResource",
+            "gameResourceViewType": "ShaderResource",
+            "temporalView": "Current",
+            "shaderRegister": 6,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        }
+    ],
+    "outputs": [
+        {
+            "resourceId": "RenderPass_123:OuterAtmosphereColor",
+            "hlslName": "Custom_OuterAtmosphereColor",
+            "origin": "Runtime",
+            "access": "RenderTarget",
+            "gameResourceViewType": "ShaderResource",
+            "temporalView": "Current",
+            "shaderRegister": 0,
+            "registerSpace": 0,
+            "optional": false,
+            "allowCrossAnchor": false
+        }
+    ],
+    "runtimeResources": [
+        {
+            "id": "RenderPass_123:OuterAtmosphereColor",
+            "name": "Outer Atmosphere Production Color",
+            "reuseFromResourceId": "",
+            "texture": {
+                "dimension": "Texture2D",
+                "format": 2,
+                "resolution": {
+                    "mode": "Explicit",
+                    "downscaleFactor": 1,
+                    "width": 128,
+                    "height": 128
+                },
+                "depth": 1,
+                "arraySize": 1,
+                "mipLevels": 1,
+                "sampleCount": 1,
+                "lifetime": "Transient",
+                "matchReferenceTexture": false,
+                "allowRenderTarget": true,
+                "allowUnorderedAccess": false
+            }
+        }
+    ],
+    "chainDownsampleFactor": 8,
+    "consumerMipPadding": -1,
+    "shareSourceBaseLevel": false,
+    "sourceTextureShaderRegister": 0,
+    "sourceTextureRegisterSpace": 0,
+    "trackResourceBindings": true,
+    "maximumTrackedDescriptors": 64,
+    "inheritedGameBindings": {
+        "shaderResources": false,
+        "constantBuffers": true
+    },
+    "samplers": [
+        {
+            "hlslName": "View_SharedBilinearClampedSampler",
+            "shaderRegister": 1,
+            "registerSpace": 0,
+            "filter": 21,
+            "addressU": 3,
+            "addressV": 3,
+            "addressW": 3,
+            "mipLodBias": 0.0,
+            "maximumAnisotropy": 1,
+            "comparisonFunction": 8,
+            "borderColor": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+            ],
+            "minimumLod": 0.0,
+            "maximumLod": 3.4028234663852886e+38,
+            "comparisonSampler": false
+        }
+    ],
+    "vertexShaderSourceFile": "FullscreenTriangleVS.hlsl",
+    "fragmentShaderSourceFile": "OuterAtmospherePS.hlsl",
+    "vertexShaderCompiledBlobFile": "17987044048763940_263_vertex.blob",
+    "fragmentShaderCompiledBlobFile": "17987044048763940_263_fragment.blob",
+    "vertexShaderProfile": "vs_6_6",
+    "fragmentShaderProfile": "ps_6_6",
+    "vertexShaderEntryPoint": "main",
+    "fragmentShaderEntryPoint": "main",
+    "upsampleShaderSourceFile": "",
+    "upsampleShaderCompiledBlobFile": "",
+    "upsampleShaderProfile": "ps_6_6",
+    "upsampleShaderEntryPoint": "main"
+}
