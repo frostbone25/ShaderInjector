@@ -1091,14 +1091,6 @@ namespace RenderPassRuntime
 		}
 	}
 
-	//the full-resolution extent of one anchor execution and the part of it the game renders this time.
-	struct AnchorView
-	{
-		uint32_t referenceWidth = 0;
-		uint32_t referenceHeight = 0;
-		RenderPass::ActiveViewRegion activeRegion;
-	};
-
 	uint32_t RaiseHighWater(std::atomic<uint32_t>& value, uint32_t candidate)
 	{
 		uint32_t current = value.load(std::memory_order_relaxed);
@@ -1109,12 +1101,37 @@ namespace RenderPassRuntime
 		return (std::max)(current, candidate);
 	}
 
+	//the size of the bound render target, at the mip its view writes. TrackRenderTargets runs for every
+	//OMSetRenderTargets call and keeps only the descriptor handles, so the size is looked up here, once per execution.
+	bool ResolveBoundRenderTargetExtent(const CommandListRenderState& state, uint32_t& outWidth, uint32_t& outHeight)
+	{
+		for (const RenderPass::ResourceBindingDiagnostic& output : state.outputBindings)
+		{
+			RenderPass::ResourceBindingDiagnostic view{};
+			if (output.bindingType != "RTV" || !output.cpuDescriptorHandle ||
+				!RenderPassResourceRegistry::ResolveDescriptor({static_cast<SIZE_T>(output.cpuDescriptorHandle)}, view) ||
+				view.bindingType != "RTV" || !view.resourceWidth || !view.resourceHeight)
+			{
+				continue;
+			}
+
+			const uint32_t mip = (std::min)(view.descriptorMostDetailedMip, 31u);
+			const uint64_t width = (std::min)(view.resourceWidth, static_cast<uint64_t>(UINT32_MAX));
+			outWidth = (std::max)(1u, static_cast<uint32_t>(width) >> mip);
+			outHeight = (std::max)(1u, view.resourceHeight >> mip);
+			return true;
+		}
+		return false;
+	}
+
 	//the reference is the game's scene-buffer size at this anchor: the bound render target for graphics anchors and the
 	//dispatch's u0 output (Unreal's compute passes write their scene-sized result there) for compute anchors. dynamic
 	//resolution keeps those buffers at full size and only shrinks the view inside them, so runtime textures keep this
 	//size (and their history) while passes limit their work to the active fraction: the viewport for graphics anchors
-	//(Unreal sets it to the view rectangle) or the original dispatch coverage for compute anchors. without a readable
-	//buffer the largest active extent seen so far stands in for it.
+	//(Unreal sets it to the view rectangle) or the original dispatch coverage for compute anchors. changing the game's
+	//resolution setting reallocates the buffers, and the reference has to follow them down as well as up: shaders
+	//compare texture sizes with View_BufferSizeAndInvSize to find their scale. without a readable buffer the largest
+	//active extent seen so far stands in for it.
 	AnchorView ResolveAnchorView(
 		const CommandListRenderState& state,
 		bool computePipeline,
@@ -1163,14 +1180,7 @@ namespace RenderPassRuntime
 		}
 		else
 		{
-			for (const RenderPass::ResourceBindingDiagnostic& output : state.outputBindings)
-			{
-				if (output.bindingType != "RTV" || !output.resourceWidth || !output.resourceHeight)
-					continue;
-				targetWidth = static_cast<uint32_t>((std::min)(output.resourceWidth, static_cast<uint64_t>(UINT32_MAX)));
-				targetHeight = output.resourceHeight;
-				break;
-			}
+			ResolveBoundRenderTargetExtent(state, targetWidth, targetHeight);
 			if (!state.viewports.empty())
 			{
 				//include the viewport origin so an offset view rectangle still fits inside the active region.
@@ -1179,6 +1189,13 @@ namespace RenderPassRuntime
 					1.0, std::ceil(static_cast<double>((std::max)(0.0f, viewport.TopLeftX)) + viewport.Width)));
 				activeHeight = static_cast<uint32_t>((std::max)(
 					1.0, std::ceil(static_cast<double>((std::max)(0.0f, viewport.TopLeftY)) + viewport.Height)));
+
+				//a view never extends past its buffer, so this size belongs to something else.
+				if (activeWidth > targetWidth || activeHeight > targetHeight)
+				{
+					targetWidth = 0;
+					targetHeight = 0;
+				}
 			}
 			if (!activeWidth || !activeHeight)
 			{
@@ -2842,14 +2859,13 @@ namespace RenderPassRuntime
 		{
 			//crop the preview to the view the game drew: its viewport inside the (full-size) render target.
 			RenderPass::ActiveViewRegion targetRegion{};
-			for (const RenderPass::ResourceBindingDiagnostic& output : state.outputBindings)
+			uint32_t targetWidth = 0;
+			uint32_t targetHeight = 0;
+			if (!state.viewports.empty() && ResolveBoundRenderTargetExtent(state, targetWidth, targetHeight))
 			{
-				if (output.bindingType != "RTV" || !output.resourceWidth || !output.resourceHeight || state.viewports.empty())
-					continue;
 				const D3D12_VIEWPORT& viewport = state.viewports.front();
-				targetRegion.fractionX = (std::min)(1.0f, ((std::max)(0.0f, viewport.TopLeftX) + viewport.Width) / static_cast<float>(output.resourceWidth));
-				targetRegion.fractionY = (std::min)(1.0f, ((std::max)(0.0f, viewport.TopLeftY) + viewport.Height) / static_cast<float>(output.resourceHeight));
-				break;
+				targetRegion.fractionX = (std::min)(1.0f, ((std::max)(0.0f, viewport.TopLeftX) + viewport.Width) / static_cast<float>(targetWidth));
+				targetRegion.fractionY = (std::min)(1.0f, ((std::max)(0.0f, viewport.TopLeftY) + viewport.Height) / static_cast<float>(targetHeight));
 			}
 			DebugTextureCapture::CaptureShaderTargetOutput(
 				commandList, targetIt->second, debugRenderTargetsTracked ? state.outputBindings : gNoTrackedOutputBindings,

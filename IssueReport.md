@@ -6,7 +6,7 @@ This is a document to help give you an idea on how to provide a good issue repor
 
 **[Make issue reports here on Github, as it allows you to attach the necessary files and any other necessary information *(i.e. screenshots)*.](https://github.com/frostbone25/ShaderInjector/issues)**
 
-**If you'd rather not use Github, you can use Nexus but you are REQUIRED** *(because nexus does not allow attachments to bug reports)* to use [Pastebin](https://pastebin.com/) to paste the **full contents** of your logs into it.
+**If you'd rather not use Github, you can use Nexus but you are REQUIRED** *(because nexus does not allow attachments to bug reports)* to **use [Pastebin](https://pastebin.com/) to paste the full contents of your logs into it and share the link in your bug report.**
 
 # ShaderInjector Logs
 
