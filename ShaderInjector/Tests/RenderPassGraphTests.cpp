@@ -259,6 +259,97 @@ namespace
 		Check(!graph.nodes.back().valid, "cross-anchor declared output still requires explicit opt-in");
 	}
 
+	void TestUnreadPasses()
+	{
+		auto makePass = [](const char* id, RenderPass::EventReferenceDisk event)
+		{
+			RenderPass::RenderPassDisk pass;
+			pass.id = id;
+			pass.name = id;
+			pass.event = event;
+			pass.runOnlyWhenRead = true;
+			RenderPass::RuntimeResourceDefinitionDisk texture;
+			texture.id = pass.id + ":Texture";
+			pass.runtimeResources.push_back(texture);
+			pass.outputs.push_back(RuntimeBinding(texture.id.c_str(), RenderPass::ResourceAccess::UnorderedAccess));
+			return pass;
+		};
+		auto readsRuntime = [](RenderPass::RenderPassDisk& pass, const char* id)
+		{ pass.inputs.push_back(RuntimeBinding(id, RenderPass::ResourceAccess::ShaderResource)); };
+		auto enabledStates = [](const std::vector<RenderPass::RenderPassDisk>& passes)
+		{
+			std::vector<bool> states;
+			for (const auto& pass : passes)
+				states.push_back(pass.enabled);
+			return states;
+		};
+
+		//the installed prepass layout: each pass is anchored to the next one and only the last to a game shader.
+		RenderPass::RenderPassDisk depth = makePass("Depth", {RenderPass::EventType::RenderPass, "DepthMips"});
+		RenderPass::RenderPassDisk depthMips = makePass("DepthMips", {RenderPass::EventType::RenderPass, "Velocity"});
+		depthMips.type = RenderPass::RenderPassType::MipChain;
+		depthMips.runtimeResources.clear();
+		depthMips.outputs.clear();
+		readsRuntime(depthMips, "Depth:Texture");
+		RenderPass::RenderPassDisk velocity = makePass("Velocity", {RenderPass::EventType::RenderPass, "VelocityMips"});
+		readsRuntime(velocity, "Depth:Texture");
+		readsRuntime(velocity, "Velocity:Texture");
+		velocity.inputs.back().temporalView = ShaderResource::TemporalView::Previous;
+		velocity.runtimeResources.front().texture.lifetime = ShaderResource::ResourceLifetime::History;
+		RenderPass::RenderPassDisk velocityMips = makePass("VelocityMips", {RenderPass::EventType::ModifiedShader, "ProbeLighting"});
+		readsRuntime(velocityMips, "Velocity:Texture");
+		RenderPass::RenderPassDisk consumer = makePass("Consumer", {RenderPass::EventType::ModifiedShader, "Reflections"});
+		consumer.runOnlyWhenRead = false;
+		const std::vector<RenderPass::RenderPassDisk> prepass = {depth, depthMips, velocity, velocityMips, consumer};
+
+		std::vector<RenderPass::RenderPassDisk> passes = prepass;
+		Check(RenderPassGraph::DisableUnreadPasses(passes).size() == 4, "a prepass nobody reads is stopped");
+		Check(enabledStates(passes) == std::vector<bool>{false, false, false, false, true}, "stopping a prepass leaves the other passes running");
+
+		passes = prepass;
+		readsRuntime(passes[4], "VelocityMips:Texture");
+		Check(RenderPassGraph::DisableUnreadPasses(passes).empty(), "reading the last output keeps everything it is built from and anchored to");
+
+		passes = prepass;
+		readsRuntime(passes[4], "DepthMips:MipChain");
+		Check(RenderPassGraph::DisableUnreadPasses(passes).empty(), "reading a generated mip output keeps its source and the passes it is anchored to");
+		Check(RenderPassGraph::Compile(passes).nodes[0].valid, "a kept prepass still has a valid event chain");
+
+		passes = prepass;
+		readsRuntime(passes[4], "DepthMips:MipChain");
+		passes[4].inputs.back().optional = true;
+		Check(RenderPassGraph::DisableUnreadPasses(passes).empty(), "an optional input counts as a reader");
+		passes[4].enabled = false;
+		Check(RenderPassGraph::DisableUnreadPasses(passes).size() == 4, "a disabled reader does not keep the prepass running");
+
+		passes = prepass;
+		passes[3].enabled = false;
+		readsRuntime(passes[4], "Depth:Texture");
+		Check(RenderPassGraph::DisableUnreadPasses(passes).empty() && !passes[3].enabled, "a pass that is switched off is never switched back on");
+
+		passes = {velocity};
+		Check(RenderPassGraph::DisableUnreadPasses(passes).size() == 1, "reading its own history does not keep a pass running");
+
+		passes = {depth, consumer};
+		passes[1].runtimeResources.front().reuseFromResourceId = "Depth:Texture";
+		Check(RenderPassGraph::DisableUnreadPasses(passes).empty(), "a pass whose texture is reused keeps running");
+
+		passes = prepass;
+		for (auto& pass : passes)
+			pass.runOnlyWhenRead = false;
+		Check(RenderPassGraph::DisableUnreadPasses(passes).empty(), "passes keep running when nothing reads them unless they opt in");
+
+		passes = {depth, depth};
+		passes[0].type = RenderPass::RenderPassType::ReplacementComputeShader;
+		passes[1].outputs.front().origin = ShaderResource::ResourceOrigin::Game;
+		Check(RenderPassGraph::DisableUnreadPasses(passes).empty(), "replacements and passes that write game textures are never stopped");
+
+		nlohmann::ordered_json json = depth;
+		Check(json.at("runOnlyWhenRead").get<bool>() && json.get<RenderPass::RenderPassDisk>().runOnlyWhenRead, "the setting is saved with the pass");
+		json.erase("runOnlyWhenRead");
+		Check(!json.get<RenderPass::RenderPassDisk>().runOnlyWhenRead, "older pass files keep always running");
+	}
+
 	void TestScopedInputOverrides()
 	{
 		using namespace RenderPassTexturePool;
@@ -623,8 +714,8 @@ namespace
 		legacyJson["targets"][0]["shaderAnalysis"]["retiredAnalysisField"] = 99;
 		TestIO::SetModifiedShaderJson(legacyJson.dump());
 		Check(ModifiedShader::LoadJson("test-modified-shader.json", package), "load existing fingerprint for recapture");
-		package.compiledBlob = {7, 8, 9};
-		const auto preservedBlob = package.compiledBlob;
+		package.compiledBlob = std::vector<uint8_t>{7, 8, 9};
+		const std::vector<uint8_t> preservedBlob = *package.compiledBlob;
 		const auto preservedSourcePath = package.sourcePath;
 		const auto preservedCompiledPath = package.compiledBlobPath;
 
@@ -639,12 +730,12 @@ namespace
 		const auto rewrittenJson = nlohmann::ordered_json::parse(TestIO::GetModifiedShaderJson());
 		Check(!rewrittenJson.contains("retiredPackageField") && !rewrittenJson["targets"][0]["shaderAnalysis"].contains("retiredAnalysisField"), "reserialize with the current schema and remove retired fields");
 		Check(TestIO::GetModifiedShaderWriteCount() == 1, "recapture only writes the fingerprint JSON, not HLSL or compiled bytecode");
-		Check(package.name == "My Directional Light" && !package.enabled && package.shaderEntryPoint == "CustomMain" && package.sourcePath == preservedSourcePath && package.compiledBlobPath == preservedCompiledPath && package.compiledBlob == preservedBlob, "preserve user settings, source paths, and compiled replacement memory");
+		Check(package.name == "My Directional Light" && !package.enabled && package.shaderEntryPoint == "CustomMain" && package.sourcePath == preservedSourcePath && package.compiledBlobPath == preservedCompiledPath && *package.compiledBlob == preservedBlob, "preserve user settings, source paths, and compiled replacement memory");
 
 		Check(ModifiedShaderRecapture::UpdateFingerprint(package, 0x4321, 80, currentAnalysis) && package.targets.size() == 3, "append a manually selected new-version shader while retaining old fingerprints");
 		const nlohmann::ordered_json beforeFailure = package;
 		currentAnalysis.succeeded = false;
-		Check(!ModifiedShaderRecapture::UpdateFingerprint(package, 0xABCD, 120, currentAnalysis) && nlohmann::ordered_json(package) == beforeFailure && package.compiledBlob == preservedBlob, "failed analysis does not damage the previous fingerprint or compiled bytecode");
+		Check(!ModifiedShaderRecapture::UpdateFingerprint(package, 0xABCD, 120, currentAnalysis) && nlohmann::ordered_json(package) == beforeFailure && *package.compiledBlob == preservedBlob, "failed analysis does not damage the previous fingerprint or compiled bytecode");
 		currentAnalysis.succeeded = true;
 		currentAnalysis.shaderStage = D3D12_SHVER_COMPUTE_SHADER;
 		Check(!ModifiedShaderRecapture::UpdateFingerprint(package, 0xABCD, 120, currentAnalysis) && nlohmann::ordered_json(package) == beforeFailure, "recapture rejects original bytecode from the wrong shader stage");
@@ -736,6 +827,7 @@ int main(int argc, char** argv)
 	TestDownsampleUpsampleStagePlan();
 	TestDownsampleUpsampleGraph();
 	TestGraph();
+	TestUnreadPasses();
 	TestScopedInputOverrides();
 	TestInheritedBindingSerialization();
 	TestImportedDdsMigration();

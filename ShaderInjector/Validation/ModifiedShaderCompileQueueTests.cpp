@@ -53,38 +53,48 @@ namespace
 		return host;
 	}
 
+	void TestDefaultPoolStaysSmall()
+	{
+		using ModifiedShader::GetCompileWorkerCount;
+		Check(GetCompileWorkerCount(Host(16, 8, 8, 32), 0, false) == 2, "eight-core hosts keep their cores for the game by default");
+		Check(GetCompileWorkerCount(Host(128, 64, 64, 256), 0, false) == 2, "large hosts do not grow the default pool");
+		Check(GetCompileWorkerCount(Host(2, 2, 2, 16), 0, false) == 1, "two-thread hosts use one compile worker by default");
+		Check(GetCompileWorkerCount(Host(16, 8, 8, 1), 0, false) == 1, "low free memory also limits the default pool");
+		Check(GetCompileWorkerCount(Host(0, 0, 0, 0), 0, false) == 2, "an unknown host gets the default pool");
+	}
+
 	void TestCompileWorkerBudgetScalesWithHost()
 	{
 		using ModifiedShader::GetCompileWorkerCount;
-		Check(GetCompileWorkerCount(Host(1, 1, 1, 16), 0) == 1, "single-core hosts should use one compile worker");
-		Check(GetCompileWorkerCount(Host(2, 2, 2, 16), 0) == 1, "two-thread hosts should use one compile worker");
-		Check(GetCompileWorkerCount(Host(4, 4, 4, 16), 0) == 2, "quad-core hosts keep one urgent lane and one general lane");
-		Check(GetCompileWorkerCount(Host(12, 6, 6, 16), 0) == 3, "six-core hosts compile on half their cores");
-		Check(GetCompileWorkerCount(Host(16, 8, 8, 32), 0) == 4, "eight-core hosts compile on half their cores");
-		Check(GetCompileWorkerCount(Host(32, 24, 8, 32), 0) == 4, "hybrid hosts size from performance cores, not E-cores");
-		Check(GetCompileWorkerCount(Host(32, 16, 16, 64), 0) == 8, "sixteen-core hosts compile on half their cores");
-		Check(GetCompileWorkerCount(Host(128, 64, 64, 256), 0) == ModifiedShader::maximumAutomaticCompileWorkers, "automatic sizing is capped");
-		Check(GetCompileWorkerCount(Host(16, 0, 0, 32), 0) == 4, "missing core topology falls back to half the logical processors");
-		Check(GetCompileWorkerCount(Host(0, 0, 0, 0), 0) == 2, "an unknown host gets the old two-worker pool");
+		Check(GetCompileWorkerCount(Host(1, 1, 1, 16), 0, true) == 1, "single-core hosts should use one compile worker");
+		Check(GetCompileWorkerCount(Host(2, 2, 2, 16), 0, true) == 1, "two-thread hosts should use one compile worker");
+		Check(GetCompileWorkerCount(Host(4, 4, 4, 16), 0, true) == 2, "quad-core hosts keep one urgent lane and one general lane");
+		Check(GetCompileWorkerCount(Host(12, 6, 6, 16), 0, true) == 3, "six-core hosts compile on half their cores");
+		Check(GetCompileWorkerCount(Host(16, 8, 8, 32), 0, true) == 4, "eight-core hosts compile on half their cores");
+		Check(GetCompileWorkerCount(Host(32, 24, 8, 32), 0, true) == 4, "hybrid hosts size from performance cores, not E-cores");
+		Check(GetCompileWorkerCount(Host(32, 16, 16, 64), 0, true) == 8, "sixteen-core hosts compile on half their cores");
+		Check(GetCompileWorkerCount(Host(128, 64, 64, 256), 0, true) == ModifiedShader::maximumAutomaticCompileWorkers, "automatic sizing is capped");
+		Check(GetCompileWorkerCount(Host(16, 0, 0, 32), 0, true) == 4, "missing core topology falls back to half the logical processors");
+		Check(GetCompileWorkerCount(Host(0, 0, 0, 0), 0, true) == 2, "an unknown host gets the old two-worker pool");
 	}
 
 	void TestCompileWorkerBudgetRespectsFreeMemory()
 	{
 		using ModifiedShader::GetCompileWorkerCount;
-		Check(GetCompileWorkerCount(Host(32, 16, 16, 2), 0) == 2, "low free memory limits workers to one per 768 MB");
-		Check(GetCompileWorkerCount(Host(32, 16, 16, 0), 0) == 8, "unknown free memory does not limit workers");
+		Check(GetCompileWorkerCount(Host(32, 16, 16, 2), 0, true) == 2, "low free memory limits workers to one per 768 MB");
+		Check(GetCompileWorkerCount(Host(32, 16, 16, 0), 0, true) == 8, "unknown free memory does not limit workers");
 
 		ModifiedShader::CompileHostResources nearlyOutOfMemory = Host(32, 16, 16, 0);
 		nearlyOutOfMemory.availablePhysicalMemoryBytes = 256ull * 1024ull * 1024ull;
-		Check(GetCompileWorkerCount(nearlyOutOfMemory, 0) == 1, "a starved host still keeps one worker");
+		Check(GetCompileWorkerCount(nearlyOutOfMemory, 0, true) == 1, "a starved host still keeps one worker");
 	}
 
 	void TestCompileWorkerOverride()
 	{
 		using ModifiedShader::GetCompileWorkerCount;
-		Check(GetCompileWorkerCount(Host(4, 4, 4, 1), 6) == 6, "the INI override ignores host sizing");
-		Check(GetCompileWorkerCount(Host(4, 4, 4, 16), 1) == 1, "the INI override can force a single worker");
-		Check(GetCompileWorkerCount(Host(4, 4, 4, 16), 500) == ModifiedShader::maximumConfiguredCompileWorkers, "the INI override is capped");
+		Check(GetCompileWorkerCount(Host(4, 4, 4, 1), 6, false) == 6, "the INI override ignores host sizing");
+		Check(GetCompileWorkerCount(Host(4, 4, 4, 16), 1, false) == 1, "the INI override can force a single worker");
+		Check(GetCompileWorkerCount(Host(4, 4, 4, 16), 500, false) == ModifiedShader::maximumConfiguredCompileWorkers, "the INI override is capped");
 	}
 
 	void TestGeneralWorkerWaitsWhenUrgentWorkIsPending()
@@ -155,6 +165,7 @@ int main()
 	{
 		TestCompileJobPriorityIsFIFO();
 		TestCompileOperationIdentitySeparatesReappliedConfiguration();
+		TestDefaultPoolStaysSmall();
 		TestCompileWorkerBudgetScalesWithHost();
 		TestCompileWorkerBudgetRespectsFreeMemory();
 		TestCompileWorkerOverride();

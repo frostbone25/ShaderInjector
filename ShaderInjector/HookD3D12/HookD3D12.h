@@ -110,6 +110,8 @@ namespace HookD3D12
 	//retain metadata for long-lived game objects even while actual shader injection is disabled.
 	bool ShouldTrackRenderPassResourceMetadata();
 	bool ShouldTrackRenderPassDescriptorMetadata();
+	//buffers, buffer views and samplers: no pass can use one, so only Debug Views records them.
+	bool ShouldTrackRenderPassBufferMetadata();
 	void FillInputAndStreamOutputSignatures(ShaderTarget::ShaderTargetDisk& replacement, const std::vector<D3D12_INPUT_ELEMENT_DESC>& inputElements, const std::vector<D3D12_SO_DECLARATION_ENTRY>& streamOutputDeclarations, const std::vector<UINT>& streamOutputStrides);
 	void FillGraphicsReplacementPortableState(ShaderTarget::ShaderTargetDisk& replacement, const GraphicsPipelineInfo& pipeline);
 	void FillStreamReplacementPortableStateFromBlob(ShaderTarget::ShaderTargetDisk& replacement, const PipelineStateInfo& pipeline);

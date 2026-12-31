@@ -64,8 +64,8 @@ namespace DatabaseModifiedShaders
 		bool published = false;
 		std::shared_ptr<const ShaderConfiguration::CompileConfiguration> configuration;
 		std::shared_ptr<ShaderConfiguration::ConfigurationProgressTask> progressTask;
-		std::vector<uint8_t> blob;
-		ShaderAnalysis::ShaderAnalysisDisk analysis;
+		SharedValue<std::vector<uint8_t>> blob;
+		SharedValue<ShaderAnalysis::ShaderAnalysisDisk> analysis;
 		bool retryInterruptedOwner = false;
 		bool retryFailed = false;
 		uint64_t operationID = 0;
@@ -108,6 +108,8 @@ namespace DatabaseModifiedShaders
 	//leaked: a joinable thread destroyed at process exit calls std::terminate.
 	static std::vector<std::thread>& gCompileWorkers = *new std::vector<std::thread>();
 	static bool gCompileStopRequested = false;
+	//workers from this index on stay idle, so the pool can shrink while the game runs.
+	static unsigned int gCompileWorkerLimit = 0;
 
 	static std::vector<DeferredVariantRequest> gDeferredVariantRequests;
 	static std::unordered_set<std::string> gDeferredVariantRequestKeys;
@@ -360,7 +362,7 @@ namespace DatabaseModifiedShaders
 		return job.key + "|" + std::to_string(job.serial);
 	}
 
-	static void CompileWorker(bool priorityOnly)
+	static void CompileWorker(unsigned int workerIndex)
 	{
 		for (;;)
 		{
@@ -370,11 +372,16 @@ namespace DatabaseModifiedShaders
 			{
 				std::unique_lock<std::mutex> lock(Detail::gCompileMutex);
 				ModifiedShader::CompileWorkerTask selectedTask = ModifiedShader::CompileWorkerTask::None;
-				gCompileCondition.wait(lock, [priorityOnly, &selectedTask]
+				gCompileCondition.wait(lock, [workerIndex, &selectedTask]
 				{
 					if (gCompileStopRequested)
 						return true;
 
+					if (workerIndex >= gCompileWorkerLimit)
+						return false;
+
+					//the first worker never starts a normal compile, so urgent work and PSO tickets always find it within one short task.
+					const bool priorityOnly = workerIndex == 0 && gCompileWorkerLimit > 1;
 					selectedTask = SelectWorkerTaskLocked(priorityOnly);
 					return selectedTask != ModifiedShader::CompileWorkerTask::None;
 				});
@@ -457,12 +464,17 @@ namespace DatabaseModifiedShaders
 			if (!IsConfigurationCanceled(job.configuration))
 			{
 				ScopedCompileThreadPriority threadPriority(job.urgent);
-				result.succeeded = Detail::CompileVariant(*job.package, job.defines, job.candidateBasePath, result.blob, result.analysis, job.configuration);
+				std::vector<uint8_t> blob;
+				ShaderAnalysis::ShaderAnalysisDisk analysis;
+				result.succeeded = Detail::CompileVariant(*job.package, job.defines, job.candidateBasePath, blob, analysis, job.configuration);
 				if (result.succeeded && !IsConfigurationCanceled(job.configuration))
 				{
 					result.stagedBlobPath = job.candidateBasePath + ".ready";
-					result.succeeded = ShaderInjectorIO::WriteBinaryFile(result.stagedBlobPath, result.blob.data(), result.blob.size());
+					result.succeeded = ShaderInjectorIO::WriteBinaryFile(result.stagedBlobPath, blob.data(), blob.size());
 				}
+
+				result.blob = std::move(blob);
+				result.analysis = std::move(analysis);
 			}
 
 			{
@@ -481,12 +493,10 @@ namespace DatabaseModifiedShaders
 		}
 	}
 
-	static void StartCompileWorkersLocked()
+	//picks the worker count from the settings and starts missing workers; surplus workers go idle after their current job.
+	static void ApplyCompileWorkerCountLocked()
 	{
-		if (gCompileStopRequested || !gCompileWorkers.empty())
-			return;
-
-		//runs once per session; the query is a few syscalls.
+		//runs at the first compile and when the user changes the setting; the query is a few syscalls.
 		const ShaderInjectorIO::SystemCapabilities capabilities = ShaderInjectorIO::QuerySystemCapabilities();
 		ModifiedShader::CompileHostResources host;
 		host.logicalProcessors = capabilities.logicalProcessors;
@@ -497,26 +507,43 @@ namespace DatabaseModifiedShaders
 		if (host.logicalProcessors == 0)
 			host.logicalProcessors = std::thread::hardware_concurrency();
 
-		const unsigned int workerCount = ModifiedShader::GetCompileWorkerCount(host, Globals::gShaderCompileWorkerThreads);
+		const unsigned int workerCount = ModifiedShader::GetCompileWorkerCount(host, Globals::gShaderCompileWorkerThreads, Globals::gFastShaderCompilation);
+		std::string sizing = "default";
+
+		if (Globals::gShaderCompileWorkerThreads > 0)
+			sizing = "CompileWorkerThreads override";
+		else if (Globals::gFastShaderCompilation)
+			sizing = "FastShaderCompilation";
 
 		ShaderInjectorGUI::WriteToRuntimeLog(
-			"DatabaseModifiedShaders: starting " + std::to_string(workerCount) + " shader compile worker(s)" +
-			(Globals::gShaderCompileWorkerThreads > 0 ? std::string(" (CompileWorkerThreads override)") : std::string(" (automatic)")) +
+			"DatabaseModifiedShaders: using " + std::to_string(workerCount) + " shader compile worker(s) (" + sizing + ")" +
 			" logicalProcessors=" + std::to_string(host.logicalProcessors) +
 			" physicalCores=" + std::to_string(host.physicalCores) +
 			" performanceCores=" + std::to_string(host.performanceCores) +
 			" availableMemoryMB=" + std::to_string(host.availablePhysicalMemoryBytes / (1024ull * 1024ull)));
 
-		//one worker never starts a normal compile, so urgent work and PSO tickets always find it within one short task.
-		if (workerCount > 1)
-			gCompileWorkers.emplace_back(CompileWorker, true);
+		gCompileWorkerLimit = workerCount;
 
-		unsigned int firstRegularWorkerIndex = 0;
-		if (!gCompileWorkers.empty())
-			firstRegularWorkerIndex = 1;
+		while (gCompileWorkers.size() < workerCount)
+			gCompileWorkers.emplace_back(CompileWorker, static_cast<unsigned int>(gCompileWorkers.size()));
+	}
 
-		for (unsigned int workerIndex = firstRegularWorkerIndex; workerIndex < workerCount; ++workerIndex)
-			gCompileWorkers.emplace_back(CompileWorker, false);
+	static void StartCompileWorkersLocked()
+	{
+		if (!gCompileStopRequested && gCompileWorkers.empty())
+			ApplyCompileWorkerCountLocked();
+	}
+
+	void RefreshCompileWorkerCount()
+	{
+		std::lock_guard<std::mutex> lock(Detail::gCompileMutex);
+
+		//a pool that has not started reads the setting when it does.
+		if (gCompileStopRequested || gCompileWorkers.empty())
+			return;
+
+		ApplyCompileWorkerCountLocked();
+		gCompileCondition.notify_all();
 	}
 
 	static std::shared_ptr<const ModifiedShader::ModifiedShaderPackageDisk> MakeCompileSnapshot(
@@ -539,7 +566,7 @@ namespace DatabaseModifiedShaders
 		{
 			ModifiedShader::ModifiedShaderTargetDisk targetSnapshot;
 			targetSnapshot.defines = modifiedTarget.defines;
-			targetSnapshot.shaderAnalysis = modifiedTarget.shaderAnalysis;
+			targetSnapshot.shaderAnalysis = Detail::CopyInterfaceAnalysis(modifiedTarget.shaderAnalysis);
 			snapshot->targets.push_back(std::move(targetSnapshot));
 		}
 
@@ -560,7 +587,7 @@ namespace DatabaseModifiedShaders
 		if (variant.compileFailed && variant.failedConfigurationFingerprint == configurationFingerprint)
 			return false;
 
-		return variant.compiledBlob.empty() ||
+		return variant.compiledBlob->empty() ||
 			variant.compiledConfigurationFingerprint != configurationFingerprint ||
 			!variant.compiledShaderInterfaceCompatible;
 	}
@@ -1047,8 +1074,9 @@ namespace DatabaseModifiedShaders
 						if (variant->pendingCompileSerial != 0 || variant->compiledBlobPath != readyResult->compiledBlobPath)
 							continue;
 
-						variant->compiledBlob = std::move(readyResult->blob);
-						variant->compiledShaderAnalysis = readyResult->analysis;
+						//swapped, so the replaced values are freed with the results after both locks are released.
+						std::swap(variant->compiledBlob, readyResult->blob);
+						std::swap(variant->compiledShaderAnalysis, readyResult->analysis);
 						variant->compiledShaderInterfaceCompatible = true;
 						variant->compiledConfigurationFingerprint = SourceConfigurationFingerprint(readyResult->configuration, readyResult->sourcePath);
 
@@ -1083,7 +1111,7 @@ namespace DatabaseModifiedShaders
 							modifiedShader->FindVariantForShader(shaderTarget.originalShaderBytecodeHash, shaderTarget.shaderBytecodeHashAliases) != variant)
 							continue;
 
-						HookD3D12::UpdateShaderTargetBlobLocked(shaderTargetIndex, variant->compiledBlob);
+						HookD3D12::UpdateShaderTargetBlobLocked(shaderTargetIndex, *variant->compiledBlob);
 
 						if (std::find(updatedShaderTargetNames.begin(), updatedShaderTargetNames.end(), shaderTarget.name) == updatedShaderTargetNames.end())
 							updatedShaderTargetNames.push_back(shaderTarget.name);

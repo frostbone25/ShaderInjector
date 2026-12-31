@@ -125,6 +125,7 @@ namespace RenderPassTexturePool
 				   left.depth == right.depth &&
 				   left.arraySize == right.arraySize &&
 				   left.mipLevels == right.mipLevels &&
+				   left.sharedChainMipLevels == right.sharedChainMipLevels &&
 				   left.sampleCount == right.sampleCount &&
 				   left.lifetime == right.lifetime &&
 				   left.flags == right.flags;
@@ -267,6 +268,22 @@ namespace RenderPassTexturePool
 			return true;
 		}
 
+		//adds the levels a mip chain generates below this texture. chains need a plain single-level Texture2D; for anything
+		//else nothing is reserved and the chain keeps its own copy.
+		void ReserveSharedMipChainLevels(const DefinitionRecord& definition, ResolvedTextureDescription& description)
+		{
+			if (description.dimension != ShaderResource::TextureDimension::Texture2D || description.mipLevels != 1 ||
+				description.arraySize != 1 || description.sampleCount != 1 || description.shaderViewFormat != description.format)
+				return;
+			uint32_t chainLevels = CalculateFullMipCount(description.width, description.height, 1);
+			if (definition.mipChainLevelLimit)
+				chainLevels = (std::min)(chainLevels, definition.mipChainLevelLimit);
+			if (chainLevels <= 1)
+				return;
+			description.sharedChainMipLevels = chainLevels;
+			description.flags |= definition.mipChainWriteFlag;
+		}
+
 		D3D12_RESOURCE_DESC BuildD3D12Description(const ResolvedTextureDescription& description)
 		{
 			D3D12_RESOURCE_DESC resourceDescription{};
@@ -278,7 +295,7 @@ namespace RenderPassTexturePool
 			resourceDescription.DepthOrArraySize = static_cast<UINT16>(description.arraySize);
 			if (description.dimension == ShaderResource::TextureDimension::Texture3D)
 				resourceDescription.DepthOrArraySize = static_cast<UINT16>(description.depth);
-			resourceDescription.MipLevels = static_cast<UINT16>(description.mipLevels);
+			resourceDescription.MipLevels = static_cast<UINT16>((std::max)(description.mipLevels, description.sharedChainMipLevels));
 			resourceDescription.Format = description.format;
 			resourceDescription.SampleDesc = {description.sampleCount, 0};
 			resourceDescription.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
@@ -545,6 +562,8 @@ namespace RenderPassTexturePool
 			{
 				if (!ResolveTextureDescription(definition.definition.texture, referenceExtent, resolvedDescription, outError))
 					return false;
+				if (definition.sharedWithMipChain)
+					ReserveSharedMipChainLevels(definition, resolvedDescription);
 				if (textureIt != gTextures.end() &&
 					textureIt->second.device.Get() == device &&
 					textureIt->second.definition.ownerRenderPassId == definition.ownerRenderPassId &&
@@ -622,7 +641,7 @@ namespace RenderPassTexturePool
 				"RenderPassTexturePool->EnsureTextureLocked: resolved id=" + resourceId +
 				" extent=" + std::to_string(resolvedDescription.width) + "x" +
 				std::to_string(resolvedDescription.height) +
-				" mips=" + std::to_string(resolvedDescription.mipLevels) +
+				" mips=" + std::to_string((std::max)(resolvedDescription.mipLevels, resolvedDescription.sharedChainMipLevels)) +
 				" versions=" + std::to_string(activeEntry.versionCount) + reuseDescription);
 			return true;
 		}
@@ -793,6 +812,32 @@ namespace RenderPassTexturePool
 				}
 				sourceId = source->second.definition.reuseFromResourceId;
 			}
+		}
+
+		//a chain that shares its source generates inside the source's allocation. an aliased texture can be written again
+		//after the chain, which would change the chain's level 0 under its readers, so those keep a separate chain.
+		std::unordered_set<std::string> aliasedSources;
+		for (const auto& [resourceId, record] : definitions)
+		{
+			if (!record.definition.reuseFromResourceId.empty())
+				aliasedSources.insert(record.definition.reuseFromResourceId);
+		}
+		for (const RenderPass::RenderPassDisk& renderPass : renderPasses)
+		{
+			if (!renderPass.enabled || !renderPass.shareSourceBaseLevel)
+				continue;
+			const RenderPass::LogicalResourceBindingDisk* source = RenderPass::FindMipChainRuntimeSource(renderPass);
+			if (!source || source->temporalView != ShaderResource::TemporalView::Current)
+				continue;
+			const auto record = definitions.find(source->resourceId);
+			if (record == definitions.end() || record->second.sharedWithMipChain ||
+				!record->second.definition.reuseFromResourceId.empty() || aliasedSources.count(source->resourceId))
+				continue;
+			record->second.sharedWithMipChain = true;
+			record->second.mipChainLevelLimit = renderPass.resolvedMipLevelLimit;
+			record->second.mipChainWriteFlag = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+			if (RenderPass::ResolveExecutionMode(renderPass) == RenderPass::ExecutionMode::Compute)
+				record->second.mipChainWriteFlag = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
 		}
 
 		std::lock_guard<std::mutex> lock(gPoolMutex);

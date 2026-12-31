@@ -19,8 +19,13 @@ namespace HookD3D12
 		{
 			RenderPassResourceRegistry::MirrorConstantBufferView(device, description, destination);
 
-			if (ShouldTrackRenderPassDescriptorMetadata() && ShouldTrackRenderPassResourceMetadata())
+			if (!ShouldTrackRenderPassDescriptorMetadata() || !ShouldTrackRenderPassResourceMetadata())
+				return;
+
+			if (ShouldTrackRenderPassBufferMetadata())
 				RenderPassResourceRegistry::RegisterConstantBufferView(description, destination);
+			else
+				RenderPassResourceRegistry::ForgetDescriptor(destination);
 		}
 	}
 } //namespace HookD3D12

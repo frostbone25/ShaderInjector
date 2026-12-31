@@ -39,6 +39,7 @@ namespace ShaderInjectorIO
 	static const char* const settingsNameComputeShaderModel = "ComputeShaderModel";
 	static const char* const settingsNameAmplificationShaderModel = "AmplificationShaderModel";
 	static const char* const settingsNameMeshShaderModel = "MeshShaderModel";
+	static const char* const settingsNameFastShaderCompilation = "FastShaderCompilation";
 	static const char* const settingsNameCompileWorkerThreads = "CompileWorkerThreads";
 
 	static const char* const settingsNameEnabled = "Enabled";
@@ -134,6 +135,7 @@ namespace ShaderInjectorIO
 		injectorSettingsINI[settingsSectionShaderCompiler][settingsNameComputeShaderModel] = static_cast<int>(Globals::gComputeShaderModel);
 		injectorSettingsINI[settingsSectionShaderCompiler][settingsNameAmplificationShaderModel] = static_cast<int>(Globals::gAmplificationShaderModel);
 		injectorSettingsINI[settingsSectionShaderCompiler][settingsNameMeshShaderModel] = static_cast<int>(Globals::gMeshShaderModel);
+		injectorSettingsINI[settingsSectionShaderCompiler][settingsNameFastShaderCompilation] = Globals::gFastShaderCompilation;
 		injectorSettingsINI[settingsSectionShaderCompiler][settingsNameCompileWorkerThreads] = Globals::gShaderCompileWorkerThreads;
 
 		//render doc settings control capture integration and automatic attachment.
@@ -227,6 +229,7 @@ namespace ShaderInjectorIO
 			const int computeShaderModel = ReadIniValueOrDefault(injectorSettingsINI, settingsSectionShaderCompiler, settingsNameComputeShaderModel, static_cast<int>(Globals::gComputeShaderModel));
 			const int amplificationShaderModel = ReadIniValueOrDefault(injectorSettingsINI, settingsSectionShaderCompiler, settingsNameAmplificationShaderModel, static_cast<int>(Globals::gAmplificationShaderModel));
 			const int meshShaderModel = ReadIniValueOrDefault(injectorSettingsINI, settingsSectionShaderCompiler, settingsNameMeshShaderModel, static_cast<int>(Globals::gMeshShaderModel));
+			const bool fastShaderCompilation = ReadIniValueOrDefault(injectorSettingsINI, settingsSectionShaderCompiler, settingsNameFastShaderCompilation, Globals::gFastShaderCompilation);
 			const int shaderCompileWorkerThreads = ReadIniValueOrDefault(injectorSettingsINI, settingsSectionShaderCompiler, settingsNameCompileWorkerThreads, Globals::gShaderCompileWorkerThreads);
 
 			//apply values as a snapshot so other startup code never observes a half-loaded configuration.
@@ -269,7 +272,8 @@ namespace ShaderInjectorIO
 			Globals::gComputeShaderModel = StringHelper::ShaderModelFromValue(computeShaderModel, Globals::gComputeShaderModel);
 			Globals::gAmplificationShaderModel = StringHelper::ShaderModelFromValue(amplificationShaderModel, Globals::gAmplificationShaderModel);
 			Globals::gMeshShaderModel = StringHelper::ShaderModelFromValue(meshShaderModel, Globals::gMeshShaderModel);
-			//0 = automatic; read once when the compile pool starts.
+			//read when the compile pool starts; 0 leaves the size to FastShaderCompilation.
+			Globals::gFastShaderCompilation = fastShaderCompilation;
 			Globals::gShaderCompileWorkerThreads = (std::clamp)(shaderCompileWorkerThreads, 0, 32);
 
 			WriteToLogFile(
@@ -294,6 +298,7 @@ namespace ShaderInjectorIO
 				" shaderResourceMaximumTextureDimension=" + std::to_string(Globals::gShaderResourceMaximumTextureDimension) +
 				" selectedPreset=" + (Globals::gSelectedPreset.empty() ? std::string("(unset)") : Globals::gSelectedPreset) +
 				" autoDetectShaderModels=" + std::to_string(Globals::gAutoDetectShaderModels) +
+				" fastShaderCompilation=" + std::to_string(Globals::gFastShaderCompilation) +
 				" compileWorkerThreads=" + std::to_string(Globals::gShaderCompileWorkerThreads) +
 				" vertexShaderProfile=" + StringHelper::ShaderProfileForType(ShaderTarget::VertexShader) +
 				" hullShaderProfile=" + StringHelper::ShaderProfileForType(ShaderTarget::HullShader) +
@@ -437,6 +442,39 @@ namespace ShaderInjectorIO
 		catch (...)
 		{
 			WriteToLogFileError("ShaderInjectorIO->WriteInjectorMenuScale: failed to update injector settings");
+			return false;
+		}
+	}
+
+	bool WriteInjectorFastShaderCompilation(bool enabled)
+	{
+		const std::string injectorSettingsPath = GetInjectorSettingsPath();
+
+		try
+		{
+			ini::IniFile injectorSettingsINI;
+
+			//save only this option so settings the user has not saved stay as they are on disk.
+			if (FileExists(injectorSettingsPath))
+				injectorSettingsINI.load(injectorSettingsPath);
+
+			injectorSettingsINI[settingsSectionShaderCompiler][settingsNameFastShaderCompilation] = enabled;
+
+			std::ostringstream encodedSettings;
+			injectorSettingsINI.encode(encodedSettings);
+
+			if (!WriteTextFile(injectorSettingsPath, encodedSettings.str()))
+			{
+				WriteToLogFileError("ShaderInjectorIO->WriteInjectorFastShaderCompilation: failed to write injector settings: " + injectorSettingsPath);
+				return false;
+			}
+
+			WriteToLogFile("ShaderInjectorIO->WriteInjectorFastShaderCompilation: saved fastShaderCompilation=" + std::to_string(enabled));
+			return true;
+		}
+		catch (...)
+		{
+			WriteToLogFileError("ShaderInjectorIO->WriteInjectorFastShaderCompilation: failed to update injector settings");
 			return false;
 		}
 	}

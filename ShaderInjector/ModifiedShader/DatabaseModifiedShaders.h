@@ -9,6 +9,11 @@
 #include "ModifiedShader.h"
 #include "ShaderConfiguration/CompileConfiguration.h"
 
+namespace ShaderBlobCleanup
+{
+	class ActiveBlobs;
+}
+
 namespace DatabaseModifiedShaders
 {
 	struct CompileProgress
@@ -31,6 +36,9 @@ namespace DatabaseModifiedShaders
 
 	const ModifiedShader::ModifiedShaderPackageDisk* FindModifiedShaderById(const std::string& modifiedShaderId);
 
+	//adds the compiled files every package uses with the applied settings, enabled or not. Present thread only.
+	void CollectActiveShaderBlobs(ShaderBlobCleanup::ActiveBlobs& activeBlobs);
+
 	std::string DisplayName(const ModifiedShader::ModifiedShaderPackageDisk& modifiedShader);
 
 	bool SetModifiedShaderEnabled(const std::string& modifiedShaderId, bool enabled);
@@ -43,6 +51,9 @@ namespace DatabaseModifiedShaders
 	bool CompileModifiedShader(const std::string& modifiedShaderId, bool includeLinkedRenderPasses = true);
 
 	CompileProgress GetCompileProgress();
+
+	//call after changing FastShaderCompilation; running compiles finish first.
+	void RefreshCompileWorkerCount();
 
 	void ProcessCompletedCompiles();
 

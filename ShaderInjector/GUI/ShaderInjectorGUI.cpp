@@ -134,6 +134,16 @@ namespace ShaderInjectorGUI
 				if (ImGui::IsItemDeactivatedAfterEdit() && !ShaderInjectorIO::WriteInjectorMenuScale(Globals::gShaderInjectorGUIScale))
 					WriteToRuntimeLogError("Could not save MenuScale to ShaderInjector.ini.");
 
+				if (PropertyWidgets::Checkbox("Fast Shader Compiling", "##FastShaderCompilation", &Globals::gFastShaderCompilation))
+				{
+					DatabaseModifiedShaders::RefreshCompileWorkerCount();
+
+					if (!ShaderInjectorIO::WriteInjectorFastShaderCompilation(Globals::gFastShaderCompilation))
+						WriteToRuntimeLogError("Could not save FastShaderCompilation to ShaderInjector.ini.");
+				}
+				if (ImGui::IsItemHovered())
+					ImGui::SetTooltip("Uses more of your CPU to compile shaders sooner. The game can stutter while it is compiling.\nLeave this off if the game stutters or freezes when you change presets.");
+
 				//advanced settings share the same values persisted by save settings.
 				if (Globals::gShaderInjectorAdvancedMode)
 				{

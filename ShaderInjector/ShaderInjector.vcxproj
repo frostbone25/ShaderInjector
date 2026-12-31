@@ -255,9 +255,11 @@
     <ClInclude Include="Input\HookInput.h" />
     <ClInclude Include="IO\ProcessResult.h" />
     <ClInclude Include="IO\FileSystemPath.h" />
+    <ClInclude Include="IO\ShaderBlobCleanup.h" />
     <ClInclude Include="IO\ShaderInjectorIO.h" />
     <ClInclude Include="IO\LegacyShaderIncludeHandler.h" />
     <ClInclude Include="JsonHelper.h" />
+    <ClInclude Include="SharedValue.h" />
     <ClInclude Include="dsound_proxy.h" />
     <ClInclude Include="Input\Keycodes.h" />
     <ClInclude Include="ModifiedShader\DatabaseModifiedShaders.h" />
@@ -511,6 +513,7 @@
     <ClCompile Include="GUI\ShaderInjectorGUI.cpp" />
     <ClCompile Include="GUI\ShaderInjectorGUI_ApplyStyle.cpp" />
     <ClCompile Include="GUI\ShaderInjectorGUI_DeveloperSettings.cpp" />
+    <ClCompile Include="GUI\ShaderInjectorGUI_ShaderBlobCleanup.cpp" />
     <ClCompile Include="GUI\ShaderInjectorGUI_ModifiedShaders.cpp" />
     <ClCompile Include="GUI\ShaderInjectorGUI_RenderPasses.cpp" />
     <ClCompile Include="GUI\ShaderInjectorGUI_ShaderResources.cpp" />
@@ -611,6 +614,7 @@
     <ClCompile Include="IO\ShaderInjectorIO_Initialization.cpp" />
     <ClCompile Include="IO\ShaderInjectorIO_Settings.cpp" />
     <ClCompile Include="IO\ShaderInjectorIO_Shader.cpp" />
+    <ClCompile Include="IO\ShaderBlobCleanup.cpp" />
     <ClCompile Include="IO\LegacyShaderIncludeHandler.cpp" />
     <ClCompile Include="Input\Keycodes.cpp" />
     <ClCompile Include="ModifiedShader\DatabaseModifiedShaders.cpp" />

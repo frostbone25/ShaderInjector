@@ -298,6 +298,9 @@ namespace ShaderInjectorGUI
 			}
 		}
 
+		ImGui::Spacing();
+		DrawShaderBlobCleanup();
+
 		ImGui::Unindent(indentSpace);
 	}
 
@@ -325,12 +328,18 @@ namespace ShaderInjectorGUI
 
 	void DrawShaderInspector()
 	{
-		if (!ImGui::CollapsingHeader("Shader Inspector"))
-		{
-			//clear selection markers when the inspector is no longer visible.
+		static bool inspectorWasOpen = false;
+		const bool inspectorOpen = ImGui::CollapsingHeader("Shader Inspector");
+
+		//clear selection markers once when the inspector closes; it walks every pipeline captured this session,
+		//and only the open inspector can set a marker.
+		if (inspectorWasOpen && !inspectorOpen)
 			HookD3D12::ClearShaderMarkers();
+
+		inspectorWasOpen = inspectorOpen;
+
+		if (!inspectorOpen)
 			return;
-		}
 
 		ImGui::Indent(indentSpace);
 		ImGui::Spacing();

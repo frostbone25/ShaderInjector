@@ -34,7 +34,33 @@ namespace ShaderInjectorGUI
 {
 	void ApplyGUIStyle(HWND window)
 	{
+		constexpr float baseFontSize = 18.0f;
+		constexpr ULONGLONG dpiCheckIntervalMilliseconds = 500;
+		static HWND dpiWindow = nullptr;
+		static ULONGLONG lastDpiCheckTick = 0;
+		static float dpiScale = 1.0f;
+
+		//asking Windows for the monitor's scale costs more than the rest of the style, and it changes only when
+		//the game moves to another monitor or the user changes the display settings.
+		const ULONGLONG currentTick = GetTickCount64();
+
+		if (window != dpiWindow || currentTick - lastDpiCheckTick >= dpiCheckIntervalMilliseconds)
+		{
+			dpiWindow = window;
+			lastDpiCheckTick = currentTick;
+			dpiScale = 1.0f;
+
+			if (window)
+				dpiScale = ImGui_ImplWin32_GetDpiScaleForHwnd(window);
+		}
+
+		const float menuScale = (std::clamp)(Globals::gShaderInjectorGUIScale, 0.5f, 4.0f);
 		ImGuiStyle& imguiStyle = ImGui::GetStyle();
+
+		//the applied scales live in the style itself, so a new ImGui context always gets a fresh one.
+		if (imguiStyle.FontSizeBase == baseFontSize && imguiStyle.FontScaleMain == menuScale && imguiStyle.FontScaleDpi == dpiScale)
+			return;
+
 		imguiStyle = ImGuiStyle();
 		ImGui::StyleColorsDark(&imguiStyle);
 
@@ -122,12 +148,10 @@ namespace ShaderInjectorGUI
 		imguiStyleColors[ImGuiCol_ModalWindowDimBg] = ImVec4(0.00f, 0.00f, 0.00f, 0.45f);
 		imguiStyleColors[ImGuiCol_NavHighlight] = accent;
 
-		//Rebuild the style from an unscaled baseline every frame so live scale changes never
-		//compound the previous frame's dimensions.
-		const float menuScale = (std::clamp)(Globals::gShaderInjectorGUIScale, 0.5f, 4.0f);
-		const float dpiScale = window ? ImGui_ImplWin32_GetDpiScaleForHwnd(window) : 1.0f;
+		//Rebuild the style from an unscaled baseline so live scale changes never
+		//compound the previous dimensions.
 		imguiStyle.ScaleAllSizes(menuScale * dpiScale);
-		imguiStyle.FontSizeBase = 18.0f;
+		imguiStyle.FontSizeBase = baseFontSize;
 		imguiStyle.FontScaleMain = menuScale;
 		imguiStyle.FontScaleDpi = dpiScale;
 	}

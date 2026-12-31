@@ -153,6 +153,9 @@
     <ClInclude Include="JsonHelper.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="SharedValue.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="ShaderTemplates.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -693,6 +696,9 @@
       <Filter>IO</Filter>
     </ClInclude>
     <ClInclude Include="IO\FileSystemPath.h">
+      <Filter>IO</Filter>
+    </ClInclude>
+    <ClInclude Include="IO\ShaderBlobCleanup.h">
       <Filter>IO</Filter>
     </ClInclude>
     <ClInclude Include="IO\ShaderInjectorIO.h">
@@ -1342,6 +1348,9 @@
     <ClCompile Include="GUI\ShaderInjectorGUI_DeveloperSettings.cpp">
       <Filter>GUI</Filter>
     </ClCompile>
+    <ClCompile Include="GUI\ShaderInjectorGUI_ShaderBlobCleanup.cpp">
+      <Filter>GUI</Filter>
+    </ClCompile>
     <ClCompile Include="GUI\ShaderInjectorGUI_ModifiedShaders.cpp">
       <Filter>GUI</Filter>
     </ClCompile>
@@ -1385,6 +1394,9 @@
       <Filter>IO</Filter>
     </ClCompile>
     <ClCompile Include="IO\ShaderInjectorIO_Shader.cpp">
+      <Filter>IO</Filter>
+    </ClCompile>
+    <ClCompile Include="IO\ShaderBlobCleanup.cpp">
       <Filter>IO</Filter>
     </ClCompile>
     <ClCompile Include="IO\LegacyShaderIncludeHandler.cpp">

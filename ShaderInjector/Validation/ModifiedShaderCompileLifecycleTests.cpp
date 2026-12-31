@@ -122,8 +122,8 @@ namespace
 		canceledResult.serial = newPendingSerial - 1;
 		canceledResult.succeeded = true;
 		canceledResult.configuration = oldConfiguration;
-		canceledResult.blob = {1, 2, 3};
-		testPackage.compiledVariants[0].compiledBlob = {9};
+		canceledResult.blob = std::vector<uint8_t>{1, 2, 3};
+		testPackage.compiledVariants[0].compiledBlob = std::vector<uint8_t>{9};
 		{
 			std::lock_guard<std::mutex> lock(DatabaseModifiedShaders::Detail::gCompileMutex);
 			DatabaseModifiedShaders::gCompileResults.push_back(std::move(canceledResult));
@@ -132,7 +132,7 @@ namespace
 		DatabaseModifiedShaders::ProcessCompletedCompiles();
 
 		Check(finalBlobWriteCount == 0, "a canceled in-flight result must not write over the same-fingerprint retry");
-		Check(testPackage.compiledVariants[0].compiledBlob == std::vector<uint8_t>{9}, "a canceled in-flight result must not publish its blob");
+		Check(*testPackage.compiledVariants[0].compiledBlob == std::vector<uint8_t>{9}, "a canceled in-flight result must not publish its blob");
 		Check(testPackage.compiledVariants[0].pendingCompileSerial == newPendingSerial, "discarding old work must preserve the new pending serial");
 	}
 
@@ -276,7 +276,7 @@ namespace
 		result.serial = 79;
 		result.succeeded = true;
 		result.configuration = configuration;
-		result.blob = {4, 5, 6};
+		result.blob = std::vector<uint8_t>{4, 5, 6};
 		{
 			std::lock_guard<std::mutex> lock(DatabaseModifiedShaders::Detail::gCompileMutex);
 			DatabaseModifiedShaders::gCompileResults.push_back(std::move(result));
@@ -286,7 +286,7 @@ namespace
 
 		Check(stagedBlobCommitCount == 1, "frame completion should atomically commit the staged blob");
 		Check(finalBlobWriteCount == 0, "frame completion should not write compiled payload bytes");
-		Check(testPackage.compiledVariants[0].compiledBlob == std::vector<uint8_t>({4, 5, 6}), "successful staged output should become the published variant blob");
+		Check(*testPackage.compiledVariants[0].compiledBlob == std::vector<uint8_t>({4, 5, 6}), "successful staged output should become the published variant blob");
 		appliedConfiguration.reset();
 	}
 
@@ -344,6 +344,73 @@ namespace
 		normalWorker.join();
 		Check(normalWorkerWoke, "the final urgent completion must wake the general worker so normal work resumes");
 	}
+
+	//runs normal tasks that only end when released and returns how many the pool started at once.
+	int CountParallelNormalTasks(int taskCount)
+	{
+		struct Gate
+		{
+			std::mutex mutex;
+			std::condition_variable condition;
+			int started = 0;
+			int finished = 0;
+			bool open = false;
+		};
+
+		const auto gate = std::make_shared<Gate>();
+
+		for (int taskIndex = 0; taskIndex < taskCount; ++taskIndex)
+		{
+			DatabaseModifiedShaders::QueueBackgroundCompile([gate]
+			{
+				std::unique_lock<std::mutex> lock(gate->mutex);
+				++gate->started;
+				gate->condition.notify_all();
+				gate->condition.wait(lock, [&] { return gate->open; });
+				++gate->finished;
+				gate->condition.notify_all();
+			});
+		}
+
+		std::unique_lock<std::mutex> lock(gate->mutex);
+		//long enough for idle workers to pick up work they should have left alone.
+		gate->condition.wait_for(lock, std::chrono::milliseconds(300), [&] { return gate->started == taskCount; });
+		const int startedInParallel = gate->started;
+		gate->open = true;
+		gate->condition.notify_all();
+		Check(gate->condition.wait_for(lock, std::chrono::seconds(10), [&] { return gate->finished == taskCount; }), "every queued task should finish once the gate opens");
+		return startedInParallel;
+	}
+
+	void TestFastCompilationResizesTheRunningPool()
+	{
+		ResetQueueState();
+		{
+			std::lock_guard<std::mutex> lock(DatabaseModifiedShaders::Detail::gCompileMutex);
+			DatabaseModifiedShaders::gCompileWorkers.clear();
+		}
+
+		//the host decides how far the option can go, so expect what the sizing rule gives this computer.
+		ModifiedShader::CompileHostResources host;
+		host.logicalProcessors = std::thread::hardware_concurrency();
+		const int fastWorkers = static_cast<int>(ModifiedShader::GetCompileWorkerCount(host, 0, true));
+
+		if (fastWorkers < 3)
+			return;
+
+		Globals::gFastShaderCompilation = false;
+		Check(CountParallelNormalTasks(fastWorkers + 1) == 1, "the default pool should run one normal task at a time");
+
+		Globals::gFastShaderCompilation = true;
+		DatabaseModifiedShaders::RefreshCompileWorkerCount();
+		Check(CountParallelNormalTasks(fastWorkers + 1) == fastWorkers - 1, "turning the option on should use the larger pool without a restart");
+
+		Globals::gFastShaderCompilation = false;
+		DatabaseModifiedShaders::RefreshCompileWorkerCount();
+		Check(CountParallelNormalTasks(fastWorkers + 1) == 1, "turning the option off should leave the extra workers idle");
+
+		DatabaseModifiedShaders::Shutdown();
+	}
 }
 
 namespace ShaderInjectorIO
@@ -377,6 +444,7 @@ namespace ShaderInjectorIO
 
 namespace Globals
 {
+	bool gFastShaderCompilation = false;
 	int gShaderCompileWorkerThreads = 0;
 }
 
@@ -402,6 +470,11 @@ namespace DatabaseModifiedShaders::Detail
 		const std::string*)
 	{
 		return package.compiledBlobPath;
+	}
+
+	ShaderAnalysis::ShaderAnalysisDisk CopyInterfaceAnalysis(const ShaderAnalysis::ShaderAnalysisDisk& analysis)
+	{
+		return analysis;
 	}
 
 	void UpdatePackageCompiledState(ModifiedShader::ModifiedShaderPackageDisk&)
@@ -599,6 +672,7 @@ int main()
 		TestCompletionDrainHandlesUrgentFirstAndOneResultPerCall();
 		TestSuccessfulBufferedResultCommitsStageAndPublishesBlob();
 		TestGeneralWorkerWakesAfterLastUrgentCompileFinishes();
+		TestFastCompilationResizesTheRunningPool();
 		std::cout << "Modified shader compile lifecycle tests passed.\n";
 		return 0;
 	}

@@ -11,6 +11,7 @@
 #include "RenderPass/RenderPassTexturePool.h"
 #include "RenderPass/RenderPassShaders.h"
 #include "RenderPass/RenderPassShaderCompileQueue.h"
+#include "IO/ShaderBlobCleanup.h"
 #include "IO/ShaderInjectorIO.h"
 #include "ShaderConfiguration/DatabaseShaderConfigurations.h"
 #include "StringHelper.h"
@@ -206,6 +207,25 @@ namespace DatabaseRenderPasses
 	{
 		EnsureRenderPassesLoaded();
 		return gRenderPasses;
+	}
+
+	void CollectActiveShaderBlobs(ShaderBlobCleanup::ActiveBlobs& activeBlobs)
+	{
+		for (const RenderPass::RenderPassDisk& renderPass : GetRenderPasses())
+		{
+			//the names in the pass JSON, and the same names with the applied settings in them.
+			for (const std::string* blob : {
+				&renderPass.vertexShaderCompiledBlobFile, &renderPass.vertexShaderCompiledBlobPath,
+				&renderPass.fragmentShaderCompiledBlobFile, &renderPass.fragmentShaderCompiledBlobPath,
+				&renderPass.upsampleShaderCompiledBlobFile, &renderPass.upsampleShaderCompiledBlobPath})
+				activeBlobs.Add(renderPass.packageDirectory, *blob);
+
+			for (const ModifiedShader::ModifiedShaderCompiledVariant& variant : renderPass.fragmentShaderVariants)
+				activeBlobs.Add(renderPass.packageDirectory, variant.compiledBlobPath);
+
+			for (const ModifiedShader::ModifiedShaderCompiledVariant& variant : renderPass.upsampleShaderVariants)
+				activeBlobs.Add(renderPass.packageDirectory, variant.compiledBlobPath);
+		}
 	}
 
 	RenderPass::RenderPassDisk* FindRenderPassById(const std::string& renderPassId)

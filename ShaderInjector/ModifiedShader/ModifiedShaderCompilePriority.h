@@ -20,13 +20,16 @@ namespace ModifiedShader
 		uint64_t availablePhysicalMemoryBytes = 0;
 	};
 
+	//one worker for urgent work and one for the rest: the game keeps its cores, and big batches take longer.
+	constexpr unsigned int defaultCompileWorkers = 2;
 	constexpr unsigned int maximumAutomaticCompileWorkers = 8;
 	constexpr unsigned int maximumConfiguredCompileWorkers = 32;
 	//peak DXC working set for the largest pass sources is a few hundred MB; leave room for the game.
 	constexpr uint64_t compileWorkerMemoryBudgetBytes = 768ull * 1024ull * 1024ull;
 
-	//configuredWorkers > 0 is the INI override ([ShaderCompiler] CompileWorkerThreads); 0 sizes from the host.
-	inline unsigned int GetCompileWorkerCount(const CompileHostResources& host, int configuredWorkers)
+	//configuredWorkers > 0 is the INI override ([ShaderCompiler] CompileWorkerThreads). fastCompilation is the menu option
+	//that sizes the pool from the CPU.
+	inline unsigned int GetCompileWorkerCount(const CompileHostResources& host, int configuredWorkers, bool fastCompilation)
 	{
 		if (configuredWorkers > 0)
 			return (std::min)(static_cast<unsigned int>(configuredWorkers), maximumConfiguredCompileWorkers);
@@ -34,17 +37,22 @@ namespace ModifiedShader
 		if (host.logicalProcessors != 0 && host.logicalProcessors <= 2)
 			return 1;
 
-		//size from fast cores: on hybrid CPUs the game's render threads live there, and E-cores absorb its background work.
-		unsigned int cores = host.performanceCores;
+		unsigned int workers = defaultCompileWorkers;
 
-		if (cores == 0)
-			cores = host.physicalCores;
+		if (fastCompilation)
+		{
+			//size from fast cores: on hybrid CPUs the game's render threads live there, and E-cores absorb its background work.
+			unsigned int cores = host.performanceCores;
 
-		if (cores == 0)
-			cores = host.logicalProcessors / 2;
+			if (cores == 0)
+				cores = host.physicalCores;
 
-		//half the cores compile, half stay free for the game; the lowered thread priority covers the overlap.
-		unsigned int workers = (std::clamp)(cores / 2, 2u, maximumAutomaticCompileWorkers);
+			if (cores == 0)
+				cores = host.logicalProcessors / 2;
+
+			//half the cores compile, half stay free for the game; the lowered thread priority covers the overlap.
+			workers = (std::clamp)(cores / 2, defaultCompileWorkers, maximumAutomaticCompileWorkers);
+		}
 
 		if (host.availablePhysicalMemoryBytes != 0)
 		{

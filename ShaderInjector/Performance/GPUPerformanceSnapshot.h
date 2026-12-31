@@ -10,7 +10,7 @@ namespace RenderPassGPUProfiler
 	struct PerformanceSnapshot
 	{
 		bool available = false;
-		uint64_t executionSampleInterval = 0;
+		uint64_t timingFrameInterval = 0;
 		std::vector<PassTimingSnapshot> passes;
 	};
 }

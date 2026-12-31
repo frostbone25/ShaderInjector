@@ -328,8 +328,8 @@ namespace DatabaseModifiedShaders
 			return false;
 		}
 		//do not use RefreshModifiedShaders here: its interface-repair path can compile and overwrite the user's replacement blob.
-		package.compiledShaderInterfaceCompatible = Detail::ShaderInterfaceMatchesAnyPackageTarget(package, package.compiledShaderAnalysis);
-		if (!package.compiledBlob.empty() && !package.compiledShaderInterfaceCompatible)
+		package.compiledShaderInterfaceCompatible = Detail::ShaderInterfaceMatchesAnyPackageTarget(package, *package.compiledShaderAnalysis);
+		if (!package.compiledBlob->empty() && !package.compiledShaderInterfaceCompatible)
 			ShaderInjectorIO::WriteToLogFileWarning("DatabaseModifiedShaders->RecaptureModifiedShader: the preserved compiled blob is incompatible with the refreshed fingerprint for " + modifiedShaderId + "; recompile explicitly to change replacement bytecode");
 		*loadedPackage = std::move(package);
 		//recapture can add targets, so the variant list and its hash lookups must be rebuilt.

@@ -63,6 +63,11 @@ namespace RenderPassResourceRegistry
 	//writes were skipped while the injector was disabled and nothing has written the slot since.
 	constexpr uint8_t descriptorSkippedWhilePaused = 2;
 
+	//marks a slot value as "same view as this CPU descriptor": game tables are rewritten thousands of times per
+	//frame but only a few anchor draws ever read their metadata, so a table copy records where each view came
+	//from and the lookup happens on read. User-mode addresses never use the top bit.
+	constexpr uintptr_t deferredDescriptorSourceTag = uintptr_t{1} << 63;
+
 	//store descriptor metadata in fixed pages so unrelated threads touch separate memory.
 	struct DescriptorPage
 	{
@@ -72,9 +77,19 @@ namespace RenderPassResourceRegistry
 		std::array<bool, descriptorPageSize> mirrorDescriptorsWritten{};
 		//unknown pre-hook contents stay unsafe even when copied into a freshly captured heap.
 		std::array<uint8_t, descriptorPageSize> mirrorDescriptorsUnobserved{};
-		//one atomic pointer per slot is the whole metadata state: copies are lock-free stores. Concurrent
+		//one atomic value per slot is the whole metadata state: copies are lock-free stores. Concurrent
 		//writes to the same slot are already undefined in D3D12, so per-slot atomicity is sufficient.
+		//A value is a record pointer, or in a shader-visible heap the tagged CPU handle the slot was copied
+		//from (see deferredDescriptorSourceTag): read it through ResolveSlotIdentity, never dereference it raw.
 		std::array<std::atomic<const RenderPass::ResourceBindingDiagnostic*>, descriptorPageSize> descriptorIdentities{};
+		//CPU heaps: gDescriptorWriteSequence when the slot's metadata last changed. Shader-visible heaps: the
+		//sequence when the slot was copied. A source written after the copy no longer describes the copied view.
+		std::array<std::atomic<uint64_t>, descriptorPageSize> slotSequences{};
+		//slots holding a record pointer; deferred sources are not counted.
 		std::atomic<uint32_t> trackedDescriptorCount{0};
+		//sticky once a table copy stored a deferred source in this page.
+		std::atomic<bool> containsDeferredSources{false};
+		//bumped with every mirrored write to this page, under mirrorMutex.
+		std::atomic<uint64_t> contentRevision{0};
 	};
 } //namespace RenderPassResourceRegistry

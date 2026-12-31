@@ -128,6 +128,8 @@ namespace ShaderInjectorIO
 	std::vector<std::string> GetRecentLogLines(size_t maximumLines, const std::string& filter = {});
 	LogStatistics GetLogStatistics();
 	void WriteToLogFile(const std::string& logText);
+	//one locked write and one flush for a report of many lines; filtered like WriteToLogFile.
+	void WriteLinesToLogFile(const std::vector<std::string>& lines);
 	void WriteToLogFileStatus(const std::string& logText);
 	void WriteToLogFileError(const std::string& logText);
 	void WriteToLogFileSuccess(const std::string& logText);
@@ -176,6 +178,7 @@ namespace ShaderInjectorIO
 	bool WriteInjectorSettings();
 	bool WriteInjectorMenuMode(bool advancedMode);
 	bool WriteInjectorMenuScale(float menuScale);
+	bool WriteInjectorFastShaderCompilation(bool enabled);
 	bool WriteInjectorSelectedPreset(const std::string& selectedPreset);
 
 	//prepare the directories and settings the rest of the injector relies on.

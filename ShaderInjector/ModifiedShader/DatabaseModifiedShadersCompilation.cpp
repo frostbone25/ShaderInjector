@@ -94,6 +94,18 @@ namespace DatabaseModifiedShaders
 				   SignatureLayoutsMatch(expected.patchConstantParameters, candidate.patchConstantParameters);
 		}
 
+		ShaderAnalysis::ShaderAnalysisDisk CopyInterfaceAnalysis(const ShaderAnalysis::ShaderAnalysisDisk& analysis)
+		{
+			ShaderAnalysis::ShaderAnalysisDisk interfaceAnalysis;
+			interfaceAnalysis.succeeded = analysis.succeeded;
+			interfaceAnalysis.shaderStage = analysis.shaderStage;
+			interfaceAnalysis.inputParameters = analysis.inputParameters;
+			interfaceAnalysis.outputParameters = analysis.outputParameters;
+			interfaceAnalysis.patchConstantParameters = analysis.patchConstantParameters;
+			interfaceAnalysis.executionProperties = analysis.executionProperties;
+			return interfaceAnalysis;
+		}
+
 		//a define filter limits the comparison to the targets that share one variant's define set.
 		static bool TargetMatchesDefineFilter(const ModifiedShader::ModifiedShaderTargetDisk& target, const std::vector<ModifiedShader::ShaderDefine>* defineFilter)
 		{
@@ -436,14 +448,14 @@ namespace DatabaseModifiedShaders
 		//keep the package-level blob populated so existing "is this package compiled" checks keep working.
 		void UpdatePackageCompiledState(ModifiedShader::ModifiedShaderPackageDisk& modifiedShader)
 		{
-			modifiedShader.compiledBlob.clear();
-			modifiedShader.compiledShaderAnalysis = {};
+			modifiedShader.compiledBlob.Reset();
+			modifiedShader.compiledShaderAnalysis.Reset();
 			modifiedShader.compiledShaderInterfaceCompatible = true;
 			const std::string configurationFingerprint = CompileConfigurationFingerprint(DatabaseShaderConfigurations::GetAppliedConfiguration(), modifiedShader.sourcePath);
 
 			for (const ModifiedShader::ModifiedShaderCompiledVariant& variant : modifiedShader.compiledVariants)
 			{
-				if (variant.compiledBlob.empty() || !variant.compiledShaderInterfaceCompatible)
+				if (variant.compiledBlob->empty() || !variant.compiledShaderInterfaceCompatible)
 					continue;
 				if (variant.compiledConfigurationFingerprint != configurationFingerprint)
 					continue;
@@ -455,7 +467,7 @@ namespace DatabaseModifiedShaders
 
 			for (const ModifiedShader::ModifiedShaderCompiledVariant& variant : modifiedShader.compiledVariants)
 			{
-				if (variant.compiledBlob.empty() || !variant.compiledShaderInterfaceCompatible)
+				if (variant.compiledBlob->empty() || !variant.compiledShaderInterfaceCompatible)
 					continue;
 
 				modifiedShader.compiledBlob = variant.compiledBlob;
@@ -512,8 +524,8 @@ namespace DatabaseModifiedShaders
 						//flag is re-derived because recapture can add targets.
 						variant.compiledBlob = loadedVariant->compiledBlob;
 						variant.compiledShaderAnalysis = loadedVariant->compiledShaderAnalysis;
-						variant.compiledShaderInterfaceCompatible = loadedVariant->compiledBlob.empty() ||
-							ShaderInterfaceMatchesAnyPackageTarget(modifiedShader, loadedVariant->compiledShaderAnalysis, &variant.defines);
+						variant.compiledShaderInterfaceCompatible = loadedVariant->compiledBlob->empty() ||
+							ShaderInterfaceMatchesAnyPackageTarget(modifiedShader, *loadedVariant->compiledShaderAnalysis, &variant.defines);
 						variant.compiledConfigurationFingerprint = loadedVariant->compiledConfigurationFingerprint;
 					}
 
@@ -542,29 +554,28 @@ namespace DatabaseModifiedShaders
 			{
 				variant.compiledBlobPath = VariantBlobPath(modifiedShader, variant.defines, configuration, &configurationFingerprint);
 
-				if (!loadCachedBlobs || !variant.compiledBlob.empty())
+				if (!loadCachedBlobs || !variant.compiledBlob->empty())
 					continue;
 
+				std::vector<uint8_t> cachedBlob;
 				if (!ShaderInjectorIO::FileExists(variant.compiledBlobPath) ||
-					!ShaderInjectorIO::LoadDXILBlobFromDisk(variant.compiledBlobPath, variant.compiledBlob) ||
-					variant.compiledBlob.empty())
-				{
-					variant.compiledBlob.clear();
+					!ShaderInjectorIO::LoadDXILBlobFromDisk(variant.compiledBlobPath, cachedBlob) ||
+					cachedBlob.empty())
 					continue;
-				}
 
-				variant.compiledConfigurationFingerprint = configurationFingerprint;
-
-				AnalyzeCompiledBlob(variant.compiledBlob, variant.compiledShaderAnalysis);
-				variant.compiledShaderInterfaceCompatible = ShaderInterfaceMatchesAnyPackageTarget(modifiedShader, variant.compiledShaderAnalysis, &variant.defines);
+				ShaderAnalysis::ShaderAnalysisDisk cachedAnalysis;
+				AnalyzeCompiledBlob(cachedBlob, cachedAnalysis);
+				variant.compiledShaderInterfaceCompatible = ShaderInterfaceMatchesAnyPackageTarget(modifiedShader, cachedAnalysis, &variant.defines);
 
 				if (!variant.compiledShaderInterfaceCompatible)
 				{
 					ShaderInjectorIO::WriteToLogFileWarning("DatabaseModifiedShaders->LoadPackageVariants: incompatible compiled interface, will recompile " + modifiedShader.id + " defines=" + DescribeDefines(variant.defines));
-					variant.compiledBlob.clear();
-					variant.compiledShaderAnalysis = {};
-					variant.compiledConfigurationFingerprint.clear();
+					continue;
 				}
+
+				variant.compiledBlob = std::move(cachedBlob);
+				variant.compiledShaderAnalysis = std::move(cachedAnalysis);
+				variant.compiledConfigurationFingerprint = configurationFingerprint;
 			}
 
 			//lookups from other threads read the variant list under gCompileMutex.
@@ -631,22 +642,22 @@ namespace DatabaseModifiedShaders
 			if (!variant)
 				return false;
 
-			if (!variant->compiledBlob.empty() &&
+			if (!variant->compiledBlob->empty() &&
 				variant->compiledConfigurationFingerprint == configurationFingerprint &&
 				variant->compiledShaderInterfaceCompatible)
 			{
 				ready = true;
 
 				if (outBlob)
-					*outBlob = variant->compiledBlob;
+					*outBlob = *variant->compiledBlob;
 
 				//compare in place: copying the analysis out (every constant buffer and variable) made this
 				//check cost more than everything else the present thread did while scanning captured PSOs.
 				if (interfaceToMatch && outInterfaceMatches)
 				{
 					*outInterfaceMatches =
-						!interfaceToMatch->succeeded || !variant->compiledShaderAnalysis.succeeded ||
-						Detail::ShaderInterfaceLayoutsMatch(*interfaceToMatch, variant->compiledShaderAnalysis);
+						!interfaceToMatch->succeeded || !variant->compiledShaderAnalysis->succeeded ||
+						Detail::ShaderInterfaceLayoutsMatch(*interfaceToMatch, *variant->compiledShaderAnalysis);
 				}
 			}
 			else
@@ -727,7 +738,7 @@ namespace DatabaseModifiedShaders
 		{
 			ModifiedShader::ModifiedShaderTargetDisk targetSnapshot;
 			targetSnapshot.defines = modifiedTarget.defines;
-			targetSnapshot.shaderAnalysis = modifiedTarget.shaderAnalysis;
+			targetSnapshot.shaderAnalysis = Detail::CopyInterfaceAnalysis(modifiedTarget.shaderAnalysis);
 			sourcePackage.targets.push_back(std::move(targetSnapshot));
 		}
 
@@ -739,12 +750,12 @@ namespace DatabaseModifiedShaders
 
 	bool HasCompiledVariant(const ModifiedShader::ModifiedShaderPackageDisk& modifiedShader)
 	{
-		if (!modifiedShader.compiledBlob.empty())
+		if (!modifiedShader.compiledBlob->empty())
 			return true;
 
 		for (const ModifiedShader::ModifiedShaderCompiledVariant& variant : modifiedShader.compiledVariants)
 		{
-			if (!variant.compiledBlob.empty() && variant.compiledShaderInterfaceCompatible)
+			if (!variant.compiledBlob->empty() && variant.compiledShaderInterfaceCompatible)
 				return true;
 		}
 

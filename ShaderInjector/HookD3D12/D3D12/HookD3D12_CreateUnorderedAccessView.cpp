@@ -1,6 +1,7 @@
 
 #include "../HookD3D12.h"
 #include "Globals.h"
+#include "Performance/PerformanceMetrics.h"
 #include "RenderPass/RenderPassResourceRegistry.h"
 #include "RenderPass/RenderPassRuntime.h"
 
@@ -19,8 +20,18 @@ namespace HookD3D12
 		{
 			RenderPassResourceRegistry::MirrorUnorderedAccessView(device, resource, counterResource, description, destination);
 
-			if (ShouldTrackRenderPassDescriptorMetadata())
+			if (!ShouldTrackRenderPassDescriptorMetadata())
+				return;
+
+			if (ShouldTrackRenderPassBufferMetadata() || RenderPassResourceRegistry::IsTextureView(resource, description))
+			{
 				RenderPassResourceRegistry::RegisterUnorderedAccessView(resource, counterResource, description, destination);
+			}
+			else
+			{
+				RenderPassResourceRegistry::ForgetDescriptor(destination);
+				PerformanceMetrics::Increment(PerformanceMetrics::Counter::BufferViewNotRecorded);
+			}
 		}
 	}
 } //namespace HookD3D12

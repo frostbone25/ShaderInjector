@@ -39,6 +39,13 @@ namespace ShaderPatchRuntime
 		std::unordered_map<std::string, size_t> byRecipe;
 	};
 
+	//what the closed menu section shows.
+	struct SummaryCounts
+	{
+		size_t recipes = 0;
+		size_t patchedShaders = 0;
+	};
+
 	struct DumpResult
 	{
 		std::string bytecodePath;
@@ -78,5 +85,7 @@ namespace ShaderPatchRuntime
 	std::vector<ShaderPatch::RecipeInfo> GetRecipes();
 	std::vector<PatchedShaderInfo> GetShaders();
 	PatchedShaderCounts GetPatchedShaderCounts();
+	//reads two counters; the calls above copy or walk every report.
+	SummaryCounts GetSummaryCounts();
 	DumpResult DumpShader(const PatchedShaderInfo& shader, bool patched);
 } //namespace ShaderPatchRuntime

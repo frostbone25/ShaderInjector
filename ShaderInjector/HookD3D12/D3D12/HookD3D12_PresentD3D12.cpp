@@ -9,6 +9,7 @@
 #include "Input/HookInput.h"
 #include "IO/ShaderInjectorIO.h"
 #include "Performance/PerformanceMetrics.h"
+#include "Performance/RenderPassGPUProfiler.h"
 #include "Performance/SessionDiagnostics.h"
 #include "Performance/VideoMemoryMonitor.h"
 #include "DebugBridge/DebugBridge.h"
@@ -50,6 +51,43 @@ namespace HookD3D12
 			cpu->ptr += SIZE_T(index) * stride;
 			gpu->ptr += UINT64(index) * stride;
 		}
+
+		//the per-draw descriptor copies into the game's shader-visible heaps cost the render threads several ms per
+		//frame. Only render passes and the binding inspector read what they track, so tracking stops while the injector
+		//is off or no pass can run (Performance, Vanilla); resuming invalidates what went untracked.
+		void UpdateDescriptorTrackingPause()
+		{
+			const bool runtimeReady = gRuntimeReady.load(std::memory_order_acquire);
+			const bool injectorDisabled = runtimeReady && !Globals::gShaderInjectorEnabled.load(std::memory_order_acquire);
+			const bool pauseDescriptorTracking = injectorDisabled || (runtimeReady && !RenderPassRuntime::AreGameDescriptorsRead());
+			const bool wasPaused = RenderPassResourceRegistry::IsShaderVisibleDescriptorTrackingPaused();
+			const ULONGLONG resumeStartTick = GetTickCount64();
+
+			//holds back recordings only while the injector is off: replaced shaders need no tracked descriptors.
+			if (injectorDisabled)
+				gDescriptorTrackingResumed.store(false, std::memory_order_release);
+
+			const size_t invalidatedHeapCount = RenderPassResourceRegistry::SetShaderVisibleDescriptorTrackingPaused(pauseDescriptorTracking);
+
+			if (!injectorDisabled)
+				gDescriptorTrackingResumed.store(true, std::memory_order_release);
+
+			if (pauseDescriptorTracking && !wasPaused)
+			{
+				const char* reason = "no render pass reads game descriptors";
+				if (injectorDisabled)
+					reason = "injector disabled";
+				ShaderInjectorIO::WriteToLogFile(StringHelper::Format("HookD3D12->Present: shader-visible descriptor tracking paused (%s)", reason));
+			}
+			else if (!pauseDescriptorTracking && (wasPaused || invalidatedHeapCount))
+			{
+				ShaderInjectorIO::WriteToLogFile(StringHelper::Format(
+					"HookD3D12->Present: shader-visible descriptor tracking resumed, invalidated %llu heap(s) in %llu ms",
+					static_cast<unsigned long long>(invalidatedHeapCount),
+					static_cast<unsigned long long>(GetTickCount64() - resumeStartTick)));
+			}
+		}
+
 		void FreeOverlayDescriptor(ImGui_ImplDX12_InitInfo* info, D3D12_CPU_DESCRIPTOR_HANDLE cpu, D3D12_GPU_DESCRIPTOR_HANDLE gpu)
 		{
 			const UINT stride = info->Device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
@@ -154,6 +192,8 @@ namespace HookD3D12
 			return CallOriginalPresent();
 
 		PollDeviceRemovals();
+		//first: the runtime publishes the timing boundary of the frame the profiler picks here.
+		RenderPassGPUProfiler::AdvanceFrame();
 		RenderPassRuntime::AdvanceFrame();
 		DebugTextureCapture::AdvanceFrame();
 
@@ -217,32 +257,7 @@ namespace HookD3D12
 			//starts the background descriptor-metadata collector on first call; no per-frame work.
 			RenderPassResourceRegistry::CollectDescriptorMetadata();
 
-			//with the injector off, the per-draw descriptor copies into the game's shader-visible heaps cost the
-			//render threads several ms per frame for nothing; resuming invalidates what went untracked.
-			{
-				const bool pauseDescriptorTracking = gRuntimeReady.load(std::memory_order_acquire) &&
-													 !Globals::gShaderInjectorEnabled.load(std::memory_order_acquire);
-				const bool wasPaused = RenderPassResourceRegistry::IsShaderVisibleDescriptorTrackingPaused();
-				const ULONGLONG resumeStartTick = GetTickCount64();
-
-				if (pauseDescriptorTracking)
-					gDescriptorTrackingResumed.store(false, std::memory_order_release);
-
-				const size_t invalidatedHeapCount = RenderPassResourceRegistry::SetShaderVisibleDescriptorTrackingPaused(pauseDescriptorTracking);
-
-				if (!pauseDescriptorTracking)
-					gDescriptorTrackingResumed.store(true, std::memory_order_release);
-
-				if (pauseDescriptorTracking && !wasPaused)
-					ShaderInjectorIO::WriteToLogFile("HookD3D12->Present: shader-visible descriptor tracking paused (injector disabled)");
-				else if (!pauseDescriptorTracking && (wasPaused || invalidatedHeapCount))
-				{
-					ShaderInjectorIO::WriteToLogFile(StringHelper::Format(
-						"HookD3D12->Present: shader-visible descriptor tracking resumed, invalidated %llu heap(s) in %llu ms",
-						static_cast<unsigned long long>(invalidatedHeapCount),
-						static_cast<unsigned long long>(GetTickCount64() - resumeStartTick)));
-				}
-			}
+			UpdateDescriptorTrackingPause();
 
 			//VRAM budget vs usage (twice per second): over budget is the main cause of order-of-magnitude
 			//frame-time regressions late in a session.
@@ -251,6 +266,8 @@ namespace HookD3D12
 
 		//debug-bridge requests that must run on the present thread (state the hooks also touch).
 		DebugBridge::ProcessPresentThreadTasks();
+		//a request can publish passes; track descriptors again before the game records the next frame.
+		UpdateDescriptorTrackingPause();
 
 		if (gOverlayRenderingDisabled)
 			return CallOriginalPresent();
@@ -515,6 +532,8 @@ namespace HookD3D12
 			guiContext.drawMenu = &ShaderInjectorGUI::DrawShaderInjectorMenu;
 			ShaderInjectorGUI::DrawDebugFullscreenPreview();
 			ShaderInjectorGUI::DrawMainWindow(guiContext);
+			//the menu can publish passes too.
+			UpdateDescriptorTrackingPause();
 
 			//=========================================== IMGUI END ===========================================
 

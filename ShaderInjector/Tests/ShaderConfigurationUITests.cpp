@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <string>
 #include <thread>
@@ -250,6 +251,169 @@ namespace
 		Check(controlRect.Min.y > labelRect.Min.y && controlRect.Max.y < labelRect.Max.y, "multiline input fits within the property row height");
 		Check(controlRect.Min.x > labelRect.Max.x && controlRect.Max.x < rowRight, "multiline input fits within the padded value column");
 		EndFrame();
+	}
+
+	struct ClippedListFrame
+	{
+		std::vector<ImRect> rowRects;
+		std::vector<ImRect> controlRects;
+		ImRect visibleRect;
+		float maximumScroll = 0.0f;
+		float scroll = 0.0f;
+		int drawnRowCount = 0;
+	};
+
+	constexpr int clippedListRowCount = 120;
+
+	//rows of different heights inside a scrolling child, like an expanded configuration category.
+	ClippedListFrame DrawClippedList(float scroll, float width = 640.0f, const ImVec2& mousePosition = ImVec2(-100.0f, -100.0f), bool mouseDown = false)
+	{
+		static float values[clippedListRowCount]{};
+		ClippedListFrame frame;
+		frame.rowRects.resize(clippedListRowCount);
+		frame.controlRects.resize(clippedListRowCount);
+		BeginFrame(width, 420.0f, mousePosition, mouseDown);
+
+		if (scroll >= 0.0f)
+			ImGui::SetNextWindowScroll(ImVec2(0.0f, scroll));
+
+		ImGui::BeginChild("ClippedList", ImVec2(0.0f, 260.0f), ImGuiChildFlags_Borders);
+
+		for (int rowIndex = 0; rowIndex < clippedListRowCount; ++rowIndex)
+		{
+			//a header between rows must keep its normal spacing, whether or not the rows around it were drawn.
+			if (rowIndex % 40 == 0)
+				ImGui::CollapsingHeader(("Group " + std::to_string(rowIndex)).c_str());
+
+			const std::string rowID = "Row" + std::to_string(rowIndex);
+
+			if (!PropertyWidgets::BeginClippedRow(rowID.c_str()))
+				continue;
+
+			++frame.drawnRowCount;
+			ImGui::PushID(rowID.c_str());
+			std::string label = "Property";
+
+			for (int wordIndex = 0; wordIndex < rowIndex % 7; ++wordIndex)
+				label += " with a longer name";
+
+			PropertyWidgets::PrepareSelectableRow(label.c_str(), nullptr, false);
+			frame.rowRects[rowIndex] = GImGui->LastItemData.Rect;
+			ImGui::DragFloat("##Value", &values[rowIndex]);
+			frame.controlRects[rowIndex] = GImGui->LastItemData.Rect;
+			ImGui::PopID();
+			PropertyWidgets::EndClippedRow();
+		}
+
+		frame.visibleRect = ImGui::GetCurrentWindow()->ClipRect;
+		frame.maximumScroll = ImGui::GetScrollMaxY();
+		frame.scroll = ImGui::GetScrollY();
+		ImGui::EndChild();
+		EndFrame();
+
+		return frame;
+	}
+
+	bool RectsMatch(const ImRect& first, const ImRect& second)
+	{
+		return first.Min.x == second.Min.x && first.Min.y == second.Min.y && first.Max.x == second.Max.x && first.Max.y == second.Max.y;
+	}
+
+	void CheckHiddenRowsKeepTheirPlace()
+	{
+		//the second width wraps the labels differently, so heights remembered at the first one must not be used.
+		for (const float width : {640.0f, 420.0f})
+		{
+			for (int settleFrame = 0; settleFrame < 3; ++settleFrame)
+				DrawClippedList(0.0f, width);
+
+			const float maximumScroll = DrawClippedList(0.0f, width).maximumScroll;
+
+			for (int step = 0; step <= 12; ++step)
+			{
+				const float scroll = std::floor(maximumScroll * static_cast<float>(step) / 12.0f);
+				PropertyWidgets::clipHiddenRows = false;
+				DrawClippedList(scroll, width);
+				const ClippedListFrame complete = DrawClippedList(scroll, width);
+				PropertyWidgets::clipHiddenRows = true;
+				DrawClippedList(scroll, width);
+				const ClippedListFrame clipped = DrawClippedList(scroll, width);
+
+				Check(complete.drawnRowCount == clippedListRowCount, "an unclipped list draws every row");
+				Check(clipped.drawnRowCount < clippedListRowCount / 3, "a clipped list draws only the rows near the visible area");
+				Check(clipped.maximumScroll == complete.maximumScroll, "hidden rows keep the list's full height");
+				Check(clipped.scroll == complete.scroll, "hidden rows keep the scroll position");
+
+				for (int rowIndex = 0; rowIndex < clippedListRowCount; ++rowIndex)
+				{
+					if (complete.rowRects[rowIndex].Overlaps(complete.visibleRect))
+					{
+						Check(RectsMatch(clipped.rowRects[rowIndex], complete.rowRects[rowIndex]), "a visible row stays where a fully drawn list puts it");
+						Check(RectsMatch(clipped.controlRects[rowIndex], complete.controlRects[rowIndex]), "a visible control stays where a fully drawn list puts it");
+					}
+				}
+			}
+		}
+	}
+
+	void CheckHiddenRowKeepsItsActiveEdit()
+	{
+		DrawClippedList(0.0f);
+		const ClippedListFrame start = DrawClippedList(0.0f);
+		const ImVec2 controlCenter = start.controlRects[1].GetCenter();
+		DrawClippedList(0.0f, 640.0f, controlCenter, false);
+		DrawClippedList(0.0f, 640.0f, controlCenter, true);
+		const ImGuiID activeID = GImGui->ActiveId;
+		Check(activeID != 0, "pressing a value control in a clipped row activates it");
+
+		//scroll the row far away while the button is still held.
+		for (int frameIndex = 0; frameIndex < 4; ++frameIndex)
+			DrawClippedList(start.maximumScroll, 640.0f, controlCenter, true);
+
+		Check(GImGui->ActiveId == activeID, "scrolling a row out of view does not end the edit it holds");
+
+		for (int frameIndex = 0; frameIndex < 3; ++frameIndex)
+			DrawClippedList(start.maximumScroll);
+
+		const ClippedListFrame released = DrawClippedList(start.maximumScroll);
+		Check(GImGui->ActiveId == 0, "releasing the button ends the edit in the hidden row");
+		Check(released.drawnRowCount < clippedListRowCount / 3, "the row is skipped again once its edit ends");
+		DrawClippedList(0.0f);
+	}
+
+	void CheckKeyboardReachesHiddenRows()
+	{
+		ImGuiIO& io = ImGui::GetIO();
+		const ImGuiConfigFlags originalFlags = io.ConfigFlags;
+		io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+		ClippedListFrame frame = DrawClippedList(0.0f);
+		ImGui::SetWindowFocus(nullptr);
+
+		//focus a row's value, then walk down well past the visible rows.
+		const ImVec2 controlCenter = frame.controlRects[1].GetCenter();
+		DrawClippedList(-1.0f, 640.0f, controlCenter, false);
+		DrawClippedList(-1.0f, 640.0f, controlCenter, true);
+		DrawClippedList(-1.0f, 640.0f, controlCenter, false);
+
+		for (int pressIndex = 0; pressIndex < 40; ++pressIndex)
+		{
+			io.AddKeyEvent(ImGuiKey_DownArrow, true);
+			DrawClippedList(-1.0f);
+			io.AddKeyEvent(ImGuiKey_DownArrow, false);
+			frame = DrawClippedList(-1.0f);
+		}
+
+		Check(frame.scroll > 260.0f, "arrow keys keep moving into rows that were hidden");
+		const ImGuiID focusedID = GImGui->NavId;
+
+		//wheel or scrollbar movement can leave the focused row behind; it must still answer the keyboard.
+		for (int frameIndex = 0; frameIndex < 3; ++frameIndex)
+			DrawClippedList(0.0f);
+
+		Check(focusedID != 0 && GImGui->NavId == focusedID && GImGui->NavIdIsAlive, "a focused row stays alive while it is scrolled out of view");
+		io.ConfigFlags = originalFlags;
+		ImGui::SetWindowFocus(nullptr);
+		DrawClippedList(0.0f);
 	}
 
 	void CheckCategoryHeaderTooltip()
@@ -653,6 +817,9 @@ bool RunShaderConfigurationUITests()
 	GImGui->ErrorCallback = CaptureImGuiError;
 
 	CheckMultilinePropertyRow();
+	CheckHiddenRowsKeepTheirPlace();
+	CheckHiddenRowKeepsItsActiveEdit();
+	CheckKeyboardReachesHiddenRows();
 	CheckCategoryHeaderTooltip();
 	CheckSelectablePropertyRow();
 	CheckConfigurationPropertySelection();

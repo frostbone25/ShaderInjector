@@ -14,6 +14,9 @@ MenuScale=1.0
 OpenMenuKey=45
 ShaderPatchesEnabled=true
 ToggleInjectorKey=36
+
+[ShaderCompiler]
+FastShaderCompilation=false
 ```
 
 - **InjectorEnabled:** *(true/false)* This sets whether the injector is enabled on startup, or disabled on startup.
@@ -22,6 +25,7 @@ ToggleInjectorKey=36
 - **OpenMenuKey:** *(integer)* This is the keycode for opening or closisng the injector menu on the keypress. Default is [Insert / 45].
 - **ShaderPatchesEnabled:** *(true/false)* This sets whether patched shaders are drawn on startup, same as the **Enable Shader Patches** checkbox. Default is true.
 - **ToggleInjectorKey:** *(integer)* This is the keycode for enabling or disabling the injector on a keypress. Default is [Home / 36]
+- **FastShaderCompilation:** *(true/false)* This sets whether shaders compile on more of your CPU cores, same as the **Fast Shader Compiling** checkbox. Shaders finish sooner, but the game can stutter while they compile. Default is false.
 
 *NOTE: if ini file has invalid values for these fields, the file will fail to parse and injector will use default settings.*
 

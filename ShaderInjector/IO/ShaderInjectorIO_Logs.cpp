@@ -127,19 +127,15 @@ namespace ShaderInjectorIO
 		return gLogStream.is_open();
 	}
 
-	static void WriteLogEntry(const std::string& logText, bool bypassVerboseFilter)
+	//the caller holds gLogMutex and flushes when its last line is in.
+	static void AppendLogLineLocked(const std::string& timestamp, const std::string& logText)
 	{
-		if (!ShouldWriteLogEntry(bypassVerboseFilter))
-			return;
-
 		std::string line;
 		line.reserve(logText.size() + 12);
 		line += '[';
-		line += CurrentTimestamp();
+		line += timestamp;
 		line += "] ";
 		line += logText;
-
-		std::lock_guard<std::mutex> logLock(gLogMutex);
 
 		gRecentLogLines.push_back(line);
 		++gLogLineSequence;
@@ -148,13 +144,22 @@ namespace ShaderInjectorIO
 			gRecentLogLines.pop_front();
 
 		//logging is best effort, so a file error never interrupts rendering or hook execution.
-		if (!EnsureLogStreamLocked())
+		if (EnsureLogStreamLocked())
+			gLogStream << line << '\n';
+	}
+
+	static void WriteLogEntry(const std::string& logText, bool bypassVerboseFilter)
+	{
+		if (!ShouldWriteLogEntry(bypassVerboseFilter))
 			return;
 
-		gLogStream << line << '\n';
+		const std::string timestamp = CurrentTimestamp();
+		std::lock_guard<std::mutex> logLock(gLogMutex);
+		AppendLogLineLocked(timestamp, logText);
 
 		//flushing each line keeps the file complete if the game crashes; it is a write call, not an open.
-		gLogStream.flush();
+		if (gLogStream.is_open())
+			gLogStream.flush();
 	}
 
 	void RotateLogFiles()
@@ -200,6 +205,21 @@ namespace ShaderInjectorIO
 	void WriteToLogFile(const std::string& logText)
 	{
 		WriteLogEntry(logText, false);
+	}
+
+	void WriteLinesToLogFile(const std::vector<std::string>& lines)
+	{
+		if (lines.empty() || !ShouldWriteLogEntry(false))
+			return;
+
+		const std::string timestamp = CurrentTimestamp();
+		std::lock_guard<std::mutex> logLock(gLogMutex);
+
+		for (const std::string& line : lines)
+			AppendLogLineLocked(timestamp, line);
+
+		if (gLogStream.is_open())
+			gLogStream.flush();
 	}
 
 	void WriteToLogFileStatus(const std::string& logText)

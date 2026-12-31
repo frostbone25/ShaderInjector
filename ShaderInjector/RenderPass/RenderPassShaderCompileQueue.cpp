@@ -622,12 +622,12 @@ namespace DatabaseRenderPasses
 			//reuse the prior in-memory blob while new source variants compile in the background.
 			for (ModifiedShader::ModifiedShaderCompiledVariant& variant : livePass->fragmentShaderVariants)
 			{
-				if (!variant.compiledBlob.empty())
+				if (!variant.compiledBlob->empty())
 					continue;
 
 				for (const ModifiedShader::ModifiedShaderCompiledVariant& previousVariant : previousVariants)
 				{
-					if (previousVariant.defines != variant.defines || previousVariant.compiledBlob.empty() || !previousVariant.compiledShaderInterfaceCompatible)
+					if (previousVariant.defines != variant.defines || previousVariant.compiledBlob->empty() || !previousVariant.compiledShaderInterfaceCompatible)
 						continue;
 
 					variant.compiledBlob = previousVariant.compiledBlob;

@@ -502,6 +502,21 @@ namespace DatabaseShaderConfigurations
 		return gAppliedDocument;
 	}
 
+	ShaderConfiguration::DocumentDisk GetAppliedRenderPassDocument()
+	{
+		EnsureLoaded();
+		std::lock_guard<std::recursive_mutex> configurationLock(gConfigurationMutex);
+		ShaderConfiguration::DocumentDisk renderPassDocument;
+
+		for (const ShaderConfiguration::PropertyDisk& property : gAppliedDocument.properties)
+		{
+			if (property.propertyType == ShaderConfiguration::PropertyType::RenderPass)
+				renderPassDocument.properties.push_back(property);
+		}
+
+		return renderPassDocument;
+	}
+
 	const std::vector<ShaderConfiguration::PresetDisk>& GetPresets()
 	{
 		EnsureLoaded();

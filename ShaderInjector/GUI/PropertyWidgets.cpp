@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstring>
 #include <cmath>
+#include <unordered_map>
 #include "imgui_internal.h"
 
 namespace PropertyWidgets
@@ -24,17 +25,143 @@ namespace PropertyWidgets
 		return std::string("###") + controlID;
 	}
 
+	//rows find the one drawn before them through the window's storage, so other widgets can sit between them.
+	struct RowStorageKeys
+	{
+		ImGuiID frame = ImHashStr("PropertyWidgets.LastRowFrame");
+		ImGuiID bottom = ImHashStr("PropertyWidgets.NextRowY");
+		ImGuiID start = ImHashStr("PropertyWidgets.LastRowX");
+	};
+
+	static const RowStorageKeys& RowKeys()
+	{
+		static const RowStorageKeys keys;
+
+		return keys;
+	}
+
+	//only remove the normal item gap when another property directly follows this one.
+	static float FindRowTop()
+	{
+		const RowStorageKeys& keys = RowKeys();
+		const ImGuiStorage* storage = ImGui::GetStateStorage();
+		const float cursorY = ImGui::GetCursorPosY();
+
+		if (storage->GetInt(keys.frame, -1) == ImGui::GetFrameCount() && std::fabs(storage->GetFloat(keys.bottom) - cursorY) < 1.0f && std::fabs(storage->GetFloat(keys.start) - ImGui::GetCursorPosX()) < 1.0f)
+			return cursorY - ImGui::GetStyle().ItemSpacing.y;
+
+		return cursorY;
+	}
+
+	static void RememberRow(float nextRowY, float rowStart)
+	{
+		const RowStorageKeys& keys = RowKeys();
+		ImGuiStorage* storage = ImGui::GetStateStorage();
+
+		storage->SetInt(keys.frame, ImGui::GetFrameCount());
+		storage->SetFloat(keys.bottom, nextRowY);
+		storage->SetFloat(keys.start, rowStart);
+	}
+
+	//a wrapped label makes the height depend on the width and font size it was drawn with.
+	struct ClippedRowLayout
+	{
+		float width = 0.0f;
+		float fontSize = 0.0f;
+		float height = 0.0f;
+	};
+
+	struct ClippedRow
+	{
+		ImGuiID id = 0;
+		ClippedRowLayout layout;
+		float top = 0.0f;
+		bool activeItemSeenBefore = false;
+		bool focusedItemSeenBefore = false;
+	};
+
+	static std::unordered_map<ImGuiID, ClippedRowLayout> clippedRowLayouts;
+	static ClippedRow currentClippedRow;
+	static ImGuiID activeClippedRowID = 0;
+	static ImGuiID focusedClippedRowID = 0;
+
+	static bool ActiveItemWasSubmitted()
+	{
+		const ImGuiContext& context = *ImGui::GetCurrentContext();
+
+		return context.ActiveId != 0 && context.ActiveIdIsAlive == context.ActiveId;
+	}
+
+	bool BeginClippedRow(const char* rowID)
+	{
+		const ImGuiContext& context = *ImGui::GetCurrentContext();
+		ImGuiWindow* window = ImGui::GetCurrentWindow();
+
+		ClippedRow row;
+		row.id = window->GetID(rowID);
+		row.layout.width = ImGui::GetContentRegionAvail().x;
+		row.layout.fontSize = ImGui::GetFontSize();
+		row.top = FindRowTop();
+
+		const auto knownLayout = clippedRowLayouts.find(row.id);
+		const bool heightIsKnown = knownLayout != clippedRowLayouts.end() &&
+			knownLayout->second.width == row.layout.width &&
+			knownLayout->second.fontSize == row.layout.fontSize;
+
+		//an item that stops being submitted loses its edit or keyboard focus.
+		const bool rowIsInUse = (row.id == activeClippedRowID && context.ActiveId != 0) || row.id == focusedClippedRowID;
+		const bool everyRowIsNeeded = context.NavAnyRequest || !context.OpenPopupStack.empty();
+
+		if (clipHiddenRows && heightIsKnown && !rowIsInUse && !everyRowIsNeeded)
+		{
+			const float screenTop = ImGui::GetCursorScreenPos().y + row.top - ImGui::GetCursorPosY();
+			const float screenBottom = screenTop + knownLayout->second.height;
+
+			if (screenBottom < window->ClipRect.Min.y || screenTop > window->ClipRect.Max.y)
+			{
+				const float rowStart = ImGui::GetCursorPosX();
+				ImGui::SetCursorPosY(row.top);
+				ImGui::ItemSize(ImVec2(0.0f, knownLayout->second.height));
+				RememberRow(ImGui::GetCursorPosY(), rowStart);
+
+				return false;
+			}
+		}
+
+		row.activeItemSeenBefore = ActiveItemWasSubmitted();
+		row.focusedItemSeenBefore = context.NavIdIsAlive;
+		currentClippedRow = row;
+
+		return true;
+	}
+
+	void EndClippedRow()
+	{
+		const ImGuiContext& context = *ImGui::GetCurrentContext();
+		ClippedRow& row = currentClippedRow;
+
+		row.layout.height = ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y - row.top;
+		clippedRowLayouts[row.id] = row.layout;
+
+		//remember which row holds the item in use, so scrolling it away does not end the edit.
+		if (!row.activeItemSeenBefore && ActiveItemWasSubmitted())
+			activeClippedRowID = row.id;
+		else if (activeClippedRowID == row.id)
+			activeClippedRowID = 0;
+
+		if (!row.focusedItemSeenBefore && context.NavIdIsAlive)
+			focusedClippedRowID = row.id;
+		else if (focusedClippedRowID == row.id)
+			focusedClippedRowID = 0;
+	}
+
 	static bool PreparePropertyRow(const char* label, const char* helpText, bool selectable, bool selected, float controlHeight)
 	{
 		ImGuiWindow* window = ImGui::GetCurrentWindow();
-		const ImGuiID frameKey = ImHashStr("PropertyWidgets.LastRowFrame");
-		const ImGuiID bottomKey = ImHashStr("PropertyWidgets.NextRowY");
-		const ImGuiID startKey = ImHashStr("PropertyWidgets.LastRowX");
-		ImGuiStorage* storage = ImGui::GetStateStorage();
+		const float connectedRowTop = FindRowTop();
 
-		//only remove the normal item gap when another property directly follows this one.
-		if (storage->GetInt(frameKey, -1) == ImGui::GetFrameCount() && std::fabs(storage->GetFloat(bottomKey) - ImGui::GetCursorPosY()) < 1.0f && std::fabs(storage->GetFloat(startKey) - ImGui::GetCursorPosX()) < 1.0f)
-			ImGui::SetCursorPosY(ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y);
+		if (connectedRowTop != ImGui::GetCursorPosY())
+			ImGui::SetCursorPosY(connectedRowTop);
 
 		//measure from the current content region so indentation, child panels, and resizing all work naturally.
 		const float rowStart = ImGui::GetCursorPosX();
@@ -119,9 +246,7 @@ namespace PropertyWidgets
 		window->DC.CursorPosPrevLine.y += cellPadding.y;
 		window->DC.CurrLineSize.y -= cellPadding.y;
 		window->DC.PrevLineSize.y -= cellPadding.y;
-		storage->SetInt(frameKey, ImGui::GetFrameCount());
-		storage->SetFloat(bottomKey, rowTop + rowHeight + style.ItemSpacing.y);
-		storage->SetFloat(startKey, rowStart);
+		RememberRow(rowTop + rowHeight + style.ItemSpacing.y, rowStart);
 		ImGui::SetNextItemWidth(controlWidth);
 
 		return clicked;

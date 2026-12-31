@@ -46,6 +46,12 @@ namespace RenderPassResourceRegistry
 		const D3D12_DEPTH_STENCIL_VIEW_DESC* description,
 		D3D12_CPU_DESCRIPTOR_HANDLE destination);
 	void RegisterSampler(D3D12_CPU_DESCRIPTOR_HANDLE destination);
+	//pass inputs are always textures. Buffer and null views are most of what the game creates each frame, so the hooks
+	//record only these and call ForgetDescriptor for the rest.
+	bool IsTextureView(ID3D12Resource* resource, const D3D12_SHADER_RESOURCE_VIEW_DESC* description);
+	bool IsTextureView(ID3D12Resource* resource, const D3D12_UNORDERED_ACCESS_VIEW_DESC* description);
+	//a view that is not recorded replaced whatever the slot held; the old record must not outlive it.
+	void ForgetDescriptor(D3D12_CPU_DESCRIPTOR_HANDLE destination);
 
 	//mirror direct writes as well as copies; preserve the game's exact view description and null/default views.
 	bool IsInsideDescriptorMirrorOperation();

@@ -23,5 +23,8 @@ namespace RenderPassMipChain
 		MipTextureResources* resources = nullptr;
 		//source-heap region this recording uses (see MipTextureResources::descriptorRegionCount).
 		UINT descriptorRegion = 0;
+		//levels reserved in the source texture for this chain; zero = the chain owns a separate texture.
+		UINT sharedChainMipLevels = 0;
+		D3D12_RESOURCE_STATES sourceRestingState = D3D12_RESOURCE_STATE_COMMON;
 	};
 } //namespace RenderPassMipChain

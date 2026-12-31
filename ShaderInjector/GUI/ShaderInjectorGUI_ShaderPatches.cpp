@@ -48,12 +48,14 @@ namespace ShaderInjectorGUI
 
 	void DrawShaderPatches()
 	{
-		const auto recipes = ShaderPatchRuntime::GetRecipes();
-		const ShaderPatchRuntime::PatchedShaderCounts patchedShaders = ShaderPatchRuntime::GetPatchedShaderCounts();
-		const std::string shaderPatchesHeader = "Shader Patches (Recipes: " + std::to_string(recipes.size()) +
-												", Patched Shaders: " + std::to_string(patchedShaders.total) + ")###ShaderPatches";
+		const ShaderPatchRuntime::SummaryCounts summary = ShaderPatchRuntime::GetSummaryCounts();
+		const std::string shaderPatchesHeader = "Shader Patches (Recipes: " + std::to_string(summary.recipes) +
+												", Patched Shaders: " + std::to_string(summary.patchedShaders) + ")###ShaderPatches";
 
 		if (!ImGui::CollapsingHeader(shaderPatchesHeader.c_str())) return;
+
+		const auto recipes = ShaderPatchRuntime::GetRecipes();
+		const ShaderPatchRuntime::PatchedShaderCounts patchedShaders = ShaderPatchRuntime::GetPatchedShaderCounts();
 
 		ImGui::Indent(indentSpace);
 		ImGui::Spacing();

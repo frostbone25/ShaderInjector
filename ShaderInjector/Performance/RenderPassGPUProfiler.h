@@ -46,9 +46,13 @@ namespace RenderPassGPUProfiler
 	void BeginOriginalDraw(ID3D12GraphicsCommandList* commandList, const std::string& modifiedShaderID);
 	void EndOriginalDraw(ID3D12GraphicsCommandList* commandList);
 	//time a shader-target draw/dispatch that has no render-pass graph around it (every replacement shader that
-	//only swaps the game's shader). sampled one in executionSampleInterval per target; EndOriginalDraw closes it.
+	//only swaps the game's shader). In a timing frame its draws are counted, and all of a few or
+	//an even selection of many are timed. EndOriginalDraw closes it.
 	void BeginStandaloneTargetDraw(ID3D12GraphicsCommandList* commandList, const std::string& shaderTargetName);
 
+	//call once per present: picks the one frame in 31 whose passes and target draws are timed.
+	void AdvanceFrame();
+	bool IsTimingFrame();
 	bool HasRecordedCommandListWork();
 	void ResetCommandList(ID3D12GraphicsCommandList* commandList);
 	void NotifyCommandListsSubmitted(ID3D12CommandQueue* commandQueue, UINT commandListCount, ID3D12CommandList* const* commandLists);

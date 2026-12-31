@@ -564,6 +564,11 @@ namespace HookD3D12
 		return !gRuntimeReady.load(std::memory_order_acquire) || RenderPassRuntime::IsDescriptorRegistryTrackingRequired();
 	}
 
+	bool ShouldTrackRenderPassBufferMetadata()
+	{
+		return Globals::gDebugViewsEnabled.load(std::memory_order_relaxed);
+	}
+
 	ScopedPipelineActivity::ScopedPipelineActivity(bool trackActivity)
 		: shouldTrackActivity(trackActivity)
 	{
@@ -659,6 +664,9 @@ namespace HookD3D12
 
 	void ClearShaderMarkers()
 	{
+		//capture threads append to both lists while the menu is open.
+		std::lock_guard<std::mutex> lock(gPipelineMutex);
+
 		bool changed = false;
 		gHiddenMeshPipelineState.store(nullptr, std::memory_order_release);
 

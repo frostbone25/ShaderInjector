@@ -30,7 +30,12 @@ namespace RenderPassMipChain
 		UINT descriptorRegionCount = 1;
 		UINT descriptorRegionSize = 0;
 		UINT nextDescriptorRegion = 0;
-		//VRAM of the texture, for the video-memory gauges.
+		//VRAM of the texture, for the video-memory gauges. zero when the texture belongs to the texture pool.
 		UINT64 allocationBytes = 0;
+		//the chain lives inside its source texture: level 0 is the source itself and is never written here.
+		bool sharesSourceTexture = false;
+		//state every level is in between generations.
+		D3D12_RESOURCE_STATES restingState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+		ULONGLONG lastUsedTick = 0;
 	};
 } //namespace RenderPassMipChain

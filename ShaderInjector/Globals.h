@@ -65,8 +65,11 @@ namespace Globals
 	//in original game PSOs. The per-stage values below remain manual fallbacks.
 	extern bool gAutoDetectShaderModels;
 
-	//Shader compile worker threads. 0 sizes the pool from the CPU and free memory
-	//(ModifiedShader::GetCompileWorkerCount); a positive value overrides it.
+	//Off: two shader compile workers, so the game keeps its CPU cores. On: the pool is sized from the
+	//CPU and free memory (ModifiedShader::GetCompileWorkerCount) and big batches finish sooner.
+	extern bool gFastShaderCompilation;
+
+	//A positive value sets the number of compile workers and overrides gFastShaderCompilation.
 	extern int gShaderCompileWorkerThreads;
 
 	//Overlay scale. The overlay is drawn inside the game's swapchain at a fixed pixel size, so it

@@ -54,6 +54,98 @@ namespace RenderPassGraph
 		}
 	}
 
+	std::vector<std::string> DisableUnreadPasses(std::vector<RenderPass::RenderPassDisk>& renderPasses)
+	{
+		auto canStop = [](const RenderPass::RenderPassDisk& renderPass)
+		{
+			//replacing a game shader or writing a game texture is a result in itself, so nothing has to read it.
+			return renderPass.runOnlyWhenRead && !RenderPass::IsReplacementPass(renderPass.type) &&
+				   std::none_of(renderPass.outputs.begin(), renderPass.outputs.end(), [](const auto& output)
+					   { return output.origin == ShaderResource::ResourceOrigin::Game; });
+		};
+
+		std::vector<std::string> unreadPassIds;
+		if (std::none_of(renderPasses.begin(), renderPasses.end(), [&](const auto& renderPass)
+				{ return renderPass.enabled && canStop(renderPass); }))
+			return unreadPassIds;
+
+		std::unordered_map<std::string, size_t> passIndices;
+		std::unordered_map<std::string, std::vector<size_t>> producers;
+		for (size_t renderPassIndex = 0; renderPassIndex < renderPasses.size(); ++renderPassIndex)
+		{
+			const RenderPass::RenderPassDisk& renderPass = renderPasses[renderPassIndex];
+			passIndices.emplace(renderPass.id, renderPassIndex);
+			for (const RenderPass::RuntimeResourceDefinitionDisk& definition : renderPass.runtimeResources)
+				producers[definition.id].push_back(renderPassIndex);
+			if (RenderPass::FindMipChainRuntimeSource(renderPass))
+				producers[RenderPass::MipChainOutputResourceId(renderPass)].push_back(renderPassIndex);
+		}
+
+		std::vector<bool> needed(renderPasses.size(), false);
+		std::vector<size_t> pending;
+		auto require = [&](size_t renderPassIndex)
+		{
+			if (!renderPasses[renderPassIndex].enabled || needed[renderPassIndex])
+				return;
+
+			needed[renderPassIndex] = true;
+			pending.push_back(renderPassIndex);
+		};
+		auto requireProducers = [&](const std::string& resourceId)
+		{
+			const auto producerIt = producers.find(resourceId);
+			if (producerIt == producers.end())
+				return;
+
+			for (size_t producerIndex : producerIt->second)
+				require(producerIndex);
+		};
+
+		for (size_t renderPassIndex = 0; renderPassIndex < renderPasses.size(); ++renderPassIndex)
+		{
+			if (!canStop(renderPasses[renderPassIndex]))
+				require(renderPassIndex);
+		}
+
+		while (!pending.empty())
+		{
+			const RenderPass::RenderPassDisk& renderPass = renderPasses[pending.back()];
+			pending.pop_back();
+
+			for (const RenderPass::LogicalResourceBindingDisk& input : renderPass.inputs)
+			{
+				if (input.origin == ShaderResource::ResourceOrigin::Runtime)
+					requireProducers(input.resourceId);
+			}
+
+			for (const RenderPass::RuntimeResourceDefinitionDisk& definition : renderPass.runtimeResources)
+			{
+				if (!definition.reuseFromResourceId.empty())
+					requireProducers(definition.reuseFromResourceId);
+			}
+
+			//a pass hangs in the frame from its event, so the pass it is anchored to has to stay even when nobody reads it.
+			if (renderPass.event.type == RenderPass::EventType::RenderPass)
+			{
+				const auto parentIt = passIndices.find(renderPass.event.id);
+				if (parentIt != passIndices.end())
+					require(parentIt->second);
+			}
+		}
+
+		for (size_t renderPassIndex = 0; renderPassIndex < renderPasses.size(); ++renderPassIndex)
+		{
+			RenderPass::RenderPassDisk& renderPass = renderPasses[renderPassIndex];
+			if (!renderPass.enabled || needed[renderPassIndex])
+				continue;
+
+			renderPass.enabled = false;
+			unreadPassIds.push_back(renderPass.id);
+		}
+
+		return unreadPassIds;
+	}
+
 	std::vector<size_t> StableTopologicalSort(
 		const std::vector<RenderPass::RenderPassDisk>& renderPasses,
 		const std::vector<CompiledNode>& nodes,

@@ -14,7 +14,8 @@ namespace HookD3D12
 	{
 		const HRESULT result = Original_CreatePlacedResource(device, heap, heapOffset, description, initialState, clearValue, interfaceId, resource);
 
-		if (!IsInsideRenderPassInjection() && ShouldTrackRenderPassResourceMetadata())
+		//only buffers have an address to register.
+		if (!IsInsideRenderPassInjection() && ShouldTrackRenderPassBufferMetadata())
 			RegisterCreatedResource(result, resource);
 
 		return result;

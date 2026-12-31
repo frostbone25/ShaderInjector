@@ -92,7 +92,9 @@ namespace ShaderAutomaticDiscovery
 		std::unordered_set<ShaderIdentityKey, ShaderIdentityKeyHasher> gPendingTargetHashes;
 		std::unordered_set<std::string> gPendingSingleTargetModifiedShaderIDs;
 		std::condition_variable gTargetCreationCondition;
-		std::thread gTargetCreationWorker;
+		//leaked, like gAnalysisWorkers: the game exits without Shutdown, and destroying a joinable thread there calls
+		//std::terminate.
+		std::thread& gTargetCreationWorker = *new std::thread();
 		bool gTargetCreationWorkerRunning = false;
 		bool gTargetCreationStopRequested = false;
 		size_t gActiveTargetCreations = 0;
@@ -111,7 +113,7 @@ namespace ShaderAutomaticDiscovery
 		constexpr uint64_t progressLogCompletedStep = 25;
 		constexpr uint64_t progressLogQueuedStep = 100;
 		std::condition_variable gAnalysisCondition;
-		std::vector<std::thread> gAnalysisWorkers;
+		std::vector<std::thread>& gAnalysisWorkers = *new std::vector<std::thread>();
 		bool gAnalysisWorkerRunning = false;
 		size_t gRunningAnalysisWorkerCount = 0;
 		bool gAnalysisStopRequested = false;
@@ -1300,7 +1302,8 @@ namespace ShaderAutomaticDiscovery
 		{
 			//a discovery worker only reads package and target metadata. clearing the runtime blobs here
 			//keeps them out of the snapshot's retained size, which is paid once per refresh.
-			modifiedShader.compiledBlob.clear();
+			modifiedShader.compiledBlob.Reset();
+			modifiedShader.compiledShaderAnalysis.Reset();
 			modifiedShader.compiledVariants.clear();
 			modifiedShader.variantIndexByShaderHash.clear();
 		}

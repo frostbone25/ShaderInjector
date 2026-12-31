@@ -70,6 +70,8 @@ namespace ShaderInjectorGUI
 	//===================== developer settings =====================
 	void DrawShaderInspector();
 	void DrawShaderCompilerSettings();
+	//button that deletes the compiled shaders the current settings do not use, with its confirmation popup.
+	void DrawShaderBlobCleanup();
 	void DrawPerformanceMetrics();
 	void DrawRenderDoc();
 	void DrawAdapterInfo();

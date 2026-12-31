@@ -87,8 +87,9 @@ namespace HookInput
 
 			ImGuiIO& imguiInputOutput = ImGui::GetIO();
 
-			//when the overlay owns input, keep its clicks and typing away from the game.
-			if (imguiInputOutput.WantCaptureMouse || imguiInputOutput.WantCaptureKeyboard)
+			//when the overlay owns input, keep its clicks and typing away from the game. A repaint request has to reach it:
+			//Windows repeats WM_PAINT until the window answers, so swallowing it freezes the game in its message loop.
+			if (message != WM_PAINT && (imguiInputOutput.WantCaptureMouse || imguiInputOutput.WantCaptureKeyboard))
 				return TRUE;
 		}
 

@@ -94,8 +94,8 @@ People who have aided in the development of this project with testing or other v
 - [Filippo Tarpini](https://github.com/Filoppi) *[(Twitter / X)](https://x.com/FilippoTarpini)*
 - [TheGreatHmmmmm](https://github.com/TheGreatHMMMM) *([ko-fi](https://ko-fi.com/thegreathmmmmm))*
 - [JoHien](https://ko-fi.com/johien)
-
 - [RenoDX](https://github.com/clshortfuse/renodx)
 - [Lilium](https://github.com/EndlesslyFlowering/ReShade_HDR_shaders) *(HDR RCAS sharpening)*
 - [AMD FidelityFX](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) *(RCAS)*
 - [Luma](https://github.com/Filoppi/Luma-Framework)
+- [Catalyst](https://x.com/naadrius)

@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "JsonHelper.h"
+#include "SharedValue.h"
 #include "ModifiedShader/ModifiedShaderTargetDisk.h"
 #include "ShaderTarget/ShaderTarget.h"
 
@@ -16,8 +17,9 @@ namespace ModifiedShader
 	{
 		std::vector<ShaderDefine> defines;
 		std::string compiledBlobPath;
-		std::vector<uint8_t> compiledBlob;
-		ShaderAnalysis::ShaderAnalysisDisk compiledShaderAnalysis;
+		//shared: every runtime publish copies all passes, and one analysis lists hundreds of constant-buffer variables.
+		SharedValue<std::vector<uint8_t>> compiledBlob;
+		SharedValue<ShaderAnalysis::ShaderAnalysisDisk> compiledShaderAnalysis;
 		bool compiledShaderInterfaceCompatible = false;
 		std::string compiledConfigurationFingerprint;
 		std::string pendingConfigurationFingerprint;
@@ -45,8 +47,8 @@ namespace ModifiedShader
 		std::string jsonPath;
 		std::string sourcePath;
 		std::string compiledBlobPath;
-		std::vector<uint8_t> compiledBlob;
-		ShaderAnalysis::ShaderAnalysisDisk compiledShaderAnalysis;
+		SharedValue<std::vector<uint8_t>> compiledBlob;
+		SharedValue<ShaderAnalysis::ShaderAnalysisDisk> compiledShaderAnalysis;
 		bool compiledShaderInterfaceCompatible = true;
 
 		//compiledBlob/compiledShaderAnalysis above mirror the first ready variant for package-level "is compiled" checks.

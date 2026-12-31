@@ -199,6 +199,7 @@ namespace DebugBridge
 				{"shaderPatchesEnabled", Globals::gShaderPatchesEnabled.load(std::memory_order_acquire)},
 				{"performanceTelemetry", Globals::gPerformanceTelemetryEnabled},
 				{"verboseLog", Globals::gVerboseLog},
+				{"fastShaderCompilation", Globals::gFastShaderCompilation},
 				{"menuOpen", Globals::gShowShaderInjectorGUI},
 				{"frames", FrameStatisticsJson()},
 			};
@@ -251,12 +252,17 @@ namespace DebugBridge
 				Globals::gPerformanceTelemetryEnabled = value;
 			else if (name == "verboseLog")
 				Globals::gVerboseLog = value;
+			else if (name == "fastShaderCompilation")
+			{
+				Globals::gFastShaderCompilation = value;
+				DatabaseModifiedShaders::RefreshCompileWorkerCount();
+			}
 			else if (name == "menuOpen")
 				Globals::gShowShaderInjectorGUI = value;
 			else if (name == "debugBoundaryDrain")
 				Globals::gDebugBoundaryDrain.store(value, std::memory_order_relaxed);
 			else
-				throw std::runtime_error("unknown option '" + name + "' (injectorEnabled, shaderPatchesEnabled, performanceTelemetry, verboseLog, menuOpen, debugBoundaryDrain)");
+				throw std::runtime_error("unknown option '" + name + "' (injectorEnabled, shaderPatchesEnabled, performanceTelemetry, verboseLog, fastShaderCompilation, menuOpen, debugBoundaryDrain)");
 
 			ShaderInjectorIO::WriteToLogFileStatus("DebugBridge->SetOption: " + name + "=" + (value ? "true" : "false"));
 			return Json{{"name", name}, {"value", value}};

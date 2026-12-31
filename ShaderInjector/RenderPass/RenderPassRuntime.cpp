@@ -84,8 +84,8 @@ namespace RenderPassRuntime
 	std::atomic<bool> gDebugCaptureTrackingRequired = false;
 	std::atomic<uint32_t> gDebugCaptureGraphicsBoundaryMask = 0;
 	//GPU telemetry: a Before boundary on shader targets with no render-pass graph so the profiler can time their
-	//draws ("TargetDraw:<target>"). Present-thread AdvanceFrame mirrors gPerformanceTelemetryEnabled into it; zero
-	//while telemetry is off, so those draws keep skipping the boundary entirely.
+	//draws ("TargetDraw:<target>"). Present-thread AdvanceFrame publishes it for the profiler's timing frames only; it
+	//is zero in every other frame and while telemetry is off, so those draws keep skipping the boundary entirely.
 	std::atomic<uint32_t> gStandaloneTargetTimingBoundaryMask = 0;
 	const std::vector<RenderPass::ResourceBindingDiagnostic> gNoTrackedOutputBindings;
 
@@ -1536,6 +1536,10 @@ namespace RenderPassRuntime
 		return &planIt->second;
 	}
 
+	//graph warnings of the last published configuration.
+	std::mutex gLoggedGraphDiagnosticsMutex;
+	std::unordered_set<std::string> gLoggedGraphDiagnostics;
+
 	//build a fresh immutable configuration, then publish its pointer after every lookup is ready.
 	void PublishRenderPassConfigurations(std::vector<RenderPass::RenderPassDisk> renderPassConfigurations)
 	{
@@ -1545,16 +1549,24 @@ namespace RenderPassRuntime
 		snapshot->renderPasses = std::move(renderPassConfigurations);
 		const std::vector<RenderPass::RenderPassDisk>& renderPasses = snapshot->renderPasses;
 
-		RenderPassTexturePool::PublishConfigurations(renderPasses);
 		snapshot->runtimeCounters.reserve(renderPasses.size());
 		for (size_t renderPassIndex = 0; renderPassIndex < renderPasses.size(); ++renderPassIndex)
 			snapshot->runtimeCounters.push_back(std::make_unique<RuntimeCounters>());
 		BuildResolvedEventBindings(*snapshot);
+		//after the bindings are resolved: textures that hold a mip chain need the chain's resolved level limit.
+		RenderPassTexturePool::PublishConfigurations(renderPasses);
 		BuildModifiedShaderExecutionPlans(*snapshot);
-		for (const std::string& diagnostic : snapshot->compiledGraph.diagnostics)
 		{
-			ShaderInjectorIO::WriteToLogFileWarning(
-				"RenderPassRuntime->PublishRenderPassConfigurations: graph: " + diagnostic);
+			//every finished background compile publishes again; the graph rarely changes, so only new problems are logged.
+			std::lock_guard<std::mutex> lock(gLoggedGraphDiagnosticsMutex);
+			std::unordered_set<std::string> currentDiagnostics(snapshot->compiledGraph.diagnostics.begin(), snapshot->compiledGraph.diagnostics.end());
+			for (const std::string& diagnostic : snapshot->compiledGraph.diagnostics)
+			{
+				if (gLoggedGraphDiagnostics.find(diagnostic) == gLoggedGraphDiagnostics.end())
+					ShaderInjectorIO::WriteToLogFileWarning("RenderPassRuntime->PublishRenderPassConfigurations: graph: " + diagnostic);
+			}
+			//a problem that was fixed and comes back is new again.
+			gLoggedGraphDiagnostics = std::move(currentDiagnostics);
 		}
 		bool hasEnabledRenderPass = false;
 		bool hasEnabledMipChainPass = false;
@@ -1570,15 +1582,18 @@ namespace RenderPassRuntime
 			activeIds.insert(renderPass.id);
 			const bool graphNodeValid = renderPassIndex < snapshot->compiledGraph.nodes.size() &&
 										snapshot->compiledGraph.nodes[renderPassIndex].valid;
+			const bool hasGameInput = std::any_of(
+				renderPass.inputs.begin(),
+				renderPass.inputs.end(),
+				[](const RenderPass::LogicalResourceBindingDisk& input)
+				{
+					return input.origin == ShaderResource::ResourceOrigin::Game;
+				});
+			//counts passes that are off too. The game creates many views once, while loading, so they have to be recorded
+			//then: a pass switched on later (SSGI in a preset that starts without passes) could not find its textures.
+			hasGameTextureInput = hasGameTextureInput || hasGameInput;
 			if (graphNodeValid)
 			{
-				const bool hasGameInput = std::any_of(
-					renderPass.inputs.begin(),
-					renderPass.inputs.end(),
-					[](const RenderPass::LogicalResourceBindingDisk& input)
-					{
-						return input.origin == ShaderResource::ResourceOrigin::Game;
-					});
 				const bool hasRuntimeShaderInput = std::any_of(
 					renderPass.inputs.begin(),
 					renderPass.inputs.end(),
@@ -1611,7 +1626,6 @@ namespace RenderPassRuntime
 				hasInheritedGameBinding = hasInheritedGameBinding ||
 										  renderPass.inheritedGameBindings.shaderResources ||
 										  renderPass.inheritedGameBindings.constantBuffers;
-				hasGameTextureInput = hasGameTextureInput || hasGameInput;
 				hasCustomFullscreenPass = hasCustomFullscreenPass ||
 										  ((renderPass.type == RenderPass::RenderPassType::Custom ||
 											renderPass.type == RenderPass::RenderPassType::DownsampleUpsample) &&
@@ -1754,6 +1768,15 @@ namespace RenderPassRuntime
 	{
 		return (gTrackingModeFlags.load(std::memory_order_relaxed) &
 				DescriptorRegistryTrackingEnabled) != 0;
+	}
+
+	//whether anything published can read the game's descriptor tables: a pass that can run, the binding inspector or a
+	//debug capture. Texture shader patches are not on the list, they add a table to the game's own heap.
+	bool AreGameDescriptorsRead()
+	{
+		return gHasEnabledRenderPasses.load(std::memory_order_acquire) ||
+			   gResourceTrackingRequired.load(std::memory_order_relaxed) ||
+			   gDebugCaptureTrackingRequired.load(std::memory_order_relaxed);
 	}
 
 	bool IsGraphicsStateTrackingRequired()
@@ -2792,8 +2815,9 @@ namespace RenderPassRuntime
 		if (!IsTrackingRequired())
 			return;
 		PerformanceMetrics::Increment(PerformanceMetrics::Counter::ExecutionBoundaryRecorded);
+		//thousands of calls a frame, so most only count; the report scales the total up from the sampled ones.
 		PerformanceMetrics::ScopedTimer boundaryTimer(
-			PerformanceMetrics::Timing::RecordExecutionBoundary);
+			PerformanceMetrics::Timing::RecordExecutionBoundary, 16);
 
 		CommandListRenderState& state = GetCommandListState(commandList);
 		if (!state.pipelineState)
@@ -3982,8 +4006,8 @@ namespace RenderPassRuntime
 		{
 			for (ModifiedShader::ModifiedShaderCompiledVariant& variant : variants)
 			{
-				ReleaseVectorStorage(variant.compiledBlob);
-				variant.compiledShaderAnalysis = {};
+				variant.compiledBlob.Reset();
+				variant.compiledShaderAnalysis.Reset();
 			}
 		}
 
@@ -4041,8 +4065,8 @@ namespace RenderPassRuntime
 			}
 		}
 
-		//publish (or withdraw) the standalone shader-target timing boundary when telemetry is toggled.
-		const uint32_t standaloneTimingMask = Globals::gPerformanceTelemetryEnabled ? BoundaryBit(ExecutionBoundary::Before) : 0u;
+		//publish the standalone shader-target timing boundary for a timing frame and withdraw it after.
+		const uint32_t standaloneTimingMask = RenderPassGPUProfiler::IsTimingFrame() ? BoundaryBit(ExecutionBoundary::Before) : 0u;
 		if (gStandaloneTargetTimingBoundaryMask.load(std::memory_order_relaxed) != standaloneTimingMask)
 		{
 			gStandaloneTargetTimingBoundaryMask.store(standaloneTimingMask, std::memory_order_release);
@@ -4092,6 +4116,8 @@ namespace RenderPassRuntime
 			return;
 		}
 
+		std::vector<std::string> activePassLines;
+
 		for (size_t renderPassIndex = 0;
 			 renderPassIndex < configuration->renderPasses.size() &&
 			 renderPassIndex < configuration->runtimeCounters.size();
@@ -4132,7 +4158,7 @@ namespace RenderPassRuntime
 			if (!triggerDelta && !executionDelta && !failureDelta && !blockedInputDelta)
 				continue;
 
-			ShaderInjectorIO::WriteToLogFile(StringHelper::Format(
+			activePassLines.push_back(StringHelper::Format(
 				"RenderPassRuntime->Performance: pass=%s type=%s enabled=%u triggers=%llu successes=%llu failures=%llu blockedInputs=%llu",
 				renderPass.name.c_str(),
 				RenderPass::TypeName(renderPass.type),
@@ -4142,6 +4168,8 @@ namespace RenderPassRuntime
 				static_cast<unsigned long long>(failureDelta),
 				static_cast<unsigned long long>(blockedInputDelta)));
 		}
+
+		ShaderInjectorIO::WriteLinesToLogFile(activePassLines);
 		std::lock_guard<std::mutex> lock(gPerformanceSnapshotMutex);
 		gPerformanceSnapshot = std::move(snapshot);
 	}

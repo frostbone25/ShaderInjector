@@ -26,6 +26,8 @@ namespace DatabaseShaderConfigurations
 	const ShaderConfiguration::DocumentDisk& GetDocument();
 	ShaderConfiguration::DocumentDisk& GetEditableDocument();
 	ShaderConfiguration::DocumentDisk GetAppliedDocument();
+	//only the properties bound to render passes: a runtime publish needs no copy of the hundreds of shader defines.
+	ShaderConfiguration::DocumentDisk GetAppliedRenderPassDocument();
 	const std::vector<ShaderConfiguration::PresetDisk>& GetPresets();
 	std::string GetActivePresetID();
 	bool SelectPreset(const std::string& presetID, std::string& outError);

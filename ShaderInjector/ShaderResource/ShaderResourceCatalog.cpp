@@ -129,4 +129,10 @@ namespace ShaderResourceCatalog
 
 		return snapshot;
 	}
+
+	size_t GetResourceCount()
+	{
+		std::lock_guard<std::mutex> lock(gCatalogMutex);
+		return gCatalog.size();
+	}
 } //namespace ShaderResourceCatalog

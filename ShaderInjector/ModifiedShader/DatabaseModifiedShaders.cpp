@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "Globals.h"
+#include "IO/ShaderBlobCleanup.h"
 #include "IO/ShaderInjectorIO.h"
 #include "ShaderDiscovery/ShaderDiscovery.h"
 #include "ShaderDiscovery/ShaderAutomaticDiscovery.h"
@@ -118,6 +119,17 @@ namespace DatabaseModifiedShaders
 	{
 		EnsureModifiedShadersLoaded();
 		return gModifiedShaders;
+	}
+
+	void CollectActiveShaderBlobs(ShaderBlobCleanup::ActiveBlobs& activeBlobs)
+	{
+		for (const ModifiedShader::ModifiedShaderPackageDisk& modifiedShader : GetModifiedShaders())
+		{
+			activeBlobs.Add(modifiedShader.packageDirectory, modifiedShader.compiledBlobPath);
+
+			for (const ModifiedShader::ModifiedShaderCompiledVariant& variant : modifiedShader.compiledVariants)
+				activeBlobs.Add(modifiedShader.packageDirectory, variant.compiledBlobPath);
+		}
 	}
 
 	const ModifiedShader::ModifiedShaderPackageDisk* FindModifiedShaderById(const std::string& modifiedShaderId)

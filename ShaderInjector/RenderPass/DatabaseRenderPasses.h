@@ -12,6 +12,11 @@ namespace ShaderConfiguration
 	class ConfigurationProgressTask;
 }
 
+namespace ShaderBlobCleanup
+{
+	class ActiveBlobs;
+}
+
 namespace DatabaseRenderPasses
 {
 	extern std::vector<RenderPass::RenderPassDisk> gRenderPasses;
@@ -30,10 +35,14 @@ namespace DatabaseRenderPasses
 	//or the configuration (which can itself drive a pass's enabled flag). Present thread only; never saved.
 	void SetRuntimeRenderPassDisabled(const std::string& renderPassId, bool disabled);
 	bool IsRuntimeRenderPassDisabled(const std::string& renderPassId);
+	//true while an enabled runOnlyWhenRead pass is stopped because no enabled pass needs it.
+	bool IsRenderPassUnread(const std::string& renderPassId);
 	void RequestRuntimeShaderPublication(bool urgent, std::shared_ptr<ShaderConfiguration::ConfigurationProgressTask> progressTask = {});
 	void FlushPendingRuntimeShaderPublication();
 	void EnsureRenderPassesLoaded();
 	const std::vector<RenderPass::RenderPassDisk>& GetRenderPasses();
+	//adds the compiled files every pass uses with the applied settings, enabled or not. Present thread only.
+	void CollectActiveShaderBlobs(ShaderBlobCleanup::ActiveBlobs& activeBlobs);
 	RenderPass::RenderPassDisk* FindRenderPassById(const std::string& renderPassId);
 	const RenderPass::RenderPassDisk* FindRenderPassByIdReadOnly(const std::string& renderPassId);
 	std::string ResolveModifiedShaderId(const RenderPass::RenderPassDisk& renderPass);

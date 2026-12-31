@@ -60,12 +60,11 @@ namespace RenderPass
 		return ShaderResource::IsValidDownscaleFactor(outFactor);
 	}
 
-	bool ApplyConfigurationProperties(
+	bool ApplyConfigurationPropertiesInPlace(
 		const ShaderConfiguration::DocumentDisk& document,
-		std::vector<RenderPassDisk>& effectivePasses,
+		std::vector<RenderPassDisk>& candidatePasses,
 		std::string& error)
 	{
-		std::vector<RenderPassDisk> candidatePasses = effectivePasses;
 		std::set<std::pair<std::string, int>> bindings;
 
 		for (const ShaderConfiguration::PropertyDisk& property : document.properties)
@@ -204,8 +203,20 @@ namespace RenderPass
 			}
 		}
 
-		effectivePasses = std::move(candidatePasses);
 		error.clear();
+		return true;
+	}
+
+	bool ApplyConfigurationProperties(
+		const ShaderConfiguration::DocumentDisk& document,
+		std::vector<RenderPassDisk>& effectivePasses,
+		std::string& error)
+	{
+		std::vector<RenderPassDisk> candidatePasses = effectivePasses;
+		if (!ApplyConfigurationPropertiesInPlace(document, candidatePasses, error))
+			return false;
+
+		effectivePasses = std::move(candidatePasses);
 		return true;
 	}
 
@@ -215,6 +226,6 @@ namespace RenderPass
 		std::string& error)
 	{
 		std::vector<RenderPassDisk> candidatePasses = passes;
-		return ApplyConfigurationProperties(document, candidatePasses, error);
+		return ApplyConfigurationPropertiesInPlace(document, candidatePasses, error);
 	}
 } //namespace RenderPass

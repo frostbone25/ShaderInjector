@@ -16,4 +16,7 @@
 namespace RenderPassGraph
 {
 	Compilation Compile(const std::vector<RenderPass::RenderPassDisk>& renderPasses);
+
+	//disable the runOnlyWhenRead passes that no enabled pass needs, directly or through another pass; returns their ids.
+	std::vector<std::string> DisableUnreadPasses(std::vector<RenderPass::RenderPassDisk>& renderPasses);
 } //namespace RenderPassGraph

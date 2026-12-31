@@ -25,6 +25,7 @@ namespace RenderPassRuntime
 	bool IsGameTextureDescriptorTrackingRequired();
 	bool IsDescriptorTableTrackingRequired();
 	bool IsDescriptorRegistryTrackingRequired();
+	bool AreGameDescriptorsRead();
 	bool IsGraphicsStateTrackingRequired();
 	bool IsPipelineExecutionTrackingRequired(bool computePipeline);
 	bool HasPendingCommandListSubmissionWork();

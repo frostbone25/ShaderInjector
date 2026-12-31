@@ -217,12 +217,14 @@ int main(int argumentCount, char** arguments)
 	gRenderThread = std::this_thread::get_id();
 	bool singleTargetPackage = false;
 	bool persistentFailure = false;
+	bool exitWithoutShutdown = false;
 	uint64_t targetCount = 128;
 
 	if (argumentCount > 1)
 	{
 		singleTargetPackage = std::string(arguments[1]) == "--single-target";
 		persistentFailure = std::string(arguments[1]) == "--persistent-failure";
+		exitWithoutShutdown = std::string(arguments[1]) == "--exit-without-shutdown";
 	}
 
 	if (persistentFailure)
@@ -289,6 +291,20 @@ int main(int argumentCount, char** arguments)
 
 		std::cout << "shader discovery single-target checks passed\n";
 		return 0;
+	}
+
+	//the game exits without calling Shutdown. Idle creation and analysis workers must not turn that into a crash, so the
+	//check is this process's exit code: destroying a joinable thread makes it 0xC0000409.
+	if (exitWithoutShutdown)
+	{
+		SetPreparationBlocked(false);
+		PumpUntilPublished(targetCount);
+		Globals::gShaderDiscoveryMode = Globals::ShaderDiscoveryMode::ShaderAnalysis;
+		ShaderAutomaticDiscovery::ProcessCapturedGraphicsPipeline(AddGraphicsPipeline(131));
+		PumpUntilPublished(targetCount + 1);
+		Expect(gFailedAnalysisCount == 1, "the analysis workers ran before the exit");
+		std::cout << "shader discovery left running at exit\n";
+		return gFailureCount > 0 ? 1 : 0;
 	}
 
 	//a blocked disk writer must never make ProcessQueuedWork wait for it.

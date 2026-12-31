@@ -9,6 +9,7 @@
 #include "ModifiedShader/DatabaseModifiedShaders.h"
 #include "RenderPass/DatabaseRenderPasses.h"
 #include "RenderPass/RenderPassConfigurationProperties.h"
+#include "RenderPass/RenderPassGraph.h"
 #include "RenderPass/RenderPassRuntime.h"
 #include "RenderPass/RenderPassShaderCompileQueue.h"
 #include "RenderPass/RenderPassTexturePool.h"
@@ -22,7 +23,10 @@ namespace
 	DatabaseRenderPasses::RenderPassCompileProgress gRenderPassProgress;
 	int gPublicationCount = 0;
 	int gFailureCount = 0;
+	int gStatusLogCount = 0;
+	std::vector<RenderPass::RenderPassDisk> gPublishedPasses;
 	bool gConfigurationApplySucceeds = true;
+	std::chrono::milliseconds gPublicationDuration{0};
 
 	void Expect(bool condition, const std::string& label)
 	{
@@ -40,6 +44,9 @@ namespace
 		gRenderPassProgress = {};
 		gPublicationCount = 0;
 		gConfigurationApplySucceeds = true;
+		gPublicationDuration = std::chrono::milliseconds(0);
+		//let the pause after the previous test's publish run out.
+		std::this_thread::sleep_for(std::chrono::milliseconds(110));
 	}
 
 	std::shared_ptr<ShaderConfiguration::ConfigurationProgress> MakeProgress(
@@ -108,6 +115,45 @@ namespace
 		Expect(progress->GetSnapshot().priorityCompleted == 1, "urgent publication releases its retained task");
 	}
 
+	void TestSlowPublicationsDoNotFollowEachOther()
+	{
+		Reset();
+		//the freeze behind this rule: every finished shader published for over a second, and the next one was ready by then.
+		gPublicationDuration = std::chrono::milliseconds(20);
+		gRenderPassProgress.queued = 1;
+		DatabaseRenderPasses::RequestRuntimeShaderPublication(true);
+		DatabaseRenderPasses::FlushPendingRuntimeShaderPublication();
+		Expect(gPublicationCount == 1, "the first urgent shader of a batch publishes at once");
+
+		auto progress = std::make_shared<ShaderConfiguration::ConfigurationProgress>();
+		progress->BeginCompiling();
+		auto heldTask = progress->BeginTask(true);
+		progress->FinishDispatch();
+		DatabaseRenderPasses::RequestRuntimeShaderPublication(true, heldTask);
+		heldTask.reset();
+
+		for (int frame = 0; frame < 10; ++frame)
+		{
+			DatabaseRenderPasses::RequestRuntimeShaderPublication(true);
+			DatabaseRenderPasses::FlushPendingRuntimeShaderPublication();
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		}
+
+		Expect(gPublicationCount == 1, "urgent shaders that finish right after a slow publish wait for the next one");
+		Expect(progress->GetSnapshot().priorityCompleted == 0, "a waiting urgent publication keeps its task pending");
+
+		//the pause is 20 times the publish, so at least 400 ms here.
+		std::this_thread::sleep_for(std::chrono::milliseconds(500));
+		DatabaseRenderPasses::FlushPendingRuntimeShaderPublication();
+		Expect(gPublicationCount == 2, "the waiting shaders share one publish after the pause");
+		Expect(progress->GetSnapshot().priorityCompleted == 1, "the shared publish releases the waiting task");
+
+		gRenderPassProgress = {};
+		DatabaseRenderPasses::RequestRuntimeShaderPublication(true);
+		DatabaseRenderPasses::FlushPendingRuntimeShaderPublication();
+		Expect(gPublicationCount == 3, "the last shader of a batch publishes without waiting");
+	}
+
 	void TestFailedRuntimePublicationFailsHeldTask()
 	{
 		Reset();
@@ -123,6 +169,33 @@ namespace
 		const auto snapshot = progress->GetSnapshot();
 		Expect(gPublicationCount == 0, "failed configuration validation does not publish a runtime snapshot");
 		Expect(snapshot.priorityCompleted == 1 && snapshot.priorityFailed == 1, "failed runtime publication fails the held priority task");
+	}
+
+	void TestUnreadPassesStopAndResume()
+	{
+		Reset();
+		RenderPass::RenderPassDisk shared;
+		shared.id = "Shared";
+		shared.name = shared.id;
+		shared.runOnlyWhenRead = true;
+		RenderPass::RenderPassDisk consumer;
+		consumer.id = "Consumer";
+		DatabaseRenderPasses::gRenderPasses = {shared, consumer};
+
+		DatabaseRenderPasses::PublishRuntimeConfiguration();
+		Expect(gPublishedPasses[0].enabled && !DatabaseRenderPasses::IsRenderPassUnread("Shared"), "a shared pass runs while its reader is enabled");
+
+		gStatusLogCount = 0;
+		DatabaseRenderPasses::SetRuntimeRenderPassDisabled("Consumer", true);
+		DatabaseRenderPasses::PublishRuntimeConfiguration();
+		DatabaseRenderPasses::PublishRuntimeConfiguration();
+		Expect(!gPublishedPasses[0].enabled && DatabaseRenderPasses::IsRenderPassUnread("Shared"), "a runtime-disabled reader stops the shared pass");
+		Expect(DatabaseRenderPasses::gRenderPasses[0].enabled, "stopping a shared pass does not change the saved pass");
+		Expect(gStatusLogCount == 1, "repeated publication logs the stopped passes once");
+
+		DatabaseRenderPasses::SetRuntimeRenderPassDisabled("Consumer", false);
+		DatabaseRenderPasses::PublishRuntimeConfiguration();
+		Expect(gPublishedPasses[0].enabled && !DatabaseRenderPasses::IsRenderPassUnread("Shared"), "the shared pass resumes with its reader");
 	}
 }
 
@@ -146,7 +219,7 @@ namespace DatabaseRenderPasses
 
 namespace DatabaseShaderConfigurations
 {
-	ShaderConfiguration::DocumentDisk GetAppliedDocument()
+	ShaderConfiguration::DocumentDisk GetAppliedRenderPassDocument()
 	{
 		return {};
 	}
@@ -154,7 +227,7 @@ namespace DatabaseShaderConfigurations
 
 namespace RenderPass
 {
-	bool ApplyConfigurationProperties(const ShaderConfiguration::DocumentDisk&, std::vector<RenderPassDisk>&, std::string&)
+	bool ApplyConfigurationPropertiesInPlace(const ShaderConfiguration::DocumentDisk&, std::vector<RenderPassDisk>&, std::string&)
 	{
 		return gConfigurationApplySucceeds;
 	}
@@ -162,9 +235,36 @@ namespace RenderPass
 
 namespace RenderPassRuntime
 {
-	void PublishRenderPassConfigurations(std::vector<RenderPass::RenderPassDisk>)
+	void PublishRenderPassConfigurations(std::vector<RenderPass::RenderPassDisk> renderPasses)
 	{
 		++gPublicationCount;
+		gPublishedPasses = std::move(renderPasses);
+		std::this_thread::sleep_for(gPublicationDuration);
+	}
+}
+
+namespace RenderPassGraph
+{
+	//the real rule is covered by RenderPassGraphTests; here every other enabled pass counts as a reader.
+	std::vector<std::string> DisableUnreadPasses(std::vector<RenderPass::RenderPassDisk>& renderPasses)
+	{
+		std::vector<std::string> unreadPassIds;
+		for (const RenderPass::RenderPassDisk& renderPass : renderPasses)
+		{
+			if (renderPass.enabled && !renderPass.runOnlyWhenRead)
+				return unreadPassIds;
+		}
+
+		for (RenderPass::RenderPassDisk& renderPass : renderPasses)
+		{
+			if (!renderPass.enabled)
+				continue;
+
+			renderPass.enabled = false;
+			unreadPassIds.push_back(renderPass.id);
+		}
+
+		return unreadPassIds;
 	}
 }
 
@@ -175,7 +275,9 @@ namespace RenderPassTexturePool
 
 namespace ShaderInjectorIO
 {
+	void WriteToLogFile(const std::string&) {}
 	void WriteToLogFileError(const std::string&) {}
+	void WriteToLogFileStatus(const std::string&) { ++gStatusLogCount; }
 }
 
 int main()
@@ -183,7 +285,9 @@ int main()
 	TestInactiveRequestsCoalesceAndHoldTasksUntilFlush();
 	TestInactivePublicationWaitsBrieflyWhileWorkContinues();
 	TestUrgentPublicationBypassesDelay();
+	TestSlowPublicationsDoNotFollowEachOther();
 	TestFailedRuntimePublicationFailsHeldTask();
+	TestUnreadPassesStopAndResume();
 
 	if (gFailureCount != 0)
 		return 1;

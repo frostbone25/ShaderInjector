@@ -16,6 +16,15 @@ namespace PropertyWidgets
 	//a selectable label keeps the same wrapped row and leaves the value widget in its usual column.
 	bool PrepareSelectableRow(const char* label, const char* helpText, bool selected);
 
+	//long lists wrap each property row in this pair. Begin returns false when the row is scrolled out of view: its
+	//remembered height is already reserved, and the caller skips the widgets and End. Rows are always drawn when they
+	//hold the active or keyboard-focused item, or while a popup or keyboard move needs every item in the list.
+	bool BeginClippedRow(const char* rowID);
+	void EndClippedRow();
+
+	//the tests turn this off to compare a clipped list with a fully drawn one.
+	inline bool clipHiddenRows = true;
+
 	//read-only inputs still allow selection, horizontal scrolling, and keyboard copying.
 	void ReadOnlyText(const char* label, const char* controlID, const std::string& value);
 

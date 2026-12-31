@@ -24,6 +24,80 @@ namespace PerformanceMetrics
 	std::mutex gSnapshotMutex;
 	PerformanceSnapshot gSnapshot;
 
+	//the hooks below make about 100,000 telemetry calls a frame, which cost 0.3 ms of frame time when every one was
+	//recorded. They are recorded for one frame in this many and the report scales them up. The interval is odd so
+	//frame generation, which presents twice per rendered frame, cannot line up with it.
+	constexpr uint64_t hotCallFrameInterval = 7;
+	std::atomic<bool> gRecordHotCalls = true;
+	std::atomic<uint64_t> gReportFrames = 0;
+	std::atomic<uint64_t> gReportHotCallFrames = 0;
+
+	//counters that fire for every draw, pipeline bind or descriptor copy. Everything else is counted exactly.
+	constexpr bool IsHotCounter(Counter counter)
+	{
+		switch (counter)
+		{
+			case Counter::DrawInstanced:
+			case Counter::DrawIndexedInstanced:
+			case Counter::Dispatch:
+			case Counter::ExecuteIndirect:
+			case Counter::ExecutionBoundaryCandidate:
+			case Counter::ExecutionBoundaryRecorded:
+			case Counter::DescriptorCopy:
+			case Counter::DescriptorCopySimple:
+			case Counter::DescriptorCopyRegistryHit:
+			case Counter::DescriptorCopySkippedWhilePaused:
+			case Counter::BufferViewNotRecorded:
+			case Counter::DescriptorMetadataChanged:
+			case Counter::DescriptorMetadataUnchanged:
+			case Counter::DescriptorMirrorDescriptorsWritten:
+			case Counter::DescriptorCopyBatched:
+			case Counter::DescriptorCopyBatchedDescriptors:
+			case Counter::DescriptorCopyContiguousRangesBatched:
+			case Counter::ReplacementBindingRecorded:
+			case Counter::ReplacementBindingDeduplicated:
+				return true;
+			default:
+				return false;
+		}
+	}
+
+	//the timers of the same hooks.
+	constexpr bool IsHotTiming(Timing timing)
+	{
+		switch (timing)
+		{
+			case Timing::DescriptorCopyPropagation:
+			case Timing::DescriptorCopySimplePropagation:
+			case Timing::DescriptorRegistryTrackedPropagation:
+			case Timing::RegisterShaderResourceView:
+			case Timing::UpdateDescriptorMirrors:
+			case Timing::SetPipelineStateHook:
+			case Timing::ExecutionHookLookup:
+			case Timing::TrackPipelineState:
+			case Timing::TrackDescriptorHeaps:
+			case Timing::TrackRootDescriptorTable:
+			case Timing::TrackGraphicsState:
+			case Timing::RecordExecutionBoundary:
+				return true;
+			default:
+				return false;
+		}
+	}
+
+	//each present ends one frame of hook calls and decides whether the next one is recorded.
+	void AdvanceHotCallFrame()
+	{
+		static std::atomic<uint64_t> frameCount = 0;
+		gReportFrames.fetch_add(1, std::memory_order_relaxed);
+
+		if (gRecordHotCalls.load(std::memory_order_relaxed))
+			gReportHotCallFrames.fetch_add(1, std::memory_order_relaxed);
+
+		const uint64_t frame = frameCount.fetch_add(1, std::memory_order_relaxed) + 1;
+		gRecordHotCalls.store(frame % hotCallFrameInterval == 0, std::memory_order_relaxed);
+	}
+
 	//the registry outlives worker threads so their telemetry stays available for the final report.
 	std::mutex& ThreadRegistryMutex()
 	{
@@ -83,6 +157,7 @@ namespace PerformanceMetrics
 			"descriptorCopySimple",
 			"descriptorCopyRegistryHit",
 			"descriptorCopySkippedWhilePaused",
+			"bufferViewNotRecorded",
 			"mipPassAttempted",
 			"mipPassSucceeded",
 			"mipPassFailed",
@@ -225,6 +300,21 @@ namespace PerformanceMetrics
 			}
 		}
 
+		//turn the recorded frames of hot calls into totals for the whole window.
+		const uint64_t reportFrames = gReportFrames.exchange(0, std::memory_order_relaxed);
+		const uint64_t reportHotCallFrames = gReportHotCallFrames.exchange(0, std::memory_order_relaxed);
+
+		if (reportHotCallFrames && reportFrames > reportHotCallFrames)
+		{
+			for (size_t counterIndex = 0; counterIndex < counterCount; ++counterIndex)
+				if (IsHotCounter(static_cast<Counter>(counterIndex)))
+					counters[counterIndex] = counters[counterIndex] * reportFrames / reportHotCallFrames;
+
+			for (size_t timingIndex = 0; timingIndex < timingCount; ++timingIndex)
+				if (IsHotTiming(static_cast<Timing>(timingIndex)))
+					timings[timingIndex].invocations = timings[timingIndex].invocations * reportFrames / reportHotCallFrames;
+		}
+
 		const double frequency = static_cast<double>(QueryFrequency());
 		const double elapsedSeconds = static_cast<double>(elapsedTicks) / frequency;
 		const uint64_t presents = counters[static_cast<size_t>(Counter::Present)];
@@ -252,9 +342,13 @@ namespace PerformanceMetrics
 				<< "PerformanceMetrics->Summary: intervalMs=" << elapsedSeconds * 1000.0
 				<< " presents=" << presents
 				<< " observedFPS=" << framesPerSecond
-				<< " metricThreads=" << metricThreadCount;
+				<< " metricThreads=" << metricThreadCount
+				<< " hotCallFrames=" << reportHotCallFrames;
 
-		ShaderInjectorIO::WriteToLogFile(summary.str());
+		//this runs on the present thread, so the whole report goes out as one write instead of one per line.
+		std::vector<std::string> lines;
+		lines.reserve(timingCount + 2);
+		lines.push_back(summary.str());
 
 		std::ostringstream counterLine;
 		counterLine << "PerformanceMetrics->Counters:";
@@ -267,7 +361,7 @@ namespace PerformanceMetrics
 			counterLine << ' ' << CounterName(static_cast<Counter>(counterIndex)) << '=' << counters[counterIndex];
 		}
 
-		ShaderInjectorIO::WriteToLogFile(counterLine.str());
+		lines.push_back(counterLine.str());
 
 		for (size_t timingIndex = 0; timingIndex < timingCount; ++timingIndex)
 		{
@@ -299,8 +393,19 @@ namespace PerformanceMetrics
 					   << " maximumUs=" << maximumMicroseconds
 					   << " oneThreadPercent=" << oneThreadPercent;
 
-			ShaderInjectorIO::WriteToLogFile(timingLine.str());
+			lines.push_back(timingLine.str());
 		}
+
+		ShaderInjectorIO::WriteLinesToLogFile(lines);
+	}
+
+	//the recording halves stay out of line so the checks in front of them inline into the hooks; a skipped call
+	//then costs well under a nanosecond.
+	__declspec(noinline) void RecordIncrement(Counter counter, uint64_t amount)
+	{
+		auto& value = CurrentThreadMetrics().counters[static_cast<size_t>(counter)];
+		//only this thread writes the counter; reporters read its cumulative value.
+		value.store(value.load(std::memory_order_relaxed) + amount, std::memory_order_relaxed);
 	}
 
 	void Increment(Counter counter, uint64_t amount)
@@ -308,9 +413,10 @@ namespace PerformanceMetrics
 		if (!Globals::gPerformanceTelemetryEnabled)
 			return;
 
-		auto& value = CurrentThreadMetrics().counters[static_cast<size_t>(counter)];
-		//only this thread writes the counter; reporters read its cumulative value.
-		value.store(value.load(std::memory_order_relaxed) + amount, std::memory_order_relaxed);
+		if (IsHotCounter(counter) && !gRecordHotCalls.load(std::memory_order_relaxed))
+			return;
+
+		RecordIncrement(counter, amount);
 	}
 
 	PerformanceSnapshot GetSnapshot()
@@ -319,37 +425,44 @@ namespace PerformanceMetrics
 		return gSnapshot;
 	}
 
+	//count this call and return the accumulator when it should also be timed.
+	__declspec(noinline) TimingAccumulator* CountTimedCall(Timing timing, uint32_t sampleEvery, uint64_t& startTicks)
+	{
+		TimingAccumulator& accumulator = CurrentThreadMetrics().timings[static_cast<size_t>(timing)];
+		const uint64_t sequence = accumulator.invocations.load(std::memory_order_relaxed);
+		accumulator.invocations.store(sequence + 1, std::memory_order_relaxed);
+
+		if (sampleEvery > 1 && sequence % sampleEvery != 0)
+			return nullptr;
+
+		startTicks = QueryCounter();
+
+		return &accumulator;
+	}
+
+	__declspec(noinline) void RecordTimedCall(TimingAccumulator& accumulator, uint64_t startTicks)
+	{
+		const uint64_t elapsedTicks = QueryCounter() - startTicks;
+		accumulator.samples.fetch_add(1, std::memory_order_relaxed);
+		accumulator.totalTicks.fetch_add(elapsedTicks, std::memory_order_relaxed);
+		UpdateMaximum(accumulator.maximumTicks, elapsedTicks);
+	}
+
 	ScopedTimer::ScopedTimer(Timing timing, uint32_t sampleEvery)
 	{
 		if (!Globals::gPerformanceTelemetryEnabled)
 			return;
 
-		TimingAccumulator& accumulator = CurrentThreadMetrics().timings[static_cast<size_t>(timing)];
-		timingAccumulator = &accumulator;
-		const uint64_t sequence = accumulator.invocations.load(std::memory_order_relaxed);
-		accumulator.invocations.store(sequence + 1, std::memory_order_relaxed);
+		if (IsHotTiming(timing) && !gRecordHotCalls.load(std::memory_order_relaxed))
+			return;
 
-		if (sampleEvery <= 1)
-			sampled = true;
-		else if ((sampleEvery & (sampleEvery - 1)) == 0)
-			sampled = (sequence & (sampleEvery - 1)) == 0;
-		else
-			sampled = sequence % sampleEvery == 0;
-
-		if (sampled)
-			startTicks = QueryCounter();
+		timingAccumulator = CountTimedCall(timing, sampleEvery, startTicks);
 	}
 
 	ScopedTimer::~ScopedTimer()
 	{
-		if (!sampled || !timingAccumulator)
-			return;
-
-		const uint64_t elapsedTicks = QueryCounter() - startTicks;
-		TimingAccumulator& accumulator = *timingAccumulator;
-		accumulator.samples.fetch_add(1, std::memory_order_relaxed);
-		accumulator.totalTicks.fetch_add(elapsedTicks, std::memory_order_relaxed);
-		UpdateMaximum(accumulator.maximumTicks, elapsedTicks);
+		if (timingAccumulator)
+			RecordTimedCall(*timingAccumulator, startTicks);
 	}
 
 	bool RecordPresentAndMaybeLog()
@@ -358,6 +471,7 @@ namespace PerformanceMetrics
 			return false;
 
 		Increment(Counter::Present);
+		AdvanceHotCallFrame();
 		static std::atomic<uint64_t> lastReportTicks = 0;
 		static std::mutex reportMutex;
 

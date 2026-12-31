@@ -23,7 +23,8 @@ namespace DatabaseShaderConfigurations
 	namespace
 	{
 		std::mutex gOperationMutex;
-		std::future<PreparedConfigurationOperation> gOperationFuture;
+		//leaked: at process exit its thread is already gone, so the destructor would wait for the result forever.
+		std::future<PreparedConfigurationOperation>& gOperationFuture = *new std::future<PreparedConfigurationOperation>();
 		std::shared_ptr<ShaderConfiguration::ConfigurationProgress> gOperationProgress;
 		bool gOperationForceRecompileAll = false;
 

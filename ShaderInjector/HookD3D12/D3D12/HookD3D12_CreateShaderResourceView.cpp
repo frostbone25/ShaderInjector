@@ -20,11 +20,19 @@ namespace HookD3D12
 		{
 			RenderPassResourceRegistry::MirrorShaderResourceView(device, resource, description, destination);
 
-			if (ShouldTrackRenderPassDescriptorMetadata())
+			if (!ShouldTrackRenderPassDescriptorMetadata())
+				return;
+
+			if (ShouldTrackRenderPassBufferMetadata() || RenderPassResourceRegistry::IsTextureView(resource, description))
 			{
 				PerformanceMetrics::ScopedTimer registrationTimer(PerformanceMetrics::Timing::RegisterShaderResourceView, 64);
 
 				RenderPassResourceRegistry::RegisterShaderResourceView(resource, description, destination, ShouldTrackRenderPassResourceMetadata());
+			}
+			else
+			{
+				RenderPassResourceRegistry::ForgetDescriptor(destination);
+				PerformanceMetrics::Increment(PerformanceMetrics::Counter::BufferViewNotRecorded);
 			}
 		}
 	}

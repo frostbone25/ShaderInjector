@@ -20,6 +20,10 @@ namespace DatabaseModifiedShaders::Detail
 		const ShaderAnalysis::ShaderAnalysisDisk& expected,
 		const ShaderAnalysis::ShaderAnalysisDisk& candidate);
 
+	//the parts of an analysis that ShaderInterfaceLayoutsMatch reads. compile snapshots are built on the Present thread, and
+	//a full copy also takes every constant-buffer variable of every target.
+	ShaderAnalysis::ShaderAnalysisDisk CopyInterfaceAnalysis(const ShaderAnalysis::ShaderAnalysisDisk& analysis);
+
 	//a define filter limits the comparison to the targets that share one variant's define set.
 	bool ShaderInterfaceMatchesAnyPackageTarget(
 		const ModifiedShader::ModifiedShaderPackageDisk& modifiedShader,

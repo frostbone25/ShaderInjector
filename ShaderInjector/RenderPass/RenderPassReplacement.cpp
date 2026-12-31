@@ -507,7 +507,7 @@ namespace RenderPassReplacement
 				return candidate.defines == defines;
 			});
 
-			if (variant == renderPass.fragmentShaderVariants.end() || variant->compiledBlob.empty())
+			if (variant == renderPass.fragmentShaderVariants.end() || variant->compiledBlob->empty())
 			{
 				if (variant != renderPass.fragmentShaderVariants.end())
 					DatabaseModifiedShaders::RequestVariantCompile(renderPass.id, defines);
@@ -516,7 +516,7 @@ namespace RenderPassReplacement
 				return nullptr;
 			}
 
-			fragmentShaderBlob = &variant->compiledBlob;
+			fragmentShaderBlob = &*variant->compiledBlob;
 			fragmentShaderBlobHash = Hash::HashMemory(fragmentShaderBlob->data(), fragmentShaderBlob->size());
 		}
 

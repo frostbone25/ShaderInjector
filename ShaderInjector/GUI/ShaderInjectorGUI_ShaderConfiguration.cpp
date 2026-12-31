@@ -9,6 +9,7 @@
 #include <string>
 #include <mutex>
 #include <set>
+#include <unordered_map>
 #include <vector>
 
 //3RD Party
@@ -42,11 +43,11 @@ namespace ShaderInjectorGUI
 	static char gPresetName[256]{};
 	static char gCategoryName[128]{};
 	static char gRenderPassPropertyName[128]{};
-	static char gRenderPassPropertyDescription[256]{};
+	static char gRenderPassPropertyDescription[2048]{};
 	static char gRenderPassPropertyDefaultValue[32] = "true";
 	static char gConfigurationManagementMessage[512]{};
 	static char gSelectedPropertyName[128]{};
-	static char gSelectedPropertyDescription[256]{};
+	static char gSelectedPropertyDescription[2048]{};
 	static char gConfigurationEnumType[128]{};
 	static char gConfigurationEnumName[128]{};
 	static bool gShaderConfigurationDirty = false;
@@ -260,23 +261,56 @@ namespace ShaderInjectorGUI
 		return optionWords.find(lowercaseSearch) != std::string::npos;
 	}
 
-	std::vector<std::string> ShaderConfigurationCategoryNames(const ShaderConfiguration::DocumentDisk& document)
+	//category names in display order, and where to find each one.
+	struct CategoryList
 	{
-		std::vector<std::string> categories{ "Uncategorized" };
+		std::vector<std::string> documentNames;
+		std::vector<std::string> names;
+		std::unordered_map<std::string, size_t> indices;
+	};
+
+	//sorting the names was the menu's largest cost, so keep the sorted list until a name in the document changes.
+	const CategoryList& GetShaderConfigurationCategories(const ShaderConfiguration::DocumentDisk& document)
+	{
+		static CategoryList list;
+		const bool unchanged = !list.names.empty() &&
+			std::equal(list.documentNames.begin(), list.documentNames.end(), document.categories.begin(), document.categories.end(), [](const std::string& name, const ShaderConfiguration::ShaderConfigurationCategory& category)
+			{
+				return name == category.name;
+			});
+
+		if (unchanged)
+			return list;
+
+		list = {};
+		std::vector<std::pair<std::string, std::string>> sortedNames{ {"uncategorized", "Uncategorized"} };
 
 		for (const ShaderConfiguration::ShaderConfigurationCategory& category : document.categories)
 		{
+			list.documentNames.push_back(category.name);
+
 			if (category.name != "Uncategorized")
-				categories.push_back(category.name);
+				sortedNames.emplace_back(StringHelper::LowercaseAscii(category.name), category.name);
 		}
 
 		//keep category groups and their selectors in the same alphabetical order.
-		std::stable_sort(categories.begin(), categories.end(), [](const std::string& firstCategory, const std::string& secondCategory)
+		std::stable_sort(sortedNames.begin(), sortedNames.end(), [](const auto& firstCategory, const auto& secondCategory)
 		{
-			return StringHelper::LowercaseAscii(firstCategory) < StringHelper::LowercaseAscii(secondCategory);
+			return firstCategory.first < secondCategory.first;
 		});
 
-		return categories;
+		for (const auto& category : sortedNames)
+		{
+			list.indices.emplace(category.second, list.names.size());
+			list.names.push_back(category.second);
+		}
+
+		return list;
+	}
+
+	std::vector<std::string> ShaderConfigurationCategoryNames(const ShaderConfiguration::DocumentDisk& document)
+	{
+		return GetShaderConfigurationCategories(document).names;
 	}
 
 	std::string GetShaderConfigurationCategoryDescription(const ShaderConfiguration::DocumentDisk& document, const std::string& categoryName)
@@ -442,7 +476,7 @@ namespace ShaderInjectorGUI
 		ImGui::InputTextMultiline("##Description", descriptionDraft.data(), descriptionDraft.capacity() + 1, ImVec2(ImGui::CalcItemWidth(), descriptionHeight), descriptionFlags, resizeDescription, &descriptionDraft);
 	}
 
-	void DrawShaderConfigurationManagement(ShaderConfiguration::DocumentDisk& document, const std::vector<std::string>& categories)
+	void DrawShaderConfigurationManagement(ShaderConfiguration::DocumentDisk& document)
 	{
 		static std::string editingPresetID;
 		static std::string savedPresetDescription;
@@ -1667,8 +1701,6 @@ namespace ShaderInjectorGUI
 		DatabaseShaderConfigurations::EnsureLoaded();
 		ProcessShaderConfigurationOperation();
 		ShaderConfiguration::DocumentDisk& configurationDocument = DatabaseShaderConfigurations::GetEditableDocument();
-		const std::vector<std::string> categories = ShaderConfigurationCategoryNames(configurationDocument);
-
 		const std::string shaderConfigurationHeader = "Shader Configuration: " + GetShaderConfigurationPresetName(configurationDocument) + "###ShaderConfiguration";
 
 		if (!ImGui::CollapsingHeader(shaderConfigurationHeader.c_str()))
@@ -1679,7 +1711,9 @@ namespace ShaderInjectorGUI
 
 		ImGui::Indent(indentSpace);
 		ImGui::Spacing();
-		DrawShaderConfigurationManagement(configurationDocument, categories);
+		DrawShaderConfigurationManagement(configurationDocument);
+		const CategoryList& categoryList = GetShaderConfigurationCategories(configurationDocument);
+		const std::vector<std::string>& categories = categoryList.names;
 		ImGui::Spacing();
 		const auto enumOptionsByType = ShaderConfiguration::CollectEnumOptions(configurationDocument);
 		size_t propertyCount = configurationDocument.properties.size();
@@ -1709,12 +1743,20 @@ namespace ShaderInjectorGUI
 		size_t visiblePropertyCount = 0;
 
 		//count each enum once, but let a match on any option reveal the full dropdown.
-		std::map<std::string, size_t> propertyCountsByCategory;
-		std::map<std::string, std::vector<ShaderConfiguration::PropertyDisk*>> matchesByCategory;
+		//both lists follow the category order and keep their memory between frames.
+		static std::vector<size_t> propertyCountsByCategory;
+		static std::vector<std::vector<ShaderConfiguration::PropertyDisk*>> matchesByCategory;
+		propertyCountsByCategory.assign(categories.size(), 0);
+		matchesByCategory.resize(categories.size());
+
+		for (std::vector<ShaderConfiguration::PropertyDisk*>& matches : matchesByCategory)
+			matches.clear();
+
+		size_t categoryIndex = 0;
 
 		for (ShaderConfiguration::PropertyDisk& property : configurationDocument.properties)
 		{
-			bool matches = false;
+			bool matches = lowercaseSearch.empty();
 			const std::string* category = &property.category;
 
 			if (property.IsEnumOption())
@@ -1725,20 +1767,36 @@ namespace ShaderInjectorGUI
 					continue;
 
 				category = &GetEnumCategoryProperty(options)->category;
-				const std::string& variableName = ShaderConfiguration::GetEnumName(configurationDocument, property.enumType);
-				matches = StringHelper::LowercaseAscii(variableName).find(lowercaseSearch) != std::string::npos ||
-					std::any_of(options.begin(), options.end(), [&lowercaseSearch](const ShaderConfiguration::PropertyDisk* option)
-					{
-						return ShaderConfigurationPropertyMatchesSearch(*option, lowercaseSearch);
-					});
+
+				if (!matches)
+				{
+					const std::string& variableName = ShaderConfiguration::GetEnumName(configurationDocument, property.enumType);
+					matches = StringHelper::LowercaseAscii(variableName).find(lowercaseSearch) != std::string::npos ||
+						std::any_of(options.begin(), options.end(), [&lowercaseSearch](const ShaderConfiguration::PropertyDisk* option)
+						{
+							return ShaderConfigurationPropertyMatchesSearch(*option, lowercaseSearch);
+						});
+				}
 			}
-			else
+			else if (!matches)
 				matches = ShaderConfigurationPropertyMatchesSearch(property, lowercaseSearch);
 
-			++propertyCountsByCategory[*category];
+			//properties are grouped by source file, so neighbors usually share a category.
+			if (categories[categoryIndex] != *category)
+			{
+				const auto knownCategory = categoryList.indices.find(*category);
+
+				//a category missing from the document has no group to appear in.
+				if (knownCategory == categoryList.indices.end())
+					continue;
+
+				categoryIndex = knownCategory->second;
+			}
+
+			++propertyCountsByCategory[categoryIndex];
 
 			if (matches)
-				matchesByCategory[*category].push_back(&property);
+				matchesByCategory[categoryIndex].push_back(&property);
 		}
 
 		if (ImGui::BeginChild("ShaderConfiguration##PropertyList", ImVec2(0, 260), ImGuiChildFlags_Borders | ImGuiChildFlags_ResizeY))
@@ -1761,9 +1819,9 @@ namespace ShaderInjectorGUI
 
 			while (sourceGroupStart < categories.size())
 			{
-				const auto& matchingProperties = matchesByCategory[categories[sourceGroupStart]];
+				const auto& matchingProperties = matchesByCategory[sourceGroupStart];
 				const size_t matchingPropertyCount = matchingProperties.size();
-				const size_t totalPropertyCount = propertyCountsByCategory[categories[sourceGroupStart]];
+				const size_t totalPropertyCount = propertyCountsByCategory[sourceGroupStart];
 
 				if (matchingPropertyCount > 0)
 				{
@@ -1782,7 +1840,9 @@ namespace ShaderInjectorGUI
 					//keep the header ID stable when property counts or search matches change.
 					groupLabel += "###ShaderConfigurationCategory";
 					const bool sourceGroupOpen = ImGui::CollapsingHeader(groupLabel.c_str());
-					DrawShaderConfigurationDescriptionTooltip(GetShaderConfigurationCategoryDescription(configurationDocument, categories[sourceGroupStart]));
+
+					if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+						DrawShaderConfigurationDescriptionTooltip(GetShaderConfigurationCategoryDescription(configurationDocument, categories[sourceGroupStart]));
 
 					if (sourceGroupOpen)
 					{
@@ -1792,6 +1852,9 @@ namespace ShaderInjectorGUI
 						{
 							ShaderConfiguration::PropertyDisk& property = *matchingProperty;
 							++visiblePropertyCount;
+
+							if (!PropertyWidgets::BeginClippedRow(property.id.c_str()))
+								continue;
 
 							bool propertyChanged = false;
 
@@ -1811,6 +1874,8 @@ namespace ShaderInjectorGUI
 								ImGui::TextDisabled("Constant-buffer configuration is reserved.");
 				ImGui::PopID();
 							}
+
+							PropertyWidgets::EndClippedRow();
 
 							if (propertyChanged)
 							{

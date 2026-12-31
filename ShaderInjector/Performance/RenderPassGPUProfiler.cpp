@@ -21,24 +21,45 @@
 namespace RenderPassGPUProfiler
 {
 	constexpr UINT samplesPerPage = 128;
-	constexpr uint64_t executionSampleInterval = 32;
+	//every GPU timing is taken in one frame out of this many, so the other frames pay for no timestamps, no fence
+	//signals and no boundary on targets that only need one to be timed. The interval is odd so frame generation and
+	//passes that alternate between frames cannot line up with it.
+	constexpr uint64_t timingFrameInterval = 31;
+	//a target drawn many times (one draw per light) times about this many of its draws in a timing frame.
+	constexpr uint64_t timedCallsPerFrame = 8;
+	std::atomic<bool> gTimingFrame = true;
+	std::atomic<uint64_t> gFrameCount = 0;
+	//frames since the last report, to turn the draws counted in timing frames into a total for the window.
+	std::atomic<uint64_t> gWindowFrames = 0;
+	std::atomic<uint64_t> gWindowTimingFrames = 0;
 
 	std::mutex gProfilerMutex;
 	std::unordered_map<ID3D12GraphicsCommandList*, GPUTimingCommandList> gCommandLists;
 	std::unordered_map<ID3D12CommandQueue*, GPUTimingQueue> gQueues;
-	std::unordered_map<std::string, std::array<uint64_t, 2>> gExecutionCounts;
 	std::unordered_map<std::string, GPUTimingStatistics> gStatistics;
-	struct StandaloneTargetCounter
+	struct ExecutionCounter
 	{
-		uint64_t executions = 0;
-		//draws since the last report: with the presents in the same window this turns a per-draw average into a
-		//per-frame cost for targets drawn many times a frame (one draw per light, per water body, ...).
-		uint64_t windowExecutions = 0;
+		//calls seen in the current timing frame.
+		std::atomic<uint64_t> timingFrameCalls = 0;
+		//time every stride-th call, starting at phase. Both follow from the last timing frame; the phase moves on each
+		//time so every draw gets its turn. Always timing the first draw made targets with a few unequal draws look cheap.
+		std::atomic<uint64_t> stride = 1;
+		std::atomic<uint64_t> phase = 0;
+		//draws in the timing frames since the last report: scaled to the window, this turns a per-draw average into
+		//a per-frame cost for targets drawn many times a frame (one draw per light, per water body, ...).
+		std::atomic<uint64_t> windowExecutions = 0;
 	};
-	std::unordered_map<std::string, StandaloneTargetCounter> gStandaloneTargetCounters;
+	//entries are zeroed but never erased: render threads keep pointers to them so counting a draw needs no lock.
+	//there is one per shader target or anchored shader, so the maps stay small.
+	using ExecutionCounterMap = std::unordered_map<std::string, std::unique_ptr<ExecutionCounter>>;
+	ExecutionCounterMap gStandaloneTargetCounters;
+	std::array<ExecutionCounterMap, 2> gBoundaryCounters;
 	PerformanceSnapshot gPerformanceSnapshot;
 	std::atomic<uint32_t> gRecordedCommandListCount = 0;
 	thread_local ID3D12GraphicsCommandList* gSampledCommandList = nullptr;
+	//the list whose original draw this thread is timing. A hook begins and ends a draw on the same thread, so
+	//EndOriginalDraw can skip the profiler lock for every draw that was not timed.
+	thread_local ID3D12GraphicsCommandList* gTimedDrawCommandList = nullptr;
 
 	UINT64 CPUCounterFrequency()
 	{
@@ -51,6 +72,94 @@ namespace RenderPassGPUProfiler
 		}();
 
 		return frequency;
+	}
+
+	//each thread takes the lock only the first time it sees a name.
+	ExecutionCounter& FindExecutionCounter(
+		ExecutionCounterMap& counters,
+		std::unordered_map<std::string, ExecutionCounter*>& threadCounters,
+		const std::string& name)
+	{
+		const auto known = threadCounters.find(name);
+
+		if (known != threadCounters.end())
+			return *known->second;
+
+		ExecutionCounter* counter = nullptr;
+		{
+			std::lock_guard<std::mutex> lock(gProfilerMutex);
+			std::unique_ptr<ExecutionCounter>& ownedCounter = counters[name];
+
+			if (!ownedCounter)
+				ownedCounter = std::make_unique<ExecutionCounter>();
+
+			counter = ownedCounter.get();
+		}
+
+		threadCounters.emplace(name, counter);
+
+		return *counter;
+	}
+
+	//only called in a timing frame.
+	bool ShouldTimeCall(ExecutionCounter& counter)
+	{
+		const uint64_t call = counter.timingFrameCalls.fetch_add(1, std::memory_order_relaxed);
+
+		return call % counter.stride.load(std::memory_order_relaxed) == counter.phase.load(std::memory_order_relaxed);
+	}
+
+	//gProfilerMutex must be held; it guards the maps, while render threads keep using the counters.
+	template <typename Function>
+	void ForEachCounterLocked(Function function)
+	{
+		for (auto& counter : gStandaloneTargetCounters)
+			function(*counter.second);
+
+		for (ExecutionCounterMap& counters : gBoundaryCounters)
+			for (auto& counter : counters)
+				function(*counter.second);
+	}
+
+	void BeginTimingFrameLocked(uint64_t timingFrameNumber)
+	{
+		ForEachCounterLocked([timingFrameNumber](ExecutionCounter& counter)
+		{
+			const uint64_t calls = counter.timingFrameCalls.exchange(0, std::memory_order_relaxed);
+
+			//a target that was not drawn keeps its stride until it is seen again.
+			if (calls)
+				counter.stride.store((std::max)(uint64_t{1}, calls / timedCallsPerFrame), std::memory_order_relaxed);
+
+			counter.phase.store(timingFrameNumber % counter.stride.load(std::memory_order_relaxed), std::memory_order_relaxed);
+		});
+	}
+
+	void AdvanceFrame()
+	{
+		if (!Globals::gPerformanceTelemetryEnabled)
+			return;
+
+		gWindowFrames.fetch_add(1, std::memory_order_relaxed);
+
+		if (gTimingFrame.load(std::memory_order_relaxed))
+			gWindowTimingFrames.fetch_add(1, std::memory_order_relaxed);
+
+		const uint64_t frame = gFrameCount.fetch_add(1, std::memory_order_relaxed) + 1;
+		const bool timingFrame = frame % timingFrameInterval == 0;
+
+		if (timingFrame)
+		{
+			std::lock_guard<std::mutex> lock(gProfilerMutex);
+			BeginTimingFrameLocked(frame / timingFrameInterval);
+		}
+
+		gTimingFrame.store(timingFrame, std::memory_order_release);
+	}
+
+	bool IsTimingFrame()
+	{
+		return Globals::gPerformanceTelemetryEnabled && gTimingFrame.load(std::memory_order_acquire);
 	}
 
 	//|||||||||||||||||||||||||||||||||| QUERY STORAGE ||||||||||||||||||||||||||||||||||
@@ -215,7 +324,7 @@ namespace RenderPassGPUProfiler
 
 		//without this, earlier dispatches still in flight finish inside this pass's first barrier, so a cheap
 		//pass (a copy right after a mip chain) was charged for its predecessor's work. A global UAV barrier on
-		//sampled frames only (one in sampleInterval) makes each pair measure its own pass.
+		//timing frames only (one in timingFrameInterval) makes each pair measure its own pass.
 		D3D12_RESOURCE_BARRIER drainBarrier{};
 		drainBarrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
 		drainBarrier.UAV.pResource = nullptr;
@@ -254,20 +363,20 @@ namespace RenderPassGPUProfiler
 	{
 		gSampledCommandList = nullptr;
 
-		if (!Globals::gPerformanceTelemetryEnabled)
+		if (!IsTimingFrame())
 			return;
 
-		std::lock_guard<std::mutex> lock(gProfilerMutex);
 		size_t boundaryIndex = 0;
 
 		if (afterBoundary)
 			boundaryIndex = 1;
 
 		//sample before/after independently, otherwise a paired boundary can starve all after-pass measurements.
-		uint64_t& executionCount = gExecutionCounts[modifiedShaderID][boundaryIndex];
+		thread_local std::array<std::unordered_map<std::string, ExecutionCounter*>, 2> threadCounters;
+		ExecutionCounter& counter = FindExecutionCounter(gBoundaryCounters[boundaryIndex], threadCounters[boundaryIndex], modifiedShaderID);
 
 		//timestamps are bottom-of-pipe operations, so sample chains instead of serializing every frame.
-		if (executionCount++ % executionSampleInterval == 0)
+		if (ShouldTimeCall(counter))
 		{
 			gSampledCommandList = commandList;
 			sampledCommandList = commandList;
@@ -317,22 +426,19 @@ namespace RenderPassGPUProfiler
 
 		std::lock_guard<std::mutex> lock(gProfilerMutex);
 		gCommandLists.at(commandList).originalDraw = token;
+		gTimedDrawCommandList = commandList;
 	}
 
 	void BeginStandaloneTargetDraw(ID3D12GraphicsCommandList* commandList, const std::string& shaderTargetName)
 	{
-		if (!Globals::gPerformanceTelemetryEnabled || !commandList)
+		if (!commandList || !IsTimingFrame())
 			return;
 
-		bool sample = false;
-		{
-			std::lock_guard<std::mutex> lock(gProfilerMutex);
-			StandaloneTargetCounter& counter = gStandaloneTargetCounters[shaderTargetName];
-			counter.windowExecutions++;
-			sample = counter.executions++ % executionSampleInterval == 0;
-		}
+		thread_local std::unordered_map<std::string, ExecutionCounter*> threadCounters;
+		ExecutionCounter& counter = FindExecutionCounter(gStandaloneTargetCounters, threadCounters, shaderTargetName);
+		counter.windowExecutions.fetch_add(1, std::memory_order_relaxed);
 
-		if (!sample)
+		if (!ShouldTimeCall(counter))
 			return;
 
 		//BeginTiming only records on the thread's sampled list; open a one-draw sampling scope for it.
@@ -346,12 +452,16 @@ namespace RenderPassGPUProfiler
 
 		std::lock_guard<std::mutex> lock(gProfilerMutex);
 		gCommandLists.at(commandList).originalDraw = token;
+		gTimedDrawCommandList = commandList;
 	}
 
 	void EndOriginalDraw(ID3D12GraphicsCommandList* commandList)
 	{
-		if (!Globals::gPerformanceTelemetryEnabled && !gRecordedCommandListCount.load(std::memory_order_relaxed))
+		//every tracked draw in the frame ends here and only a sampled one has a timer to close.
+		if (!commandList || gTimedDrawCommandList != commandList)
 			return;
+
+		gTimedDrawCommandList = nullptr;
 
 		GPUTimingToken token;
 		{
@@ -472,6 +582,8 @@ namespace RenderPassGPUProfiler
 	{
 		std::vector<std::pair<std::string, GPUTimingStatistics>> report;
 		std::unordered_map<std::string, uint64_t> windowExecutions;
+		const uint64_t windowFrames = gWindowFrames.exchange(0, std::memory_order_relaxed);
+		const uint64_t windowTimingFrames = gWindowTimingFrames.exchange(0, std::memory_order_relaxed);
 		{
 			std::lock_guard<std::mutex> lock(gProfilerMutex);
 
@@ -487,8 +599,12 @@ namespace RenderPassGPUProfiler
 
 			for (auto& counter : gStandaloneTargetCounters)
 			{
-				windowExecutions["TargetDraw:" + counter.first] = counter.second.windowExecutions;
-				counter.second.windowExecutions = 0;
+				uint64_t executions = counter.second->windowExecutions.exchange(0, std::memory_order_relaxed);
+
+				if (windowTimingFrames && windowFrames > windowTimingFrames)
+					executions = executions * windowFrames / windowTimingFrames;
+
+				windowExecutions["TargetDraw:" + counter.first] = executions;
 			}
 		}
 
@@ -496,13 +612,16 @@ namespace RenderPassGPUProfiler
 		{
 			std::lock_guard<std::mutex> lock(gProfilerMutex);
 			gPerformanceSnapshot.available = true;
-			gPerformanceSnapshot.executionSampleInterval = executionSampleInterval;
+			gPerformanceSnapshot.timingFrameInterval = timingFrameInterval;
 			gPerformanceSnapshot.passes.clear();
 			gPerformanceSnapshot.passes.reserve(report.size());
 
 			for (const auto& entry : report)
 				gPerformanceSnapshot.passes.push_back({entry.first, entry.second});
 		}
+
+		std::vector<std::string> lines;
+		lines.reserve(report.size());
 
 		for (const auto& entry : report)
 		{
@@ -511,8 +630,10 @@ namespace RenderPassGPUProfiler
 			const auto executionIt = windowExecutions.find(entry.first);
 			if (executionIt != windowExecutions.end())
 				executions = StringHelper::Format(" executions=%llu", static_cast<unsigned long long>(executionIt->second));
-			ShaderInjectorIO::WriteToLogFile(StringHelper::Format("RenderPassGPUProfiler->Performance: pass=%s gpuSamples=%llu sampledTotalMs=%.3f averageMs=%.3f maximumMs=%.3f averageCPURecordMs=%.3f maximumCPURecordMs=%.3f sampleInterval=%llu%s", entry.first.c_str(), static_cast<unsigned long long>(statistics.samples), statistics.totalMilliseconds, statistics.totalMilliseconds / static_cast<double>(statistics.samples), statistics.maximumMilliseconds, statistics.totalCPUMilliseconds / static_cast<double>(statistics.samples), statistics.maximumCPUMilliseconds, static_cast<unsigned long long>(executionSampleInterval), executions.c_str()));
+			lines.push_back(StringHelper::Format("RenderPassGPUProfiler->Performance: pass=%s gpuSamples=%llu sampledTotalMs=%.3f averageMs=%.3f maximumMs=%.3f averageCPURecordMs=%.3f maximumCPURecordMs=%.3f sampleInterval=%llu%s", entry.first.c_str(), static_cast<unsigned long long>(statistics.samples), statistics.totalMilliseconds, statistics.totalMilliseconds / static_cast<double>(statistics.samples), statistics.maximumMilliseconds, statistics.totalCPUMilliseconds / static_cast<double>(statistics.samples), statistics.maximumCPUMilliseconds, static_cast<unsigned long long>(timingFrameInterval), executions.c_str()));
 		}
+
+		ShaderInjectorIO::WriteLinesToLogFile(lines);
 	}
 
 	PerformanceSnapshot GetSnapshot()
@@ -526,11 +647,24 @@ namespace RenderPassGPUProfiler
 		std::lock_guard<std::mutex> lock(gProfilerMutex);
 		gCommandLists.clear();
 		gQueues.clear();
-		gExecutionCounts.clear();
-		gStandaloneTargetCounters.clear();
+
+		//restart the counts in place; render threads may still hold pointers to these counters.
+		ForEachCounterLocked([](ExecutionCounter& counter)
+		{
+			counter.timingFrameCalls.store(0, std::memory_order_relaxed);
+			counter.windowExecutions.store(0, std::memory_order_relaxed);
+			counter.stride.store(1, std::memory_order_relaxed);
+			counter.phase.store(0, std::memory_order_relaxed);
+		});
+
+		gFrameCount.store(0, std::memory_order_relaxed);
+		gWindowFrames.store(0, std::memory_order_relaxed);
+		gWindowTimingFrames.store(0, std::memory_order_relaxed);
+		gTimingFrame.store(true, std::memory_order_release);
 		gStatistics.clear();
 		gPerformanceSnapshot = {};
 		gRecordedCommandListCount.store(0, std::memory_order_release);
 		gSampledCommandList = nullptr;
+		gTimedDrawCommandList = nullptr;
 	}
 }

@@ -3,10 +3,12 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <memory>
 #include <mutex>
 #include <unordered_map>
 
 #include "HookD3D12.h"
+#include "HookD3D12/AsyncPipelineCreation.h"
 #include "RenderPass/RenderPassMipChain.h"
 #include "RenderPass/RenderTargetState.h"
 #include "RenderPass/ExecutorThreadPipelineLookup.h"
@@ -26,6 +28,9 @@ namespace RenderPassExecutor
 {
 	std::mutex gPipelineCacheMutex;
 	std::unordered_map<std::string, ID3D12PipelineState*> gPipelineCache;
+	//newest working pipeline per pass, root signature and target layout, whatever its shaders: drawn while the
+	//pipeline of an edited shader compiles on a worker. Borrowed from gPipelineCache, which keeps every entry.
+	std::unordered_map<std::string, ID3D12PipelineState*> gLastGoodPipelines;
 	std::unordered_map<std::string, std::string> gPipelineCreationErrors;
 	std::unordered_map<std::string, GraphicsComputePipeline> gGraphicsComputePipelines;
 	std::atomic<bool> gLoggedExecutionDuringActiveCapture = false;
@@ -63,12 +68,12 @@ namespace RenderPassExecutor
 		{
 			if (lookup.renderPass == &renderPass && lookup.rootSignature == rootSignature)
 			{
-				lookup = {&renderPass, rootSignature, renderTargets, pipelineState};
+				lookup = {&renderPass, renderPass.vertexShaderBlobHash, renderPass.fragmentShaderBlobHash, rootSignature, renderTargets, pipelineState};
 				return;
 			}
 		}
 		gThreadPipelineLookups[gNextThreadPipelineLookup] = {
-			&renderPass, rootSignature, renderTargets, pipelineState};
+			&renderPass, renderPass.vertexShaderBlobHash, renderPass.fragmentShaderBlobHash, rootSignature, renderTargets, pipelineState};
 		gNextThreadPipelineLookup = (gNextThreadPipelineLookup + 1) % gThreadPipelineLookups.size();
 	}
 
@@ -148,14 +153,13 @@ namespace RenderPassExecutor
 				gameState.scissorRectangles.data());
 	}
 
-	std::string BuildPipelineCacheKey(
+	//everything a pipeline depends on except the shaders.
+	std::string BuildPipelineLayoutKey(
 		const RenderPass::RenderPassDisk& renderPass,
 		ID3D12RootSignature* rootSignature,
 		const RenderTargetState& renderTargets)
 	{
 		std::string key = renderPass.id + ':' + StringHelper::PointerToString(rootSignature) + ':' +
-						  std::to_string(renderPass.vertexShaderBlobHash) + ':' +
-						  std::to_string(renderPass.fragmentShaderBlobHash) + ':' +
 						  std::to_string(renderTargets.sampleCount) + ':' +
 						  std::to_string(renderTargets.sampleQuality);
 		for (UINT renderTargetIndex = 0; renderTargetIndex < renderTargets.count; ++renderTargetIndex)
@@ -202,6 +206,43 @@ namespace RenderPassExecutor
 		return rasterizer;
 	}
 
+	//owns everything the description points at, so a worker can create the pipeline after the configuration that
+	//supplied the shaders is gone.
+	struct FullscreenPipelineRequest
+	{
+		Microsoft::WRL::ComPtr<ID3D12Device> device;
+		Microsoft::WRL::ComPtr<ID3D12RootSignature> rootSignature;
+		std::vector<uint8_t> vertexShader;
+		std::vector<uint8_t> fragmentShader;
+		RenderTargetState renderTargets;
+
+		HRESULT Create(ID3D12PipelineState** outPipelineState) const
+		{
+			D3D12_GRAPHICS_PIPELINE_STATE_DESC description{};
+			description.pRootSignature = rootSignature.Get();
+			description.VS = {vertexShader.data(), vertexShader.size()};
+			description.PS = {fragmentShader.data(), fragmentShader.size()};
+			description.BlendState = BuildBlendState(renderTargets.count);
+			description.SampleMask = UINT_MAX;
+			description.RasterizerState = BuildRasterizerState(renderTargets.sampleCount);
+			description.DepthStencilState.DepthEnable = FALSE;
+			description.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+			description.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+			description.DepthStencilState.StencilEnable = FALSE;
+			description.InputLayout = {nullptr, 0};
+			description.IBStripCutValue = D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED;
+			description.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+			description.NumRenderTargets = renderTargets.count;
+			for (UINT renderTargetIndex = 0; renderTargetIndex < renderTargets.count; ++renderTargetIndex)
+				description.RTVFormats[renderTargetIndex] = renderTargets.formats[renderTargetIndex];
+			description.DSVFormat = DXGI_FORMAT_UNKNOWN;
+			description.SampleDesc = {renderTargets.sampleCount, renderTargets.sampleQuality};
+
+			HookD3D12::ScopedRenderPassInjection injectionScope;
+			return device->CreateGraphicsPipelineState(&description, IID_PPV_ARGS(outPipelineState));
+		}
+	};
+
 	ID3D12PipelineState* GetOrCreatePipelineState(
 		const RenderPass::RenderPassDisk& renderPass,
 		ID3D12GraphicsCommandList* commandList,
@@ -214,17 +255,21 @@ namespace RenderPassExecutor
 			if (lookup.renderPass == &renderPass &&
 				lookup.rootSignature == rootSignature &&
 				lookup.pipelineState &&
+				lookup.fragmentShaderBlobHash == renderPass.fragmentShaderBlobHash &&
+				lookup.vertexShaderBlobHash == renderPass.vertexShaderBlobHash &&
 				RenderTargetStatesEqual(lookup.renderTargets, renderTargets))
 			{
 				return lookup.pipelineState;
 			}
 		}
 
-		const std::string cacheKey = BuildPipelineCacheKey(renderPass, rootSignature, renderTargets);
+		const std::string layoutKey = BuildPipelineLayoutKey(renderPass, rootSignature, renderTargets);
+		const std::string cacheKey = layoutKey + ':' + std::to_string(renderPass.vertexShaderBlobHash) + ':' + std::to_string(renderPass.fragmentShaderBlobHash);
 		std::lock_guard<std::mutex> cacheLock(gPipelineCacheMutex);
 		const auto cachedPipelineIt = gPipelineCache.find(cacheKey);
 		if (cachedPipelineIt != gPipelineCache.end())
 		{
+			gLastGoodPipelines[layoutKey] = cachedPipelineIt->second;
 			CacheThreadPipelineLookup(renderPass, rootSignature, renderTargets, cachedPipelineIt->second);
 			return cachedPipelineIt->second;
 		}
@@ -235,55 +280,77 @@ namespace RenderPassExecutor
 			return nullptr;
 		}
 
-		ID3D12Device* device = nullptr;
-		if (FAILED(commandList->GetDevice(IID_PPV_ARGS(&device))) || !device)
+		const auto buildRequest = [&]
 		{
-			outError = "Could not query the D3D12 device from the command list.";
-			return nullptr;
+			auto request = std::make_shared<FullscreenPipelineRequest>();
+			if (FAILED(commandList->GetDevice(IID_PPV_ARGS(&request->device))))
+				request->device.Reset();
+			request->rootSignature = rootSignature;
+			request->vertexShader = renderPass.vertexShaderBlob;
+			request->fragmentShader = renderPass.fragmentShaderBlob;
+			request->renderTargets = renderTargets;
+			return request;
+		};
+
+		//the driver compiles for 30-60 ms, which was one long frame for every edited pass. The previous version of the
+		//pass keeps drawing until its replacement is ready. The first version has nothing to stand in for it, and
+		//later passes need its output, so that one is still created here.
+		const auto lastGoodIt = gLastGoodPipelines.find(layoutKey);
+		HookD3D12::AsyncPipelineCreation::TicketResult creation;
+		creation.status = HookD3D12::AsyncPipelineCreation::TicketStatus::Unavailable;
+
+		if (lastGoodIt != gLastGoodPipelines.end())
+		{
+			const std::string requestKey = "fullscreen:" + cacheKey;
+			creation = HookD3D12::AsyncPipelineCreation::Poll(requestKey);
+
+			if (creation.status == HookD3D12::AsyncPipelineCreation::TicketStatus::Unavailable)
+			{
+				const std::shared_ptr<FullscreenPipelineRequest> request = buildRequest();
+
+				//a full ticket table refuses the request; the next frame asks again.
+				if (request->device)
+				{
+					HookD3D12::AsyncPipelineCreation::Request(requestKey, [request](ID3D12PipelineState** outPipelineState)
+					{
+						return request->Create(outPipelineState);
+					}, true);
+				}
+
+				return lastGoodIt->second;
+			}
+
+			if (creation.status == HookD3D12::AsyncPipelineCreation::TicketStatus::Pending)
+				return lastGoodIt->second;
+		}
+		else
+		{
+			const std::shared_ptr<FullscreenPipelineRequest> request = buildRequest();
+
+			if (!request->device)
+			{
+				outError = "Could not query the D3D12 device from the command list.";
+				return nullptr;
+			}
+
+			creation.result = request->Create(&creation.pipelineState);
 		}
 
-		D3D12_GRAPHICS_PIPELINE_STATE_DESC description{};
-		description.pRootSignature = rootSignature;
-		description.VS = {renderPass.vertexShaderBlob.data(), renderPass.vertexShaderBlob.size()};
-		description.PS = {renderPass.fragmentShaderBlob.data(), renderPass.fragmentShaderBlob.size()};
-		description.BlendState = BuildBlendState(renderTargets.count);
-		description.SampleMask = UINT_MAX;
-		description.RasterizerState = BuildRasterizerState(renderTargets.sampleCount);
-		description.DepthStencilState.DepthEnable = FALSE;
-		description.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
-		description.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
-		description.DepthStencilState.StencilEnable = FALSE;
-		description.InputLayout = {nullptr, 0};
-		description.IBStripCutValue = D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED;
-		description.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-		description.NumRenderTargets = renderTargets.count;
-		for (UINT renderTargetIndex = 0; renderTargetIndex < renderTargets.count; ++renderTargetIndex)
-			description.RTVFormats[renderTargetIndex] = renderTargets.formats[renderTargetIndex];
-		description.DSVFormat = DXGI_FORMAT_UNKNOWN;
-		description.SampleDesc = {renderTargets.sampleCount, renderTargets.sampleQuality};
-
-		ID3D12PipelineState* pipelineState = nullptr;
-		HRESULT result = E_FAIL;
+		if (FAILED(creation.result) || !creation.pipelineState)
 		{
-			HookD3D12::ScopedRenderPassInjection injectionScope;
-			result = device->CreateGraphicsPipelineState(
-				&description,
-				IID_PPV_ARGS(&pipelineState));
-		}
-		device->Release();
-		if (FAILED(result) || !pipelineState)
-		{
-			outError = "Fullscreen pipeline creation failed with " + StringHelper::FormatHRESULT(result);
+			outError = "Fullscreen pipeline creation failed with " + StringHelper::FormatHRESULT(creation.result);
 			gPipelineCreationErrors[cacheKey] = outError;
 			ShaderInjectorIO::WriteToLogFileError(
 				"RenderPassExecutor->GetOrCreatePipelineState: " + renderPass.name + ": " + outError);
 			return nullptr;
 		}
 
+		ID3D12PipelineState* pipelineState = creation.pipelineState.Detach();
 		const std::wstring pipelineName = StringHelper::Utf8ToWide(
 			"Shader Injector Render Pass: " + renderPass.name);
 		pipelineState->SetName(pipelineName.c_str());
 		gPipelineCache.emplace(cacheKey, pipelineState);
+		gLastGoodPipelines[layoutKey] = pipelineState;
 		CacheThreadPipelineLookup(renderPass, rootSignature, renderTargets, pipelineState);
 		ShaderInjectorIO::WriteToLogFile(
 			"RenderPassExecutor->GetOrCreatePipelineState: created fullscreen pipeline for " + renderPass.name);
@@ -798,7 +865,19 @@ namespace RenderPassExecutor
 			//the transition to COPY_SOURCE orders earlier UAV writes before the copy.
 			if (barrierCount)
 				commandList->ResourceBarrier(barrierCount, barriers.data());
-			commandList->CopyResource(destination.resource.Get(), source.resource.Get());
+			if (left.sharedChainMipLevels || right.sharedChainMipLevels)
+			{
+				//a texture that also holds a mip chain has more subresources than its description; only level 0 is copied.
+				D3D12_TEXTURE_COPY_LOCATION destinationLocation{};
+				destinationLocation.pResource = destination.resource.Get();
+				destinationLocation.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+				D3D12_TEXTURE_COPY_LOCATION sourceLocation{};
+				sourceLocation.pResource = source.resource.Get();
+				sourceLocation.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+				commandList->CopyTextureRegion(&destinationLocation, 0, 0, 0, &sourceLocation, nullptr);
+			}
+			else
+				commandList->CopyResource(destination.resource.Get(), source.resource.Get());
 			for (UINT barrierIndex = 0; barrierIndex < barrierCount; ++barrierIndex)
 				std::swap(barriers[barrierIndex].Transition.StateBefore, barriers[barrierIndex].Transition.StateAfter);
 			if (barrierCount)
@@ -824,6 +903,7 @@ namespace RenderPassExecutor
 		}
 
 		gPipelineCache.clear();
+		gLastGoodPipelines.clear();
 		gGraphicsComputePipelines.clear();
 		gPipelineCreationErrors.clear();
 		gThreadPipelineLookups = {};

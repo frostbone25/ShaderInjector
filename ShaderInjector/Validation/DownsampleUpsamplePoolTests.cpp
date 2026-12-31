@@ -216,6 +216,17 @@ namespace RenderPass
 	{
 		return factor >= 2 && factor <= 1024 && (factor & (factor - 1)) == 0;
 	}
+
+	//no mip-chain pass is published here; SharedMipChainTests covers those.
+	ExecutionMode ResolveExecutionMode(const RenderPassDisk& renderPass)
+	{
+		return renderPass.executionMode;
+	}
+
+	const LogicalResourceBindingDisk* FindMipChainRuntimeSource(const RenderPassDisk&)
+	{
+		return nullptr;
+	}
 }
 
 int main()

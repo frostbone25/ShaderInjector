@@ -1649,6 +1649,7 @@ namespace ShaderInjectorGUI
 
 				const ModifiedShader::ModifiedShaderPackageDisk* modifiedShader = DatabaseRenderPasses::ResolveModifiedShader(renderPass);
 				const bool eventChainActive = DatabaseRenderPasses::IsEventChainActive(renderPass);
+				const bool stoppedUnread = DatabaseRenderPasses::IsRenderPassUnread(renderPass.id);
 				bool hasResolvedShaderTarget = false;
 
 				if (modifiedShader)
@@ -1665,6 +1666,8 @@ namespace ShaderInjectorGUI
 
 				if (!renderPass.enabled)
 					status = "Disabled";
+				else if (stoppedUnread)
+					status = "Not needed";
 				else if (renderPass.event.id.empty())
 					status = "Event not set";
 				else if (!graphValid)
@@ -1685,7 +1688,7 @@ namespace ShaderInjectorGUI
 				label += "##RenderPass_" + renderPass.id;
 
 				const bool selected = renderPass.id == gSelectedRenderPassId;
-				const bool active = renderPass.enabled && graphValid && eventChainActive && modifiedShader &&
+				const bool active = renderPass.enabled && !stoppedUnread && graphValid && eventChainActive && modifiedShader &&
 									modifiedShader->enabled && hasResolvedShaderTarget;
 				const bool invalidGraph = status == "Invalid graph";
 
@@ -1976,6 +1979,12 @@ namespace ShaderInjectorGUI
 			for (auto& resource : renderPass->runtimeResources)
 				resource.texture.resolution = renderPass->resolution;
 		}
+
+		PropertyWidgets::Checkbox("Run Only When Read", "##RenderPassRunOnlyWhenRead", &renderPass->runOnlyWhenRead);
+
+		if (ImGui::IsItemHovered())
+			ImGui::SetTooltip("Stops this pass while no enabled pass reads its textures or is anchored to it. Meant for shared passes such as\n"
+							  "the depth and velocity prepass. Turn it off to preview the pass in Debug Views while nothing uses it.");
 
 		PropertyWidgets::Checkbox("Track Resource Bindings", "##RenderPassTrackResourceBindings", &renderPass->trackResourceBindings);
 
@@ -2606,6 +2615,10 @@ namespace ShaderInjectorGUI
 
 			if (ImGui::BeginChild("ResourceBindings##RenderPassDiagnostics", ImVec2(0, 220), ImGuiChildFlags_Borders))
 			{
+				//no pass can read these, so the hooks skip them unless someone is debugging.
+				if (!Globals::gDebugViewsEnabled.load(std::memory_order_relaxed))
+					ImGui::TextWrapped("Buffers, constant buffers and samplers are recorded only while Debug Views is on.");
+
 				if (diagnostics.resourceBindings.empty())
 				{
 					ImGui::TextUnformatted("No resource bindings captured.");

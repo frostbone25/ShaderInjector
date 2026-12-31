@@ -353,7 +353,7 @@ namespace
 		ModifiedShader::ModifiedShaderCompiledVariant previousVariant;
 		previousVariant.defines.push_back({"VARIANT", "0"});
 		previousVariant.compiledBlobPath = "memory/variants/previous-variant.blob";
-		previousVariant.compiledBlob = {77};
+		previousVariant.compiledBlob = std::vector<uint8_t>{77};
 		previousVariant.compiledConfigurationFingerprint = "previous-source-fingerprint";
 		previousVariant.compiledShaderInterfaceCompatible = true;
 		gRenderPasses.front().fragmentShaderVariants.push_back(previousVariant);
@@ -364,7 +364,7 @@ namespace
 		RunNextBackgroundTaskOnThread();
 		DatabaseRenderPasses::ProcessCompletedRenderPassCompiles();
 		Expect(!gLastLoadCachedBlobs, "accepted render pass compile skips disk variant loading");
-		Expect(gRenderPasses.front().fragmentShaderVariants.front().compiledBlob == std::vector<uint8_t>{77}, "old in-memory variant stays available while new source compiles");
+		Expect(*gRenderPasses.front().fragmentShaderVariants.front().compiledBlob == std::vector<uint8_t>{77}, "old in-memory variant stays available while new source compiles");
 		Expect(gRenderPasses.front().fragmentShaderVariants.front().compiledConfigurationFingerprint == "previous-source-fingerprint", "preserved variant keeps its old source fingerprint");
 		Expect(gRenderPasses.front().fragmentShaderVariants.front().compiledBlobPath != "memory/variants/previous-variant.blob", "preserved old variant does not claim the new cache path");
 		const DatabaseRenderPasses::RenderPassCompileProgress variantPendingProgress = DatabaseRenderPasses::GetRenderPassCompileProgress();

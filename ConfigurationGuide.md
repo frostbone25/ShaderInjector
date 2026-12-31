@@ -15,7 +15,7 @@ Starting with 2.2.0, while most of this guide is still applicable, there is now 
     - [Image Adjustments](#image-adjustments)
     - [Noise Reduction](#noise-reduction)
 
-*NOTE: This was written at the release of 2.0, with newer updates this might become more out of date but the general principles are the same.*
+**NOTE: This was written at the release of 2.0, with newer updates this might become more out of date but the general principles are the same.**
 
 With the release of 2.0 it comes with a whole suite of new shaders and features that drastically improve the lighting quality of the game! **However...**
 
@@ -36,7 +36,7 @@ The raw .hlsl shader source code files are located in ```(game directory)/Shader
 
 # Maximum Visual Quality Configuration
 
-By default as of 2.0 SSGI and it's AO counterpart along with auto exposure are disabled. In 2.1 they are also disabled by default in the performance preset *(but not the maximum quality)*. To match the visual fidelity as seen in promotional screenshots and videos heres how to enable them.
+**NOTE: This is for 2.x versions!** | By default as of 2.0 SSGI and it's AO counterpart along with auto exposure are disabled. In 2.1 they are also disabled by default in the performance preset *(but not the maximum quality)*. To match the visual fidelity as seen in promotional screenshots and videos heres how to enable them.
 
 ### SSGI / AO
 
@@ -147,6 +147,30 @@ To author a dropdown directly in HLSL, give each boolean define the same enum ty
 ```
 
 Click **Reload Properties** after editing the annotations or if an older catalog still shows the individual switches. In Advanced Mode, open **Configuration Setup > Shader Enums** and select a **Recognized Enum Type**. Edit **Enum Type** and click **Rename Enum Type** to update the member annotations. Edit **Variable Name** and click **Save Variable Name** to change the label shown next to the dropdown.
+
+#### Setting descriptions
+
+The comment lines directly above a `#define` are the text shown when you hover over the setting. Keep it casual and simple, one thought per line, then an empty `//` line and a one-word performance rating.
+
+```hlsl
+//(ENABLE_CONTACT_SHADOWS ONLY)
+//this directly controls the quality of the contact shadows, the more the better!
+//HIGHER VALUES: better quality shadows, less noise (more stable), and denser but expensive performance
+//LOWER VALUES: lower quality shadows, more noise (less stable), and lighter but cheaper performance
+//
+//PERFORMANCE IMPACT: High
+```
+
+If the setting only works when another one is on, put that first, like `(ENABLE_CONTACT_SHADOWS ONLY)`.
+
+| Rating | Meaning (1080p, RTX 3080) |
+| --- | --- |
+| None | No measurable cost |
+| Low | Up to about 0.1 ms per frame |
+| Moderate | About 0.1 to 0.4 ms per frame |
+| High | More than that, or easily reached by raising the value |
+
+A completely blank line (without `//`) ends the description, so notes above a blank line do not appear in the menu.
 
 #### Tonemap Screenshots
 

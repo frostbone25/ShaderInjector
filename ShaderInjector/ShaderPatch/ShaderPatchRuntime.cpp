@@ -94,6 +94,8 @@ namespace ShaderPatchRuntime
 		bool gRepublishRequired = false;
 		std::unordered_map<std::string, PatchedShaderInfo> gReports;
 		std::deque<std::string> gReportOrder;
+		//reports with a patched shader, counted as they arrive so the menu header does not walk every report.
+		size_t gPatchedReportCount = 0;
 		std::string gLastError;
 
 		bool IsPatchableStage(ShaderTarget::ShaderType stage)
@@ -108,7 +110,22 @@ namespace ShaderPatchRuntime
 				gReportOrder.push_back(key);
 
 			info.cacheKey = key;
-			gReports[key] = std::move(info);
+			PatchedShaderInfo& report = gReports[key];
+
+			if (report.patchedSize)
+				--gPatchedReportCount;
+
+			report = std::move(info);
+
+			if (report.patchedSize)
+				++gPatchedReportCount;
+		}
+
+		void ClearReportsLocked()
+		{
+			gReports.clear();
+			gReportOrder.clear();
+			gPatchedReportCount = 0;
 		}
 
 		std::string RecipeIdentity(const ShaderPatch::RecipeInfo& info)
@@ -599,8 +616,7 @@ namespace ShaderPatchRuntime
 			gProcessed.clear();
 			for (auto& entry : gBoundFilter)
 				entry.store(nullptr, std::memory_order_relaxed);
-			gReports.clear();
-			gReportOrder.clear();
+			ClearReportsLocked();
 
 			//existing results stay published until their pipeline is reprocessed with the new recipes.
 			if (snapshot->entries.empty())
@@ -736,8 +752,7 @@ namespace ShaderPatchRuntime
 		gBoundJobs.clear();
 		gBoundQueued.clear();
 		gProcessed.clear();
-		gReports.clear();
-		gReportOrder.clear();
+		ClearReportsLocked();
 		gRecipes.reset();
 	}
 
@@ -907,6 +922,19 @@ namespace ShaderPatchRuntime
 		for (const std::string& key : gReportOrder)
 			result.push_back(gReports[key]);
 		return result;
+	}
+
+	SummaryCounts GetSummaryCounts()
+	{
+		std::lock_guard<std::mutex> lock(gMutex);
+		SummaryCounts counts;
+
+		if (gRecipes)
+			counts.recipes = gRecipes->entries.size();
+
+		counts.patchedShaders = gPatchedReportCount;
+
+		return counts;
 	}
 
 	PatchedShaderCounts GetPatchedShaderCounts()

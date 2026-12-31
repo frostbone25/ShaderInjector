@@ -36,6 +36,8 @@ namespace RenderPass
 		std::string id;
 		std::string name;
 		bool enabled = true;
+		//a shared pass (such as the depth and velocity prepass) can stop by itself while no enabled pass needs it.
+		bool runOnlyWhenRead = false;
 		RenderPassType type = RenderPassType::Custom;
 		ExecutionMode executionMode = ExecutionMode::Automatic;
 		PassOperation operation = PassOperation::Automatic;
@@ -53,6 +55,9 @@ namespace RenderPass
 		int32_t consumerMipPadding = -1;
 		//runtime-only cap derived from direct consumer resolution policies; zero means unlimited.
 		uint32_t resolvedMipLevelLimit = 0;
+		//a runtime mip chain may use its source texture as level 0 and only generate the levels below it, which saves a
+		//full-resolution copy and texture. only for generators whose base level is an unchanged copy of the source.
+		bool shareSourceBaseLevel = false;
 		uint32_t sourceTextureShaderRegister = 0;
 		uint32_t sourceTextureRegisterSpace = 0;
 		bool trackResourceBindings = true;
@@ -97,6 +102,7 @@ namespace RenderPass
 			id,
 			name,
 			enabled,
+			runOnlyWhenRead,
 			type,
 			executionMode,
 			operation,
@@ -111,6 +117,7 @@ namespace RenderPass
 			runtimeResources,
 			chainDownsampleFactor,
 			consumerMipPadding,
+			shareSourceBaseLevel,
 			sourceTextureShaderRegister,
 			sourceTextureRegisterSpace,
 			trackResourceBindings,

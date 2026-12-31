@@ -214,7 +214,7 @@ namespace ShaderInjectorGUI
 				ImGui::TextUnformatted("No completed GPU timing samples are available yet.");
 			else
 			{
-				ImGui::Text("Execution sample interval: every %llu execution(s)", static_cast<unsigned long long>(gpuSnapshot.executionSampleInterval));
+				ImGui::Text("GPU timing interval: every %llu frame(s)", static_cast<unsigned long long>(gpuSnapshot.timingFrameInterval));
 
 				if (gpuSnapshot.passes.empty())
 					ImGui::TextWrapped("No GPU executions were sampled in this report.");

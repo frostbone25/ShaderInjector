@@ -17,6 +17,13 @@ namespace RenderPass
 	//progressively smaller passes such as the SSR pyramid scales as one. targets sharing one factor all get the value.
 	bool ScaleGroupedDownscaleFactor(uint32_t requestedFactor, uint32_t referenceFactor, uint32_t targetFactor, uint32_t& outFactor);
 
+	//a failure can leave candidatePasses half changed, so pass a copy that is thrown away then.
+	bool ApplyConfigurationPropertiesInPlace(
+		const ShaderConfiguration::DocumentDisk& document,
+		std::vector<RenderPassDisk>& candidatePasses,
+		std::string& error);
+
+	//a failure leaves effectivePasses unchanged.
 	bool ApplyConfigurationProperties(
 		const ShaderConfiguration::DocumentDisk& document,
 		std::vector<RenderPassDisk>& effectivePasses,

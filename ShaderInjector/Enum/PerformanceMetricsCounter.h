@@ -17,6 +17,7 @@ namespace PerformanceMetrics
 		DescriptorCopySimple,
 		DescriptorCopyRegistryHit,
 		DescriptorCopySkippedWhilePaused,
+		BufferViewNotRecorded,
 		MipPassAttempted,
 		MipPassSucceeded,
 		MipPassFailed,

@@ -16,11 +16,12 @@ namespace ShaderInjectorGUI
 	void DrawShaderResources()
 	{
 		DatabaseShaderResources::EnsureShaderResourcesLoaded();
-		std::vector<ShaderResource::CatalogEntry> resources = ShaderResourceCatalog::GetSnapshot();
-		const std::string shaderResourcesHeader = "Shader Resources: " + std::to_string(resources.size()) + "###ShaderResources";
+		const std::string shaderResourcesHeader = "Shader Resources: " + std::to_string(ShaderResourceCatalog::GetResourceCount()) + "###ShaderResources";
 
 		if (!ImGui::CollapsingHeader(shaderResourcesHeader.c_str()))
 			return;
+
+		std::vector<ShaderResource::CatalogEntry> resources = ShaderResourceCatalog::GetSnapshot();
 
 		ImGui::Indent(indentSpace);
 		ImGui::Spacing();
