@@ -3,6 +3,7 @@
 #include "RenderPass/DownsampleUpsampleStagePlan.h"
 #include "RenderPass/ThreadTextureLookup.h"
 #include "RenderPass/TexturePool/DefinitionRecord.h"
+#include "RenderPass/TexturePool/GraphExecution.h"
 #include "RenderPass/TexturePool/HistoryBootstrapTexture.h"
 #include "RenderPass/TexturePool/InputTextureOverride.h"
 #include "RenderPass/TexturePool/QueueFence.h"
@@ -61,6 +62,16 @@ namespace RenderPassTexturePool
 		//for every rendered frame; only a Present that follows render-pass work may flip the history pair, or the
 		//index steps by two per rendered frame and Previous keeps resolving to the same stale version.
 		std::atomic<bool> gRenderPassWorkSinceAdvance{false};
+		//Frame generation presents from its own pacing thread, at any moment of the next frame's recording, so such a
+		//Present says nothing about where a rendered frame ends. Only a thread that submits render-pass work presents
+		//at the game's frame boundary. While another thread presents, a graph that runs again starts the new frame.
+		std::mutex gFrameBoundaryMutex;
+		//keyed by the game's PSO, so it stays valid (and small) across configuration publishes.
+		std::unordered_map<uint64_t, GraphExecution> gGraphExecutions;
+		std::atomic<bool> gPresentedByAnotherThread{false};
+		std::atomic<uint64_t> gRenderPassSubmissionCount{0};
+		std::atomic<uint64_t> gGraphFrameAdvances{0};
+		thread_local bool gThreadSubmitsRenderPassWork = false;
 		thread_local std::vector<InputTextureOverride> gInputTextureOverrides;
 		thread_local size_t gExecutionScopeDepth = 0;
 		thread_local uint64_t gExecutionFrameIndex = 0;
@@ -71,6 +82,36 @@ namespace RenderPassTexturePool
 				return gExecutionFrameIndex;
 			return gFrameIndex.load(std::memory_order_acquire);
 		}
+
+		//returns the frame index one graph execution keeps for all its inputs and outputs.
+		uint64_t BeginGraphExecution(uint64_t graphKey)
+		{
+			std::lock_guard<std::mutex> lock(gFrameBoundaryMutex);
+			uint64_t frameIndex = gFrameIndex.load(std::memory_order_relaxed);
+
+			if (graphKey)
+			{
+				const uint64_t submissionCount = gRenderPassSubmissionCount.load(std::memory_order_acquire);
+				const auto [execution, firstExecution] = gGraphExecutions.try_emplace(graphKey);
+				GraphExecution& last = execution->second;
+
+				//the game submits a frame before it records the next one. A repeat with nothing submitted in between
+				//is the same frame drawing this anchor twice.
+				if (!firstExecution && last.frameIndex == frameIndex && last.submissionCount != submissionCount &&
+					gPresentedByAnotherThread.load(std::memory_order_relaxed))
+				{
+					gFrameIndex.store(++frameIndex, std::memory_order_release);
+					gGraphFrameAdvances.fetch_add(1, std::memory_order_relaxed);
+				}
+
+				last.frameIndex = frameIndex;
+				last.submissionCount = submissionCount;
+			}
+
+			gRenderPassWorkSinceAdvance.store(true, std::memory_order_release);
+			return frameIndex;
+		}
+
 		constexpr D3D12_RESOURCE_STATES shaderReadState =
 			D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE |
 			D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
@@ -682,7 +723,7 @@ namespace RenderPassTexturePool
 		}
 	} //namespace
 
-	ScopedInputTextureOverrides::ScopedInputTextureOverrides(ID3D12GraphicsCommandList* commandList)
+	ScopedInputTextureOverrides::ScopedInputTextureOverrides(ID3D12GraphicsCommandList* commandList, uint64_t graphKey)
 		: previousCount(gInputTextureOverrides.size()), previousCommandList(gExecutionCommandList)
 	{
 		if (commandList)
@@ -690,10 +731,7 @@ namespace RenderPassTexturePool
 		//Present may advance on another thread while this graph is recorded.
 		//Keep every input/output in this execution on the same history pair.
 		if (gExecutionScopeDepth++ == 0)
-		{
-			gExecutionFrameIndex = gFrameIndex.load(std::memory_order_acquire);
-			gRenderPassWorkSinceAdvance.store(true, std::memory_order_release);
-		}
+			gExecutionFrameIndex = BeginGraphExecution(graphKey);
 	}
 
 	ScopedInputTextureOverrides::~ScopedInputTextureOverrides()
@@ -1366,13 +1404,32 @@ namespace RenderPassTexturePool
 			gPendingQueueTextures.clear();
 			gHasPendingQueueTextures.store(false, std::memory_order_release);
 		}
-		//a Present with no render-pass work since the last advance is not a new rendered frame (frame generation
-		//presents an extra generated frame per rendered one); keep the history pair and same-frame outputs as they are.
+		std::lock_guard<std::mutex> boundaryLock(gFrameBoundaryMutex);
+		const bool presentedByAnotherThread =
+			!gThreadSubmitsRenderPassWork && gRenderPassSubmissionCount.load(std::memory_order_acquire) != 0;
+		gPresentedByAnotherThread.store(presentedByAnotherThread, std::memory_order_relaxed);
+
+		//a pacing thread can present halfway through the next frame's recording; BeginGraphExecution finds the boundary.
+		if (presentedByAnotherThread)
+			return false;
+
+		//a Present with no render-pass work since the last advance is not a new rendered frame (frame generation can
+		//also present its extra frame from the game's thread); keep the history pair and same-frame outputs as they are.
 		if (!gRenderPassWorkSinceAdvance.exchange(false, std::memory_order_acq_rel))
 			return false;
 		//transient cross-anchor outputs also expire at Present, even when no history textures are configured.
 		gFrameIndex.fetch_add(1, std::memory_order_release);
 		return true;
+	}
+
+	bool IsPresentedByAnotherThread()
+	{
+		return gPresentedByAnotherThread.load(std::memory_order_relaxed);
+	}
+
+	uint64_t TakeGraphFrameAdvances()
+	{
+		return gGraphFrameAdvances.exchange(0, std::memory_order_relaxed);
 	}
 
 	bool HasRecordedCommandListWork()
@@ -1413,6 +1470,8 @@ namespace RenderPassTexturePool
 		}
 		if (recordedAnyTexture)
 		{
+			gThreadSubmitsRenderPassWork = true;
+			gRenderPassSubmissionCount.fetch_add(1, std::memory_order_release);
 			QueueFence& queueFence = gQueueFences[commandQueue];
 			if (!queueFence.queue)
 				queueFence.queue = commandQueue;
@@ -1437,8 +1496,15 @@ namespace RenderPassTexturePool
 		gQueueFences.clear();
 		gRecordingEpochs.clear();
 		gRecordedCommandListCount.store(0, std::memory_order_release);
-		gFrameIndex.store(0, std::memory_order_release);
-		gRenderPassWorkSinceAdvance.store(false, std::memory_order_release);
+		{
+			std::lock_guard<std::mutex> boundaryLock(gFrameBoundaryMutex);
+			gGraphExecutions.clear();
+			gPresentedByAnotherThread.store(false, std::memory_order_relaxed);
+			gRenderPassSubmissionCount.store(0, std::memory_order_release);
+			gGraphFrameAdvances.store(0, std::memory_order_relaxed);
+			gFrameIndex.store(0, std::memory_order_release);
+			gRenderPassWorkSinceAdvance.store(false, std::memory_order_release);
+		}
 		gConfigurationGeneration.fetch_add(1, std::memory_order_release);
 	}
 

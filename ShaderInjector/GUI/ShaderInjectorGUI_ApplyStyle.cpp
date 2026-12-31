@@ -55,10 +55,11 @@ namespace ShaderInjectorGUI
 		}
 
 		const float menuScale = (std::clamp)(Globals::gShaderInjectorGUIScale, 0.5f, 4.0f);
+		const bool instantTooltips = Globals::gInstantTooltips;
 		ImGuiStyle& imguiStyle = ImGui::GetStyle();
 
-		//the applied scales live in the style itself, so a new ImGui context always gets a fresh one.
-		if (imguiStyle.FontSizeBase == baseFontSize && imguiStyle.FontScaleMain == menuScale && imguiStyle.FontScaleDpi == dpiScale)
+		//the applied values live in the style itself, so a new ImGui context always gets a fresh one.
+		if (imguiStyle.FontSizeBase == baseFontSize && imguiStyle.FontScaleMain == menuScale && imguiStyle.FontScaleDpi == dpiScale && (imguiStyle.HoverDelayShort == 0.0f) == instantTooltips)
 			return;
 
 		imguiStyle = ImGuiStyle();
@@ -74,6 +75,13 @@ namespace ShaderInjectorGUI
 		imguiStyle.FramePadding = ImVec2(6.0f, 4.0f);
 		imguiStyle.ItemSpacing = ImVec2(8.0f, 6.0f);
 		imguiStyle.ScrollbarSize = 12.0f;
+
+		//the mouse flags also ask for a mouse that stopped moving, which costs a frame even with a zero delay.
+		if (instantTooltips)
+		{
+			imguiStyle.HoverDelayShort = 0.0f;
+			imguiStyle.HoverFlagsForTooltipMouse = ImGuiHoveredFlags_AllowWhenDisabled;
+		}
 
 		ImVec4* imguiStyleColors = imguiStyle.Colors;
 

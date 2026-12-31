@@ -58,6 +58,7 @@ namespace PerformanceMetrics
 		FrameHitch,
 		RenderPassFrameAdvanced,
 		PresentWithoutRenderPassWork,
+		PresentFromPacingThread,
 		Count,
 	};
 } //namespace PerformanceMetrics

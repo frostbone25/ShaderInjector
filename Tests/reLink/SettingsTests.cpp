@@ -23,6 +23,7 @@ static void TestSettingsFolder(const std::filesystem::path& folder)
 	assert(WriteTextFile(settingsPath + ".defaults", "[InjectorSettings]\r\nOpenMenuKey=70\r\nToggleInjectorKey=71\r\n[Other]\r\nKeep=123\r\n"));
 	assert(ReadInjectorSettings() && FileExists(settingsPath));
 	assert(Globals::keyOpenShaderInjectorGUI == 70 && Globals::keyToggleShaderInjector == 71);
+	assert(Globals::gInstantTooltips && WriteInjectorInstantTooltips(false) && !Globals::gInstantTooltips);
 	assert(WriteInjectorFastShaderCompilation(true) && WriteInjectorMenuKey(72));
 	std::string text;
 	ini::IniFile disk;
@@ -30,10 +31,14 @@ static void TestSettingsFolder(const std::filesystem::path& folder)
 	disk.decode(text);
 	assert(disk["InjectorSettings"]["OpenMenuKey"].as<int>() == 72 && disk["InjectorSettings"]["ToggleInjectorKey"].as<int>() == 71);
 	assert(disk["ShaderCompiler"]["FastShaderCompilation"].as<bool>() && disk["Other"]["Keep"].as<int>() == 123);
+	assert(!disk["InjectorSettings"]["InstantTooltips"].as<bool>());
+	Globals::gInstantTooltips = true;
+	assert(ReadInjectorSettings() && !Globals::gInstantTooltips);
 	settingsPath = previous;
 	Globals::keyOpenShaderInjectorGUI = VK_INSERT;
 	Globals::keyToggleShaderInjector = VK_DELETE;
 	Globals::gFastShaderCompilation = false;
+	Globals::gInstantTooltips = true;
 }
 
 static const RF_SettingsPage* registered;

@@ -131,6 +131,8 @@ namespace RenderPassRuntime
 	std::vector<OwnedSnapshot<const ShaderTargetBindingMap>> gOwnedShaderTargetBindingSnapshots;
 	std::vector<OwnedSnapshot<const ShaderPatchBindingMap>> gOwnedShaderPatchBindingSnapshots;
 	ULONGLONG gLastRetiredSnapshotSweepTick = 0;
+	//Present-hook only: note frame generation in the log once per session.
+	bool gLoggedPacingThreadPresent = false;
 	ShaderTargetBindingMap gPendingShaderTargetBindings;
 	ShaderPatchBindingMap gPendingShaderPatchBindings;
 
@@ -2952,7 +2954,9 @@ namespace RenderPassRuntime
 			commandList->ResourceBarrier(1, &drainBarrier);
 		}
 
-		RenderPassTexturePool::ScopedInputTextureOverrides inputTextureOverrides(commandList);
+		//the game's PSO and the side of its draw identify this graph; the pool uses repeats to find frame boundaries.
+		const uint64_t graphKey = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(state.pipelineState)) + boundaryIndex;
+		RenderPassTexturePool::ScopedInputTextureOverrides inputTextureOverrides(commandList, graphKey);
 
 		ShaderResourceRuntime::ScopedResourceBindingBatch shaderResourceBindingBatch(commandList);
 
@@ -4089,8 +4093,23 @@ namespace RenderPassRuntime
 			gExecutionTrackingGeneration.fetch_add(1, std::memory_order_acq_rel);
 		}
 
+		const uint64_t graphFrameAdvances = RenderPassTexturePool::TakeGraphFrameAdvances();
+
+		if (graphFrameAdvances)
+			PerformanceMetrics::Increment(PerformanceMetrics::Counter::RenderPassFrameAdvanced, graphFrameAdvances);
+
 		if (RenderPassTexturePool::AdvanceFrame())
 			PerformanceMetrics::Increment(PerformanceMetrics::Counter::RenderPassFrameAdvanced);
+		else if (RenderPassTexturePool::IsPresentedByAnotherThread())
+		{
+			PerformanceMetrics::Increment(PerformanceMetrics::Counter::PresentFromPacingThread);
+
+			if (!gLoggedPacingThreadPresent)
+			{
+				gLoggedPacingThreadPresent = true;
+				ShaderInjectorIO::WriteToLogFile(StringHelper::Format("RenderPassRuntime->AdvanceFrame: Presents come from another thread (thread=%lu), usually frame generation; render-pass graphs mark new frames instead", GetCurrentThreadId()));
+			}
+		}
 		else
 			PerformanceMetrics::Increment(PerformanceMetrics::Counter::PresentWithoutRenderPassWork);
 	}

@@ -46,6 +46,7 @@ namespace Globals
 	int gShaderCompileWorkerThreads = 0;
 
 	float gShaderInjectorGUIScale = 1.0f;
+	std::atomic<bool> gInstantTooltips = true;
 
 	ShaderDiscoveryMode gShaderDiscoveryMode = ShaderDiscoveryMode::HashLookup;
 	int gShaderDiscoveryWorkerThreads = 0;

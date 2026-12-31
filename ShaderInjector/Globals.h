@@ -78,6 +78,9 @@ namespace Globals
 	//1.0 is the original size, 2.0 is comfortable at 4K. Applied once during ImGui setup.
 	extern float gShaderInjectorGUIScale;
 
+	//On: menu tooltips show as soon as the mouse is over an item. Off: ImGui's default hover delay.
+	extern std::atomic<bool> gInstantTooltips;
+
 	//HLSL compiler targets used for newly generated templates and every
 	//subsequent shader recompile. Shader Model 5 targets produce DXBC through
 	//D3DCompiler; Shader Model 6 targets produce DXIL through DXC.

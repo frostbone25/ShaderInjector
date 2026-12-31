@@ -64,8 +64,13 @@ namespace RenderPassTexturePool
 		std::vector<TextureView>& outStageTargets,
 		std::string& outError);
 	//Called on every Present. Advances the history/frame index only when render-pass work ran since the last
-	//advance, so frame-generation Presents do not flip history pairs. Returns whether the index advanced.
+	//advance and the game's own submitting thread presents. Returns whether the index advanced.
 	bool AdvanceFrame();
+	//True while the latest Present came from a thread that never submits render-pass work (a frame-generation
+	//pacing thread). The next run of an already executed graph then advances the index instead of the Present.
+	bool IsPresentedByAnotherThread();
+	//Frames advanced by a repeated graph since the last call.
+	uint64_t TakeGraphFrameAdvances();
 	bool HasRecordedCommandListWork();
 	void ResetCommandListRecording(ID3D12GraphicsCommandList* commandList);
 	void NotifyCommandListsSubmitted(ID3D12CommandQueue* commandQueue, UINT commandListCount, ID3D12CommandList* const* commandLists);

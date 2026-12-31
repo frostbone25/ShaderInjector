@@ -379,6 +379,9 @@
     <ClInclude Include="RenderPass\TexturePool\QueueFence.h">
       <Filter>RenderPass</Filter>
     </ClInclude>
+    <ClInclude Include="RenderPass\TexturePool\GraphExecution.h">
+      <Filter>RenderPass</Filter>
+    </ClInclude>
     <ClInclude Include="RenderPass\TexturePool\HistoryBootstrapTexture.h">
       <Filter>RenderPass</Filter>
     </ClInclude>

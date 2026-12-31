@@ -330,6 +330,7 @@
     <ClInclude Include="RenderPass\TexturePool\RecordedTextureVersion.h" />
     <ClInclude Include="RenderPass\TexturePool\SubmittedTextures.h" />
     <ClInclude Include="RenderPass\TexturePool\QueueFence.h" />
+    <ClInclude Include="RenderPass\TexturePool\GraphExecution.h" />
     <ClInclude Include="RenderPass\TexturePool\HistoryBootstrapTexture.h" />
     <ClInclude Include="RenderPass\TexturePool\InputTextureOverride.h" />
     <ClInclude Include="RenderPass\ReferenceExtent.h" />

@@ -34,6 +34,7 @@ namespace ShaderInjectorIO
 	static const char* const settingsNameMenuOpen = "MenuOpen";
 	static const char* const settingsNameMenuMode = "MenuMode";
 	static const char* const settingsNameMenuScale = "MenuScale";
+	static const char* const settingsNameInstantTooltips = "InstantTooltips";
 	static const char* const settingsNameShaderPatchesEnabled = "ShaderPatchesEnabled";
 
 	static const char* const settingsNameVertexShaderModel = "VertexShaderModel";
@@ -130,6 +131,7 @@ namespace ShaderInjectorIO
 		injectorSettingsINI[settingsSectionInjector][settingsNameMenuMode] = static_cast<int>(Globals::gShaderInjectorAdvancedMode);
 
 		injectorSettingsINI[settingsSectionInjector][settingsNameMenuScale] = static_cast<double>(Globals::gShaderInjectorGUIScale);
+		injectorSettingsINI[settingsSectionInjector][settingsNameInstantTooltips] = Globals::gInstantTooltips.load();
 		injectorSettingsINI[settingsSectionInjector][settingsNameShaderPatchesEnabled] = Globals::gShaderPatchesEnabled.load(std::memory_order_acquire);
 
 		//keep shader model choices together because the compiler reads them as one configuration group.
@@ -217,6 +219,7 @@ namespace ShaderInjectorIO
 			const bool showShaderInjectorGUI = ReadIniValueOrDefault(injectorSettingsINI, settingsSectionInjector, settingsNameMenuOpen, Globals::gShowShaderInjectorGUI);
 			const int shaderInjectorMenuMode = ReadInjectorMenuMode(injectorSettingsINI);
 			const double shaderInjectorGUIScale = ReadIniValueOrDefault(injectorSettingsINI, settingsSectionInjector, settingsNameMenuScale, static_cast<double>(Globals::gShaderInjectorGUIScale));
+			const bool instantTooltips = ReadIniValueOrDefault(injectorSettingsINI, settingsSectionInjector, settingsNameInstantTooltips, Globals::gInstantTooltips.load());
 			const bool shaderPatchesEnabled = ReadIniValueOrDefault(injectorSettingsINI, settingsSectionInjector, settingsNameShaderPatchesEnabled, Globals::gShaderPatchesEnabled.load(std::memory_order_acquire));
 
 			//read capture integration settings as a pair.
@@ -267,6 +270,7 @@ namespace ShaderInjectorIO
 			Globals::gShaderInjectorAdvancedMode = shaderInjectorMenuMode != 0;
 
 			Globals::gShaderInjectorGUIScale = static_cast<float>((std::clamp)(shaderInjectorGUIScale, 0.5, 4.0));
+			Globals::gInstantTooltips = instantTooltips;
 			Globals::gShaderPatchesEnabled.store(shaderPatchesEnabled, std::memory_order_release);
 
 			//apply the remaining groups after all of their values have been read.
@@ -455,6 +459,11 @@ namespace ShaderInjectorIO
 	bool WriteInjectorToggleKey(int key)
 	{
 		return WriteInjectorOption(settingsNameToggleInjectorKey, key, Globals::keyToggleShaderInjector);
+	}
+
+	bool WriteInjectorInstantTooltips(bool enabled)
+	{
+		return WriteInjectorOption(settingsNameInstantTooltips, enabled, Globals::gInstantTooltips);
 	}
 
 	bool WriteInjectorMenuMode(bool advancedMode)

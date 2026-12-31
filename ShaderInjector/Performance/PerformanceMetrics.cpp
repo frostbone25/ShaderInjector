@@ -198,6 +198,7 @@ namespace PerformanceMetrics
 			"frameHitch",
 			"renderPassFrameAdvanced",
 			"presentWithoutRenderPassWork",
+			"presentFromPacingThread",
 		};
 
 		//keep telemetry labels aligned when a new counter is added to the enum.

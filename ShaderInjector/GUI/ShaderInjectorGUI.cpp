@@ -141,6 +141,19 @@ namespace ShaderInjectorGUI
 				if (ImGui::IsItemDeactivatedAfterEdit() && !ShaderInjectorIO::WriteInjectorMenuScale(Globals::gShaderInjectorGUIScale))
 					WriteToRuntimeLogError("Could not save MenuScale to ShaderInjector.ini.");
 
+				bool instantTooltips = Globals::gInstantTooltips;
+
+				if (PropertyWidgets::Checkbox("Instant Tooltips", "##InstantTooltips", &instantTooltips))
+				{
+					//apply the choice for this session even when the file cannot be written.
+					Globals::gInstantTooltips = instantTooltips;
+
+					if (!ShaderInjectorIO::WriteInjectorInstantTooltips(instantTooltips))
+						WriteToRuntimeLogError("Could not save InstantTooltips to ShaderInjector.ini.");
+				}
+				if (ImGui::IsItemHovered())
+					ImGui::SetTooltip("Shows setting descriptions as soon as the mouse is over them.\nTurn this off to wait a moment before they show.");
+
 				if (PropertyWidgets::Checkbox("Fast Shader Compiling", "##FastShaderCompilation", &Globals::gFastShaderCompilation))
 				{
 					DatabaseModifiedShaders::RefreshCompileWorkerCount();
