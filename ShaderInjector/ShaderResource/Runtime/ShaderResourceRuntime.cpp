@@ -48,8 +48,22 @@ namespace ShaderResourceRuntime
 		std::atomic<bool> gLoggedPartialSamplerTable = false;
 		std::atomic<bool> gLoggedIndependentSamplerTable = false;
 
+		uint64_t PackAdapterLuid(LUID luid)
+		{
+			return (static_cast<uint64_t>(static_cast<uint32_t>(luid.HighPart)) << 32) |
+				   static_cast<uint64_t>(luid.LowPart);
+		}
+
+		struct DeviceTextureCache
+		{
+			ComPtr<ID3D12Device> device;
+			std::unordered_map<std::string, std::unique_ptr<TextureGPU>> textures;
+		};
+
 		std::mutex gTextureMutex;
-		std::unordered_map<ID3D12Device*, std::unordered_map<std::string, std::unique_ptr<TextureGPU>>> gTextures;
+		// Keyed by adapter LUID so wrapper layers (e.g. ReShade) and native D3D12Device pointers
+		// share one texture cache instead of splitting or duplicating uploads.
+		std::unordered_map<uint64_t, DeviceTextureCache> gTextures;
 		//replaced textures stay alive for a while: recorded command lists and descriptor copies may still
 		//reference them. They used to stay until shutdown, leaking a full texture per changed DDS reload.
 		struct RetiredTexture
@@ -557,7 +571,10 @@ namespace ShaderResourceRuntime
 			}
 
 			std::lock_guard<std::mutex> lock(gTextureMutex);
-			auto& cachedEntry = gTextures[device][disk.id];
+			DeviceTextureCache& cache = gTextures[PackAdapterLuid(device->GetAdapterLuid())];
+			if (!cache.device)
+				cache.device = device;
+			auto& cachedEntry = cache.textures[disk.id];
 
 			if (!cachedEntry)
 				cachedEntry = std::make_unique<TextureGPU>();
@@ -1795,11 +1812,12 @@ namespace ShaderResourceRuntime
 		if (!device)
 			return;
 
+		const uint64_t adapterLuid = PackAdapterLuid(device->GetAdapterLuid());
 		const std::vector<ShaderResource::TextureDisk> disks = DatabaseShaderResources::CopyShaderResources();
 		std::vector<const ShaderResource::TextureDisk*> pending;
 		{
 			std::lock_guard<std::mutex> lock(gTextureMutex);
-			const auto deviceTextures = gTextures.find(device);
+			const auto deviceTextures = gTextures.find(adapterLuid);
 			std::unordered_set<std::string> pendingIds;
 			for (const ShaderResource::TextureDisk& disk : disks)
 			{
@@ -1808,8 +1826,8 @@ namespace ShaderResourceRuntime
 					continue;
 				if (deviceTextures != gTextures.end())
 				{
-					const auto existing = deviceTextures->second.find(disk.id);
-					if (existing != deviceTextures->second.end() && existing->second->texture)
+					const auto existing = deviceTextures->second.textures.find(disk.id);
+					if (existing != deviceTextures->second.textures.end() && existing->second->texture)
 						continue;
 				}
 				pending.push_back(&disk);
@@ -1842,8 +1860,11 @@ namespace ShaderResourceRuntime
 			//a render pass may have created it meanwhile, with its upload in a game command list.
 			{
 				std::lock_guard<std::mutex> lock(gTextureMutex);
-				const auto existing = gTextures[device].find(disk->id);
-				if (existing != gTextures[device].end() && existing->second->texture)
+				DeviceTextureCache& cache = gTextures[adapterLuid];
+				if (!cache.device)
+					cache.device = device;
+				const auto existing = cache.textures.find(disk->id);
+				if (existing != cache.textures.end() && existing->second->texture)
 					continue;
 			}
 			TextureGPU* texture = GetOrCreateTexture(device, commandList.Get(), *disk, error);
@@ -1902,13 +1923,14 @@ namespace ShaderResourceRuntime
 		DatabaseShaderResources::RefreshShaderResources();
 
 		//retire textures whose file changed or disappeared; LoadTextures then uploads the new and changed ones.
-		std::vector<ID3D12Device*> devices;
+		std::vector<ComPtr<ID3D12Device>> devices;
 		{
 			std::lock_guard<std::mutex> lock(gTextureMutex);
-			for (auto& [device, textures] : gTextures)
+			for (auto& [adapterLuid, cache] : gTextures)
 			{
-				devices.push_back(device);
-				for (auto texture = textures.begin(); texture != textures.end();)
+				if (cache.device)
+					devices.push_back(cache.device);
+				for (auto texture = cache.textures.begin(); texture != cache.textures.end();)
 				{
 					const ShaderResource::TextureDisk* disk = DatabaseShaderResources::FindShaderResourceById(texture->first);
 					std::error_code fileError;
@@ -1922,24 +1944,24 @@ namespace ShaderResourceRuntime
 						continue;
 					}
 					gRetiredTextures.push_back({GetTickCount64(), std::move(texture->second)});
-					texture = textures.erase(texture);
+					texture = cache.textures.erase(texture);
 				}
 			}
 		}
 
-		for (ID3D12Device* device : devices)
-			LoadTextures(device);
+		for (const ComPtr<ID3D12Device>& device : devices)
+			LoadTextures(device.Get());
 		gTextureGeneration.fetch_add(1, std::memory_order_acq_rel);
 	}
 
-	bool FindTextureShaderResourceView(ID3D12Device* device, const std::string& resourceId, D3D12_CPU_DESCRIPTOR_HANDLE& outShaderResourceView)
+	bool FindTextureShaderResourceView(uint64_t adapterLuid, const std::string& resourceId, D3D12_CPU_DESCRIPTOR_HANDLE& outShaderResourceView)
 	{
 		std::lock_guard<std::mutex> lock(gTextureMutex);
-		const auto deviceTextures = gTextures.find(device);
+		const auto deviceTextures = gTextures.find(adapterLuid);
 		if (deviceTextures == gTextures.end())
 			return false;
-		const auto texture = deviceTextures->second.find(resourceId);
-		if (texture == deviceTextures->second.end() || !texture->second->uploaded)
+		const auto texture = deviceTextures->second.textures.find(resourceId);
+		if (texture == deviceTextures->second.textures.end() || !texture->second->uploaded)
 			return false;
 		outShaderResourceView = texture->second->shaderResourceViewHeap->GetCPUDescriptorHandleForHeapStart();
 		return true;
@@ -2179,9 +2201,9 @@ namespace ShaderResourceRuntime
 			return lastBytes.load(std::memory_order_relaxed);
 
 		uint64_t bytes = 0;
-		for (const auto& device : gTextures)
+		for (const auto& entry : gTextures)
 		{
-			for (const auto& texture : device.second)
+			for (const auto& texture : entry.second.textures)
 			{
 				if (texture.second && texture.second->texture)
 					bytes += texture.second->allocationBytes;
