@@ -79,12 +79,12 @@ Choose **one** ZIP for your preset. Extract either ZIP into the game root,
 the folder containing `End`. With Vortex, install one version and deploy it.
 
 - **Standalone** (`-standalone.zip`) puts `dsound.dll` beside `ff7rebirth_.exe`
-  in `End/Binaries/Win64`. The game starts it independently. A compatible
-  [reLink](https://github.com/SkylerWallace/reLink) with `RF_Attach` support
+  in `End/Binaries/Win64`. The game starts it independently. If you also have
+  [reLink](https://github.com/SkylerWallace/reLink) 2.3.0 or newer, it
   adds the same live settings and shader editor controls described below.
 - **reLink required** (`-reLink.zip`) puts the same DLL in
-  `End/Mods/ShaderInjector`. reLink starts it using `RF_StartDual`. Only
-  this layout supports per-profile startup changes.
+  `End/Mods/ShaderInjector`. It needs reLink 2.3.0 or newer, which starts
+  it. Only this layout supports per-profile startup changes.
 
 In **Options → Mods**, compatible reLink versions can also disable a
 manually installed standalone DLL for all profiles by renaming it to

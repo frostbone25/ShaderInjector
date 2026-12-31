@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <mutex>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 
 #include "inicpp.h"
@@ -175,6 +176,18 @@ namespace ShaderInjectorIO
 			injectorSettingsINI[settingsSectionShaderConfiguration][settingsNameSelectedPreset] = Globals::gSelectedPreset;
 	}
 
+	//inicpp opens files by plain char path, which fails past MAX_PATH and for characters outside the ANSI code page.
+	//an unreadable file throws, so a save fails instead of replacing the file with a single option.
+	static void LoadInjectorSettings(ini::IniFile& injectorSettingsINI, const std::string& injectorSettingsPath)
+	{
+		std::string settingsText;
+
+		if (!ReadTextFile(injectorSettingsPath, settingsText))
+			throw std::runtime_error("injector settings could not be read");
+
+		injectorSettingsINI.decode(settingsText);
+	}
+
 	bool ReadInjectorSettings()
 	{
 		const std::string injectorSettingsPath = GetInjectorSettingsPath();
@@ -182,7 +195,7 @@ namespace ShaderInjectorIO
 		// A preset can supply immutable defaults. Never edit the deployed copy
 		// or replace a player's settings during an update or layout change.
 		if (!FileExists(injectorSettingsPath))
-			CopyFileA((injectorSettingsPath + ".defaults").c_str(), injectorSettingsPath.c_str(), TRUE);
+			CopyFileIfMissing(injectorSettingsPath + ".defaults", injectorSettingsPath);
 
 		if (!FileExists(injectorSettingsPath))
 		{
@@ -194,7 +207,7 @@ namespace ShaderInjectorIO
 		{
 			ini::IniFile injectorSettingsINI;
 			//load each value with the current global as its fallback, then apply the complete snapshot below.
-			injectorSettingsINI.load(injectorSettingsPath);
+			LoadInjectorSettings(injectorSettingsINI, injectorSettingsPath);
 
 			//read menu state first, using current globals whenever a key is missing.
 			const int keyOpenShaderInjectorGUI = ReadIniValueOrDefault(injectorSettingsINI, settingsSectionInjector, settingsNameOpenMenuKey, Globals::keyOpenShaderInjectorGUI.load());
@@ -368,7 +381,7 @@ namespace ShaderInjectorIO
 
 			//start from the existing file so unrelated sections and keys remain available to other versions.
 			if (FileExists(injectorSettingsPath))
-				injectorSettingsINI.load(injectorSettingsPath);
+				LoadInjectorSettings(injectorSettingsINI, injectorSettingsPath);
 
 			PopulateInjectorSettings(injectorSettingsINI);
 
@@ -455,7 +468,7 @@ namespace ShaderInjectorIO
 
 			//save only the mode so switching views preserves other settings already stored on disk.
 			if (FileExists(injectorSettingsPath))
-				injectorSettingsINI.load(injectorSettingsPath);
+				LoadInjectorSettings(injectorSettingsINI, injectorSettingsPath);
 
 			const int menuModeValue = static_cast<int>(advancedMode);
 
@@ -490,7 +503,7 @@ namespace ShaderInjectorIO
 			ini::IniFile injectorSettingsINI;
 
 			if (FileExists(injectorSettingsPath))
-				injectorSettingsINI.load(injectorSettingsPath);
+				LoadInjectorSettings(injectorSettingsINI, injectorSettingsPath);
 
 			//clamp the UI value before saving so the next startup reads a supported scale.
 			const float clampedMenuScale = (std::clamp)(menuScale, 0.5f, 4.0f);
@@ -517,6 +530,7 @@ namespace ShaderInjectorIO
 
 	bool WriteInjectorFastShaderCompilation(bool enabled)
 	{
+		const std::lock_guard lock(settingsWriteMutex);
 		const std::string injectorSettingsPath = GetInjectorSettingsPath();
 
 		try
@@ -525,7 +539,7 @@ namespace ShaderInjectorIO
 
 			//save only this option so settings the user has not saved stay as they are on disk.
 			if (FileExists(injectorSettingsPath))
-				injectorSettingsINI.load(injectorSettingsPath);
+				LoadInjectorSettings(injectorSettingsINI, injectorSettingsPath);
 
 			injectorSettingsINI[settingsSectionShaderCompiler][settingsNameFastShaderCompilation] = enabled;
 
@@ -559,7 +573,7 @@ namespace ShaderInjectorIO
 
 			//save only the preset so a selection never rewrites settings the user has not saved.
 			if (FileExists(injectorSettingsPath))
-				injectorSettingsINI.load(injectorSettingsPath);
+				LoadInjectorSettings(injectorSettingsINI, injectorSettingsPath);
 
 			injectorSettingsINI[settingsSectionShaderConfiguration][settingsNameSelectedPreset] = selectedPreset;
 

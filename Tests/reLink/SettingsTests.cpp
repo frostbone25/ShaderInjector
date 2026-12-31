@@ -1,6 +1,7 @@
 #include "Integration/reLink/Settings.hpp"
 #include <cassert>
 #include <cstdio>
+#include <filesystem>
 #include "inicpp.h"
 
 void ShaderInjectorIO::WriteToLogFile(const std::string&) {}
@@ -9,12 +10,38 @@ void ShaderInjectorIO::WriteToLogFileError(const std::string&) {}
 
 static int refreshes;
 void HookD3D12::MarkShaderTargetApplyDirty() { ++refreshes; }
-std::string ShaderInjectorIO::GetInjectorSettingsPath() { return "test-settings.ini"; }
+static std::string settingsPath = "test-settings.ini";
+std::string ShaderInjectorIO::GetInjectorSettingsPath() { return settingsPath; }
+
+// Install folders can hold any character or pass MAX_PATH. Defaults must seed there, load, and survive a save.
+static void TestSettingsFolder(const std::filesystem::path& folder)
+{
+	using namespace ShaderInjectorIO;
+	const auto previous = settingsPath;
+	settingsPath = (std::filesystem::absolute(folder) / "ShaderInjector.ini").u8string();
+	assert(std::filesystem::create_directories(FileSystemPath(settingsPath).parent_path()));
+	assert(WriteTextFile(settingsPath + ".defaults", "[InjectorSettings]\r\nOpenMenuKey=70\r\nToggleInjectorKey=71\r\n[Other]\r\nKeep=123\r\n"));
+	assert(ReadInjectorSettings() && FileExists(settingsPath));
+	assert(Globals::keyOpenShaderInjectorGUI == 70 && Globals::keyToggleShaderInjector == 71);
+	assert(WriteInjectorFastShaderCompilation(true) && WriteInjectorMenuKey(72));
+	std::string text;
+	ini::IniFile disk;
+	assert(ReadTextFile(settingsPath, text));
+	disk.decode(text);
+	assert(disk["InjectorSettings"]["OpenMenuKey"].as<int>() == 72 && disk["InjectorSettings"]["ToggleInjectorKey"].as<int>() == 71);
+	assert(disk["ShaderCompiler"]["FastShaderCompilation"].as<bool>() && disk["Other"]["Keep"].as<int>() == 123);
+	settingsPath = previous;
+	Globals::keyOpenShaderInjectorGUI = VK_INSERT;
+	Globals::keyToggleShaderInjector = VK_DELETE;
+	Globals::gFastShaderCompilation = false;
+}
 
 static const RF_SettingsPage* registered;
 void TestSettings(RF_DualHost host)
 {
 	using namespace ShaderInjectorIO;
+	TestSettingsFolder(L"Spiele M\u00fcller \u30b2\u30fc\u30e0");
+	TestSettingsFolder(std::filesystem::path(std::wstring(120, L'x')) / std::wstring(120, L'y'));
 	const auto path = GetInjectorSettingsPath();
 	assert(!FileExists(path));
 	assert(WriteTextFile(path + ".defaults", "[InjectorSettings]\nOpenMenuKey=45\nMenuOpen=false\n[Other]\nKeep=123\n"));
@@ -74,6 +101,18 @@ void TestSettings(RF_DualHost host)
 	assert(call(2, RF_HOTKEY_PRESS) == 0 && !Globals::gShowShaderInjectorGUI);
 	ShaderInjectorSettings::ProcessShortcut();
 	assert(Globals::gShowShaderInjectorGUI && !rf::ImGuiOverlay::Requested());
+	// Without an overlay, both shortcuts close the menu and neither can open it.
+	for (int row : {2, 3})
+	{
+		Globals::gShowShaderInjectorGUI = true;
+		assert(call(row, RF_HOTKEY_PRESS) == 0);
+		ShaderInjectorSettings::ProcessShortcutWithoutOverlay();
+		assert(!Globals::gShowShaderInjectorGUI);
+		assert(call(row, RF_HOTKEY_PRESS) == 0);
+		ShaderInjectorSettings::ProcessShortcutWithoutOverlay();
+		ShaderInjectorSettings::ProcessShortcut();
+		assert(!Globals::gShowShaderInjectorGUI);
+	}
 	Globals::gShowShaderInjectorGUI = false;
 	rf::ImGuiOverlay::Ready(true);
 	assert(call(3, RF_HOTKEY_PRESS) == 0);

@@ -172,6 +172,13 @@
   <ItemGroup>
     <ClInclude Include="RenderPass\Runtime\ShaderPatchBinding.h" />
     <ClInclude Include="Integration\reLink\Settings.hpp" />
+    <ClInclude Include="Integration\reLink\sdk\Archives.h" />
+    <ClInclude Include="Integration\reLink\sdk\DualMode.h" />
+    <ClInclude Include="Integration\reLink\sdk\DualMode.hpp" />
+    <ClInclude Include="Integration\reLink\sdk\ImGuiOverlay.hpp" />
+    <ClInclude Include="Integration\reLink\sdk\Overlay.hpp" />
+    <ClInclude Include="Integration\reLink\sdk\OverlayUI.h" />
+    <ClInclude Include="Integration\reLink\sdk\SettingsPage.h" />
     <ClInclude Include="RenderPass\RenderPassExpandedRootSignature.h" />
     <ClInclude Include="ShaderPatch\ShaderPatchCache.h" />
     <ClInclude Include="ShaderResource\Runtime\DescriptorHeapReserve.h" />

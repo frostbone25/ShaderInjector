@@ -273,6 +273,7 @@ namespace HookD3D12
 		if (gOverlayRenderingDisabled)
 		{
 			rf::ImGuiOverlay::Ready(false);
+			ShaderInjectorSettings::ProcessShortcutWithoutOverlay();
 			return CallOriginalPresent();
 		}
 

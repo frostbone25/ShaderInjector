@@ -85,6 +85,15 @@
     <Filter Include="Input">
       <UniqueIdentifier>{8f3eaaf5-8f99-4f2e-a44e-1f8254bbaf76}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Integration">
+      <UniqueIdentifier>{3c1d7b52-0f4e-4a86-9d2b-6e85a1f07c43}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Integration\reLink">
+      <UniqueIdentifier>{b7e92f16-58ad-4c3f-8e71-2d90c64ba5f8}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Integration\reLink\sdk">
+      <UniqueIdentifier>{e05a4c9d-7b63-4f12-a3d8-91c7f26e0b5a}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="RenderPass\Runtime\ShaderPatchBinding.h">
@@ -143,6 +152,30 @@
     </ClInclude>
     <ClInclude Include="Input\HookInput.h">
       <Filter>Input</Filter>
+    </ClInclude>
+    <ClInclude Include="Integration\reLink\Settings.hpp">
+      <Filter>Integration\reLink</Filter>
+    </ClInclude>
+    <ClInclude Include="Integration\reLink\sdk\Archives.h">
+      <Filter>Integration\reLink\sdk</Filter>
+    </ClInclude>
+    <ClInclude Include="Integration\reLink\sdk\DualMode.h">
+      <Filter>Integration\reLink\sdk</Filter>
+    </ClInclude>
+    <ClInclude Include="Integration\reLink\sdk\DualMode.hpp">
+      <Filter>Integration\reLink\sdk</Filter>
+    </ClInclude>
+    <ClInclude Include="Integration\reLink\sdk\ImGuiOverlay.hpp">
+      <Filter>Integration\reLink\sdk</Filter>
+    </ClInclude>
+    <ClInclude Include="Integration\reLink\sdk\Overlay.hpp">
+      <Filter>Integration\reLink\sdk</Filter>
+    </ClInclude>
+    <ClInclude Include="Integration\reLink\sdk\OverlayUI.h">
+      <Filter>Integration\reLink\sdk</Filter>
+    </ClInclude>
+    <ClInclude Include="Integration\reLink\sdk\SettingsPage.h">
+      <Filter>Integration\reLink\sdk</Filter>
     </ClInclude>
     <ClInclude Include="ShaderInjectorVersion.h">
       <Filter>Header Files</Filter>

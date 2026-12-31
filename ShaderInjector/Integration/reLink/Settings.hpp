@@ -49,6 +49,13 @@ namespace ShaderInjectorSettings
 			Globals::gShowShaderInjectorGUI = !Globals::gShowShaderInjectorGUI;
 	}
 
+	// While the overlay cannot draw, a request can only close the menu. An open
+	// menu keeps input away from the game, so it must not get stuck.
+	inline void ProcessShortcutWithoutOverlay()
+	{
+		if (pendingMenu.exchange(0)) Globals::gShowShaderInjectorGUI = false;
+	}
+
 	template<auto& binding, auto save, auto press>
 	inline int Shortcut(int code, const wchar_t*, wchar_t*, uint32_t) noexcept
 	{
