@@ -1013,6 +1013,9 @@
     <ClCompile Include="ShaderPatch\ShaderPatchRuntime.cpp">
       <Filter>ShaderPatch</Filter>
     </ClCompile>
+    <ClCompile Include="ShaderPatch\DxpRuntimeCompat.cpp">
+      <Filter>ShaderPatch</Filter>
+    </ClCompile>
     <ClCompile Include="ShaderPatch\Recipe.cpp">
       <Filter>ShaderPatch</Filter>
     </ClCompile>
