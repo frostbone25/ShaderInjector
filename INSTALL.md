@@ -6,7 +6,7 @@
 
 For Linux Users specifically, if you are trying to run this mod on Linux most of the installation steps 1 and 2 are roughly the same except before step 3 you need to introduce additional launch commands/trickery to ensure that everything runs. [Please follow the guide here to do so](https://github.com/frostbone25/ShaderInjector/blob/main/Solutions.md#linux-support)
 
-# [reLink Mod Loader Version](#relink-version)
+# [reLink Mod Loader Version](#install-relink-mod-loader-version)
 
 For users who are using reLink version. Otherwise continue reading if you are installing the regular version.
 
@@ -134,7 +134,7 @@ You shouldn't need to touch the injector again and you can play with everything 
 
 
 
-# reLink Mod Loader Version
+# Install: reLink Mod Loader Version
 
 ## Step 1: Delete Game Shader Cache
 
