@@ -4,6 +4,8 @@
 
 # [Linux Users](https://github.com/frostbone25/ShaderInjector/blob/main/Solutions.md#linux-support)
 
+# [Relink Users](#relink-version)
+
 For Linux Users specifically, if you are trying to run this mod on Linux most of the installation steps 1 and 2 are roughly the same except before step 3 you need to introduce additional launch commands/trickery to ensure that everything runs. [Please follow the guide here to do so](https://github.com/frostbone25/ShaderInjector/blob/main/Solutions.md#linux-support)
 
 # Installation Guide
@@ -35,21 +37,6 @@ Anyway Let's start!
 
 # Step 1: Delete Game Shader Cache
 
-**Using reLink with shader cache revision support?** Skip the manual deletion
-and install either ZIP. On the next normal launch, reLink requests a rebuild
-for the first installation or a changed shader revision. It leaves an
-already missing cache alone. Wait for the game to finish shader preparation.
-
-For troubleshooting, open **Options → Mods → Shader Injector → Rebuild Shader
-Cache on Next Launch** and choose **Schedule**. Close the game and start it
-again with reLink. The game rebuilds its shared cache during startup, which
-may take longer than usual. This action is optional and requires a compatible
-version of reLink.
-
-Without reLink, with older builds, or if reLink reports a deferred reset,
-follow the manual instructions below with the game closed. Shader Injector
-needs to observe shader creation to discover replacements.
-
 Shader Cache for Final Fantasy 7 Rebirth is stored in this path...
 
 ```
@@ -75,13 +62,102 @@ You will see a ```D3DDriverByteCodeBlob``` file, **simply delete it!**
 
 # Step 2: Install the Mod
 
-Choose **one** ZIP for your preset. Extract either ZIP into the game root,
+#### Steam Quick Tip
+If you are on steam a quick shortcut to the game directory is by right-clicking on the game, and clicking ```Manage > Browse Local Files```.
+
+![quick-tip-steam](GithubContent/InstallLegacyPreV2/quick-tip-steam.png)
+
+### Open Game Directory
+
+Installation is simple, we will navigate to where the game is installed on your machine and drop the files into ```~steamapps/common/FINAL FANTASY VII REBIRTH/End/Binaries/Win64```. 
+
+First find your ```SteamLibrary``` or ```steamapps``` folder and you'll want to find the game ```FINAL FANTASY VII REBIRTH```. Go through ```End``` folder, and then ```Binaries```, then finally ```Win64``` and you'll land where the files eventually will need to be placed in.
+
+<p float="left">
+    <img src="GithubContent/Install/step2-a1.png" width="32%" />
+    <img src="GithubContent/Install/step2-b1.png" width="32%" />
+    <img src="GithubContent/Install/step2-c1.png" width="32%" />
+</p>
+
+![step2-d1](GithubContent/InstallLegacyPreV2/step2-d1.png)
+
+**You should be landing here and see this exact layout.** This is where we will install our mod. Now from here open another window and navigate to where your mod was downloaded.
+
+<p float="left">
+    <img src="GithubContent/Install/step2-e1.png" width="49%" />
+    <img src="GithubContent/Install/step2-f1.png" width="49%" />
+</p>
+
+Open our zip file and copy or drag ```dsound.dll``` and ```ShaderInjector``` into the directory as shown.
+
+![step2-d1](GithubContent/InstallLegacyPreV2/step2-g1.png)
+
+Once both the ```dsound.dll``` and ```ShaderInjector``` folder is in the directory and it looks like this, we can now boot into the game!
+
+# Step 3: Boot into the Game
+
+Now we finally boot into the game, [deleting our shader cache](#step-1-delete-game-shader-cache) should trigger Shader compilation within the game as you see below...
+
+![step3-a1](GithubContent/Install/step3-a1.png)
+
+As the game compiles it's shaders you should see the shader injector menu pop up within a few seconds or more *(it might take longer it's usually delayed)*. If that happens it's a good sign and means the injector is installed, but just sit tight and let the game compile it's shaders. **DO NOT SKIP COMPILATION**
+
+**IMPORTANT NOTE:** When the progress bar reaches the end ***the game will temporarily freeze*** due to compiling a batch of pixel/vertex shaders right at the end. ***Just let it run/chug and it will eventually unfreeze fairly quickly.***
+
+Once we hit this stage, all we have to do is just wait a few more seconds to verify that the injector has replaced our shaders, and you should see a visual change in the menu + a frame spike/sutter when that happens *(this happens because it needs to generate a shader target)*.
+
+<p float="left">
+    <img src="GithubContent/Install/step3-b1.png" width="49%" />
+    <img src="GithubContent/Install/step3-c1.png" width="49%" />
+</p>
+
+You can see the shading change within the menu with the new shaders now loaded, and that means the mod is fully functional and working! To verify also after a few seconds you can open the ```Shader Targets``` menu and you should see loaded shader targets. If you are seeing this then this means the injector is working and that it is correctly finding shaders in the game.
+
+![step3-d1](GithubContent/Install/step3-d1.png)
+
+# Done!
+
+We are done! You can now continue playing the game either from here, or from a previous save you had. You can also close the game, and on reboots you should still see the new changes no matter where you are! *(Shader Injector digs through the cached PSOs and finds your shader replacement to apply changes)*. 
+
+Replacement Shaders should persist continously now even if you downgrade your game or upgrade *(from versions 1.0.0.0 - 1.0.0.5)* Beyond that you shouldn't need to setup anything else!
+
+![step4-done](GithubContent/Install/step4-done.jpg)
+
+**I would also like to point out that depending on where you are in the game, not all of the shaders will be loaded or have shader targets created for them at-least during setup** *(unless you go to a spot in the game that can collect all of those variants)*. In those situations when you go to a specific area and there is a modified shader that doesn't have a shader target generated for it, it will create one which might introduce a large frame spike/stutter when that happens. However once that passes it should not happen again as the shader target is now created and on subsequent playthroughs the shaders will re-use the data from the shader target easily.
+
+You shouldn't need to touch the injector again and you can play with everything setup!
+
+
+
+
+
+
+# reLink Version
+
+## Step 1: Delete Game Shader Cache
+
+If you are installing the mod manually you can ignore this. 
+
+**Using reLink with shader cache revision support?** Skip the manual deletion
+and install either ZIP. On the next normal launch, reLink requests a rebuild
+for the first installation or a changed shader revision. It leaves an
+already missing cache alone. Wait for the game to finish shader preparation.
+
+For troubleshooting, open **Options → Mods → Shader Injector → Rebuild Shader
+Cache on Next Launch** and choose **Schedule**. Close the game and start it
+again with reLink. The game rebuilds its shared cache during startup, which
+may take longer than usual. This action is optional and requires a compatible
+version of reLink.
+
+Without reLink, with older builds, or if reLink reports a deferred reset,
+follow the manual instructions below with the game closed. Shader Injector
+needs to observe shader creation to discover replacements.
+
+## Step 2: Install the Mod
+
+Choose the reLink ZIP for your preset. Extract either ZIP into the game root,
 the folder containing `End`. With Vortex, install one version and deploy it.
 
-- **Standalone** (`-standalone.zip`) puts `dsound.dll` beside `ff7rebirth_.exe`
-  in `End/Binaries/Win64`. The game starts it independently. If you also have
-  [reLink](https://github.com/SkylerWallace/reLink) 2.3.0 or newer, it
-  adds the same live settings and shader editor controls described below.
 - **reLink required** (`-reLink.zip`) puts the same DLL in
   `End/Mods/ShaderInjector`. It needs reLink 2.3.0 or newer, which starts
   it. Only this layout supports per-profile startup changes.
@@ -140,11 +216,6 @@ reopen the editor through Mods with a controller or press the assigned controlle
 shortcut. Enter, a mouse click, and the keyboard shortcut open the editor without
 taking the controller.
 
-#### Steam Quick Tip
-If you are on steam a quick shortcut to the game directory is by right-clicking on the game, and clicking ```Manage > Browse Local Files```.
-
-![quick-tip-steam](GithubContent/Install/quick-tip-steam.png)
-
 ### Open Game Directory
 
 Open the `FINAL FANTASY VII REBIRTH` folder. Extract the complete `End`
@@ -152,7 +223,7 @@ folder here and allow it to merge with the existing `End` folder.
 Verify that there is only one Shader Injector DLL at the location
 listed above for your download.
 
-# Step 3: Boot into the Game
+## Step 3: Boot into the Game
 
 Now we finally boot into the game, [deleting our shader cache](#step-1-delete-game-shader-cache) should trigger Shader compilation within the game as you see below...
 
@@ -173,14 +244,4 @@ You can see the shading change within the menu with the new shaders now loaded, 
 
 ![step3-d1](GithubContent/Install/step3-d1.png)
 
-# Done!
-
-We are done! You can now continue playing the game either from here, or from a previous save you had. You can also close the game, and on reboots you should still see the new changes no matter where you are! *(Shader Injector digs through the cached PSOs and finds your shader replacement to apply changes)*. 
-
-Replacement Shaders should persist continously now even if you downgrade your game or upgrade *(from versions 1.0.0.0 - 1.0.0.5)* Beyond that you shouldn't need to setup anything else!
-
-![step4-done](GithubContent/Install/step4-done.jpg)
-
-**I would also like to point out that depending on where you are in the game, not all of the shaders will be loaded or have shader targets created for them at-least during setup** *(unless you go to a spot in the game that can collect all of those variants)*. In those situations when you go to a specific area and there is a modified shader that doesn't have a shader target generated for it, it will create one which might introduce a large frame spike/stutter when that happens. However once that passes it should not happen again as the shader target is now created and on subsequent playthroughs the shaders will re-use the data from the shader target easily.
-
-You shouldn't need to touch the injector again and you can play with everything setup!
+## Done!

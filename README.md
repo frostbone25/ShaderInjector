@@ -99,3 +99,4 @@ People who have aided in the development of this project with testing or other v
 - [AMD FidelityFX](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) *(RCAS)*
 - [Luma](https://github.com/Filoppi/Luma-Framework)
 - [Catalyst](https://x.com/naadrius)
+- [Maximilian Dood](https://www.youtube.com/@Maximilian_Dood)

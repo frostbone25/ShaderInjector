@@ -1,360 +1,98 @@
 # Configuration Guide
 
-#### NOTE: 2.2.0+
+#### NOTE: this guide is being rewritten for 3.0 so bear with me...
 
-Starting with 2.2.0, while most of this guide is still applicable, there is now an in-menu UI called Shader Configuration, which parses many of the wired up pre-processor macros in the HLSL shaders. Allowing users to easily find/search and adjust parameters in-game without needing to tab out of the game, edit shader files, then tab back in to recompile shaders.
+#### [Configuration Guide for Legacy Versions Older than 3.0 Here](https://github.com/frostbone25/ShaderInjector/blob/main/ConfigurationGuide-Legacy.md)
+
+This is a configuration guide to help assist you with any tweaks you wish to make, either to fix problems or blemishes with the existing presets, or for building your own preset.
+
+**IMPORTANT NOTE:** that Shader Injector is designed to be standalone, not combo'd with ReShade. You can run both together, and ReShade does offer a wealth of image effects and filters over Shader Injector but it's critical to note that you don't need to have ReShade if you want to make any adjustments to the image rendered by Shader Injector. This is because many of the effects within Shader Injector that you add are already implemented and integrated properly within the Rendering Pipeline of the game. If further adjustments are needed to the final image the mod also already offers a suite of tools and effects natively that you can adjust/enable to make it exactly how you want it to be. 
+
+Fortunately that is what this guide is here to help with!
 
 #### Contents
 
 - [Maximum Visual Quality Configuration](#maximum-visual-quality-configuration)
-    - [SSGI / AO](#ssgi--ao)
-    - [Auto Exposure](#auto-exposure)
-    - [Tonemapping](#tonemapping)
-    - [Bloom](#bloom)
-- [Other Configuration Notes](#other-configuration-notes)
-    - [Image Adjustments](#image-adjustments)
-    - [Noise Reduction](#noise-reduction)
 
-**NOTE: This was written at the release of 2.0, with newer updates this might become more out of date but the general principles are the same.**
+## Presets
 
-With the release of 2.0 it comes with a whole suite of new shaders and features that drastically improve the lighting quality of the game! **However...**
+#### Preset: Performance
 
-**Some of the features and effects that are featured in screenshots or videos that you might have seen are disabled by default.** This is done for various reasons, the main one being performance. Some of these effects are still experimental and are quite heavy at the moment, I have done my best to optimize but to go further will require further updates in the future to make them much lighter to run. In addition some of them may have some visual problems. For instance the SSGI can add a lot of noise to the final image, or the Auto Exposure can flicker quite a bit.
+***This is the default preset that is used in Shader Injector 3.0.***
 
-With that said, even in my sessions I find most of the issues managable and performance on my system *(RTX 3080)* at native 1080p is acceptable. If you want the full visual splendor I will guide you on where to enable the features!
+It is tuned to be as ***lightweight as possible performance wise*** while still offering substantial visual enhancements to the base game. The preset is also tuned to be very ***faithful to the original game*** and it's artistic decisions, so no dramatic changes to color/boosting of sunlight or disabling of color grading. Whatever material/light/color properties are authored within scenes are what's authored, those don't change. 
 
-***As a final note for this section, [all shaders can be edited live](https://github.com/frostbone25/ShaderInjector/blob/main/LiveShaderEditing.md). You do not need to close or relaunch the game any time you make a change.***
+Performance also is the cleanest and simplest of the presets, and as a result in terms of visual stability is better
+
+#### Preset: Maximum Dood
+
+This builds on the Performance Preset from earlier by enabling more advanced lighting effects to the base game. It enables SSGI *(screen-space global illumination)*, Filters SSR *(Screen-Space Reflections )*, and Automatic Exposure and Local Exposure to better help balance the image in more varied lighting conditions. ***It is more demanding than the Performance Preset*** with these enabled effects so expect a hit.
+
+Just like performance preset, it is tuned to be very **faithful to the original game** and it's artistic decisions, so no dramatic changes to color/boosting of sunlight or disabling of color grading. Whatever material/light/color properties are authored within scenes are what's authored, those don't change.
+
+#### Preset: Mod Author
+
+This is my own personal preset *(hence Mod Author)* that is tuned for my preferences. It offers a lot more visual enhancements than Maximum Dood, but does make artistic changes to the game. Sunlight Intensity boosted; Color Grading disabled; Psycho Tonemap; Graduated ND Filter; Bloom Increasd and composited with energy-conservation; Lens Flares/Glare enabled; Contact Shadows Maxed out *(Psycho Quality)*; Fog density increased, etc.
+
+***The larger amount of visual enhancements over Maximum Dood does make this preset more demanding performance wise***, but also some of these enhancements can be prone to visual flaws and blemishes to the final image. *(More flickers/noise/artifacts in the final image, or other potential visual bugs)*.
+
+#### HDR
+
+By default HDR post process shader variants are be used when it is enabled in your game. The settings for adjusting it are located here in this category.
+
+## Brightness
+
+If you are not satisfied with Image Brightness, either it's too bright or too dark then this section is for you. The final rendered image "brightness" issues many players have can be attributed to many things *(i.e. The actual Exposure effects, corrections to lighting/reflection accuracy that can leaves certain areas darker than the original, etc.)
+
+#### Automatic Exposure
+
+Automatic Exposure gradually changes over time the brightness of the entire image to balance the final image. If an image is too overexposed *(bright)* Auto Exposure knocks it down *(darkens)*, and If an image is too underexposed *(dark)* it raises it *(brightens)* to a more even level. This is enabled by default on Maximum Dood and Mod Author. You can control how much it brightens/darkens and how fast it does it.
+
+#### Local Exposure
+
+Local Exposure changes the brightness of specific parts of the image. Overexposed highlights get dropped in exposure, and areas in shadow get raised in exposure. This functions almost like inverse bloom, and retains contrast in many areas but it can be prone to dark "halos" around bright highlights or particles.
+
+#### Lighting
+
+In the lighting category these are controls over the different lighting aspects of the games rendering. For instance you can boost the directional light *(sun)* intensity, or the intensity of local lights *(lamps, flashlights, torches, etc.)*, or the intensity of the baked ambient lighting or reflections.
+
+#### Image Adjustments: Brightness
+
+In the Image Adjustments category there are controls over overall image brightness, gamma, and contrast that you can adjust to suit your needs.
+
+## Color
+
+#### Saturation
+
+Saturation controls how "strong" colors can be in an image. ***By default none of the presets make any adjustments to saturation***. 
+
+If you want to reduce or increase the level of saturation the controls are here.
+
+#### Vibrance
+
+Vibrance is similar to saturation, but more controls how "many" colors can appear in an image *(not really making colors stronger)*. ***By default none of the presets make any adjustments to vibrance***. 
+
+If you want to reduce or increase the level of vibrance the controls are here.
+
+#### White Balance / Tint
+
+White Balance gives you control over how warm *(yellow/orange)* or cold *(blue)* the final image has. ***By default none of the presets make any adjustments to white balance/tint***. 
+
+If the image is too cold *(blue)* for you, you can increase the white balance value to make it warmer *(more yellow/orange)*. If the image is too warm for you *(yellow/orange)*, you can increase the white balance value to make it colder *(blue)*.
 
 <p float="left">
-    <img src="GithubContent/LiveShaderEditing/directory-game.png" width="24%" />
-    <img src="GithubContent/LiveShaderEditing/directory-shader-injector.png" width="24%" />
-    <img src="GithubContent/LiveShaderEditing/directory-modified-shaders.png" width="24%" />
-    <img src="GithubContent/LiveShaderEditing/directory-includes.png" width="24%" />
+    <img src="GithubContent/ConfigurationGuide300/white-balance-warm.jpg" width="49%" />
+    <img src="GithubContent/ConfigurationGuide300/white-balance-cold.jpg" width="49%" />
 </p>
 
-The raw .hlsl shader source code files are located in ```(game directory)/ShaderInjector/ModifiedShaders```. 
+*Left: Mod Author Preset with Warmer White Balance Adjustment | Right: Mod Author Preset with Colder White Balance Adjustment*
 
-# Maximum Visual Quality Configuration
+## Vignette
 
-**NOTE: This is for 2.x versions!** | By default as of 2.0 SSGI and it's AO counterpart along with auto exposure are disabled. In 2.1 they are also disabled by default in the performance preset *(but not the maximum quality)*. To match the visual fidelity as seen in promotional screenshots and videos heres how to enable them.
+#### Original Game Vignette
 
-### SSGI / AO
+The original game uses a more common radial vignette darkening corners of the image. Enabled by default on Performance preset; disabled on Maximum Dood and Mod Author.
 
-```
-~FINAL FANTASY VII REBIRTH\End\Binaries\Win64\ShaderInjector\ModifiedShaders\Includes\ComputeShaderPass_ReflectionEnvironment.hlsl
-```
+#### Graduated ND Filter
 
-Open this file in a text/code editor and you'll find the following fields...
-
-```GLSL
-//#define SSGI_AMBIENT_OCCLUSION
-
-//#define SSGI_BOUNCE_LIGHT
-```
-
-To enable them, just simply get rid of the two forward slashes on each of them like so...
-
-```GLSL
-#define SSGI_AMBIENT_OCCLUSION
-
-#define SSGI_BOUNCE_LIGHT
-```
-
-***NOTE: If you don't like the noise introduced by ```SSGI_BOUNCE_LIGHT``` you can leave it disabled and just enable ```SSGI_AMBIENT_OCCLUSION``` to get the massively improved occlusion.***
-
-Save changes to the file and tab or open the game back up, and click ```Recompile All```.
-
-![recompile-all](GithubContent/LiveShaderEditing/recompile-all.png)
-
-You should see immediate visual changes after compilation completes, with more visible ambient occlusion and local bounce light from direct lighting sources!
-
-If you do not be sure to check for compilation errors in the runtime logs at the bottom of the ShaderInjector window. If there are that means you have created an error due to improper syntax by not following instructions or you accidentally added/removed a character that the compiler can't resolve. So undo your changes until the shader can compile again, by default all shaders can compile successfully.
-
-*NOTE: Some of these effects are known to be noisy. This will be improved in future updates as currently I cannot introduce dedicated filtering passes, [but here is the section that you can follow to reduce the noise contribution from those effects.](#noise-reduction)*
-
-### Auto Exposure
-
-```
-~FINAL FANTASY VII REBIRTH\End\Binaries\Win64\ShaderInjector\ModifiedShaders\Includes\PixelShaderPass_PostProcessFinal.hlsl
-```
-
-Open this file in a text/code editor and you'll find the following fields...
-
-```GLSL
-//#define AUTO_EXPOSURE
-```
-
-To enable them, just simply get rid of the two forward slashes on each of them like so...
-
-```GLSL
-#define AUTO_EXPOSURE
-```
-
-Save changes to the file and tab or open the game back up, and click ```Recompile All```.
-
-![recompile-all](GithubContent/LiveShaderEditing/recompile-all.png)
-
-You should see immediate visual changes after compilation completes, with shadowed areas becoming brighter, and brighter areas becoming darker for an overall more consistent exposure.
-
-If you do not be sure to check for compilation errors in the runtime logs at the bottom of the ShaderInjector window. If there are that means you have created an error due to improper syntax by not following instructions or you accidentally added/removed a character that the compiler can't resolve. So undo your changes until the shader can compile again, by default all shaders can compile successfully.
-
-#### Auto Exposure Notes
-
-The current implemetation is still experimental, and is unfortunately slow and prone to flicker. In future updates this should get resolved but it will take some work so in the meantime this is what you can do.
-
-For reducing flicker you have 3 options, the first one being that you can increase the "grid points" that are taken of the overall image.
-```GLSL
-//more samples = more stable auto exposure (less flicker) but can be slower
-//less samples = less stable auto exposure (more flicker) but faster
-#define AUTO_EXPOSURE_GRID_X 16
-#define AUTO_EXPOSURE_GRID_Y 16
-```
-
-The other is you can increase or decrease the concentration of these points which can help for no performance cost.
-By default 1.0 means it will do an average of the entire framebuffer, and values closer to zero will be more focused towards the very center of the screen. If you want stability I recomend increasing up to 1.0.
-```GLSL
-#define AUTO_EXPOSURE_CENTER_FOCUS     0.5
-```
-
-Lastly if you are still not satisfied, ultimately you can just disable the auto exposure effect entirely which will eliminate the flicker.
-
-```GLSL
-//#define AUTO_EXPOSURE
-```
-
-The other note is that you can also control the maximum ranges at which the auto exposure can brighten or darken the final image. In areas of brightness, ```AUTO_EXPOSURE_MIN_EV``` controls how far the auto exposure can darken the image in order to retain a consistent exposure. In areas of darkness ```AUTO_EXPOSURE_MAX_EV``` controls how far the auto exposure can brighten the image in order to retain a consistent exposure.
-```GLSL
-#define AUTO_EXPOSURE_MIN_EV          -6.0
-#define AUTO_EXPOSURE_MAX_EV           1.0
-```
-
-### Tonemapping
-
-In **Shader Configuration**, open **Post Processing | Tonemapping / HDR**, select a **Tonemap Type**, then click **Apply Property Changes**. Each selection enables its corresponding shader define and disables the other tonemap choices. **All options off** uses the original game tonemapping. **TONEMAP_NONE** selects the raw framebuffer mode.
-
-In Advanced Mode, click a shader toggle's label and open **Selected Property**. Choose an **Enum Type** to add that toggle to a dropdown. To edit an existing member, click the dropdown's label and pick the shader toggle under **Enum Member**. Choose **(NO ENUM TYPE)** to make it a standalone toggle again.
-
-To author a dropdown directly in HLSL, give each boolean define the same enum type name and category.
-
-```hlsl
-// [CONFIG CATEGORY]: Post Processing | Tonemapping / HDR
-// [CONFIG ENUM]: Tonemap Type
-// #define TONEMAP_NONE
-
-// [CONFIG CATEGORY]: Post Processing | Tonemapping / HDR
-// [CONFIG ENUM]: Tonemap Type
-// #define TONEMAP_GRAN_TURISMO_7
-```
-
-Click **Reload Properties** after editing the annotations or if an older catalog still shows the individual switches. In Advanced Mode, open **Configuration Setup > Shader Enums** and select a **Recognized Enum Type**. Edit **Enum Type** and click **Rename Enum Type** to update the member annotations. Edit **Variable Name** and click **Save Variable Name** to change the label shown next to the dropdown.
-
-#### Setting descriptions
-
-The comment lines directly above a `#define` are the text shown when you hover over the setting. Keep it casual and simple, one thought per line, then an empty `//` line and a one-word performance rating.
-
-```hlsl
-//(ENABLE_CONTACT_SHADOWS ONLY)
-//this directly controls the quality of the contact shadows, the more the better!
-//HIGHER VALUES: better quality shadows, less noise (more stable), and denser but expensive performance
-//LOWER VALUES: lower quality shadows, more noise (less stable), and lighter but cheaper performance
-//
-//PERFORMANCE IMPACT: High
-```
-
-If the setting only works when another one is on, put that first, like `(ENABLE_CONTACT_SHADOWS ONLY)`.
-
-| Rating | Meaning (1080p, RTX 3080) |
-| --- | --- |
-| None | No measurable cost |
-| Low | Up to about 0.1 ms per frame |
-| Moderate | About 0.1 to 0.4 ms per frame |
-| High | More than that, or easily reached by raising the value |
-
-A completely blank line (without `//`) ends the description, so notes above a blank line do not appear in the menu.
-
-#### Tonemap Screenshots
-
-*NOTE: Click to open each one in a new tab and flip back and fourth between them to find which one you prefer.*
-
-| Game Default                                              | TONEMAP_NONE                                           | TONEMAP_GRAN_TURISMO_7                                | TONEMAP_AGX                                           | TONEMAP_UCHIMURA                                           | TONEMAP_REINHARD                                           | TONEMAP_REINHARD2                                           | TONEMAP_UNCHARTED2                                           | TONEMAP_ACES                                           | TONEMAP_ACES_FITTED                                          | TONEMAP_FILMIC                                           | TONEMAP_UNREAL_3                                          | TONEMAP_KHRONOS_NEUTRAL                                   | TONEMAP_LOTTES                                           | TONEMAP_EXPONENTIAL                                   | TONEMAP_EXPONENTIAL_SQUARED                               | TONEMAP_MGSV                                           | TONEMAP_TONY_MC_MAP_FACE                               |
-| --------------------------------------------------------- | ------------------------------------------------------ | ----------------------------------------------------- | ----------------------------------------------------- | ---------------------------------------------------------- | ---------------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------ | ------------------------------------------------------------ | -------------------------------------------------------- | --------------------------------------------------------- | --------------------------------------------------------- | -------------------------------------------------------- | ----------------------------------------------------- | --------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------ |
-| ![](GithubContent/ConfigurationGuide/tonemap-default.jpg) | ![](GithubContent/ConfigurationGuide/tonemap-none.jpg) | ![](GithubContent/ConfigurationGuide/tonemap-gt7.jpg) | ![](GithubContent/ConfigurationGuide/tonemap-agx.jpg) | ![](GithubContent/ConfigurationGuide/tonemap-uchimura.jpg) | ![](GithubContent/ConfigurationGuide/tonemap-reinhard.jpg) | ![](GithubContent/ConfigurationGuide/tonemap-reinhard2.jpg) | ![](GithubContent/ConfigurationGuide/tonemap-uncharted2.jpg) | ![](GithubContent/ConfigurationGuide/tonemap-aces.jpg) | ![](GithubContent/ConfigurationGuide/tonemap-acesfitted.jpg) | ![](GithubContent/ConfigurationGuide/tonemap-filmic.jpg) | ![](GithubContent/ConfigurationGuide/tonemap-unreal3.jpg) | ![](GithubContent/ConfigurationGuide/tonemap-khronos.jpg) | ![](GithubContent/ConfigurationGuide/tonemap-lottes.jpg) | ![](GithubContent/ConfigurationGuide/tonemap-exp.jpg) | ![](GithubContent/ConfigurationGuide/tonemap-expsqrd.jpg) | ![](GithubContent/ConfigurationGuide/tonemap-mgsv.jpg) | ![](GithubContent/ConfigurationGuide/tonemap-tony.jpg) |
-
-### Bloom
-
-```
-~FINAL FANTASY VII REBIRTH\End\Binaries\Win64\ShaderInjector\ModifiedShaders\Includes\PixelShaderPass_PostProcessFinal.hlsl
-```
-
-Open this file in a text/code editor and you'll find the following fields...
-
-```GLSL
-#define BLOOM_ENABLE
-
-//#define BLOOM_PHYSICAL
-#define BLOOM_PHYSICAL_INTENSITY 0.125
-
-//#define BLOOM_ADDITIVE
-#define BLOOM_ADDITIVE_INTENSITY 2
-```
-
-Bloom is enabled by default and is the original game behavior, however I have implemented an adjusted version that is more naturalistic which is ```BLOOM_PHYSICAL```. I prefer to use this one due to how natrual it makes the image.
-
-```GLSL
-#define BLOOM_ENABLE
-
-#define BLOOM_PHYSICAL
-#define BLOOM_PHYSICAL_INTENSITY 0.125
-
-//#define BLOOM_ADDITIVE
-#define BLOOM_ADDITIVE_INTENSITY 2
-```
-
-If you want to disable bloom entirely, just simply add two "//" before the line to disable.
-
-```GLSL
-//#define BLOOM_ENABLE
-```
-
-Save changes to the file and tab or open the game back up, and click ```Recompile All```.
-
-![recompile-all](GithubContent/LiveShaderEditing/recompile-all.png)
-
-You should see immediate visual changes after compilation completes, depending on the area you'll see bloom more prevelant. 
-
-If you do not be sure to check for compilation errors in the runtime logs at the bottom of the ShaderInjector window. If there are that means you have created an error due to improper syntax by not following instructions or you accidentally added/removed a character that the compiler can't resolve. So undo your changes until the shader can compile again, by default all shaders can compile successfully.
-
-# Other Configuration Notes
-
-### Image Adjustments
-
-```
-~FINAL FANTASY VII REBIRTH\End\Binaries\Win64\ShaderInjector\ModifiedShaders\Includes\PixelShaderPass_PostProcessFinal.hlsl
-```
-
-Open this file in a text/code editor and you'll find the following fields...
-
-```GLSL
-//default values
-#define ADJUSTMENT_BRIGHTNESS_EV 0.0
-#define ADJUSTMENT_CONTRAST 1.0
-#define ADJUSTMENT_CONTRAST_PIVOT 0.18
-#define ADJUSTMENT_SATURATION 1.0
-#define ADJUSTMENT_VIBRANCE 0.0
-#define ADJUSTMENT_WHITE_BALANCE_TEMPERATURE 0.0 //-1 = cooler (blue), 1 = warmer (amber)
-#define ADJUSTMENT_WHITE_BALANCE_TINT 0.0 //-1 = green, 1 = magenta
-#define ADJUSTMENT_TINT_COLOR float3(1.0, 1.0, 1.0)
-#define ADJUSTMENT_TINT_FACTOR 0.0
-#define ADJUSTMENT_GAMMA 1.0
-#define ADJUSTMENT_LIFT float3(0.0, 0.0, 0.0)
-#define ADJUSTMENT_GAIN float3(1.0, 1.0, 1.0)
-```
-
-If the image is too dark for you, or in some areas I would advise using these controls and changing the values to tune the image in a way that is acceptable to you.
-
-Save changes to the file and tab or open the game back up, and click ```Recompile All```.
-
-![recompile-all](GithubContent/LiveShaderEditing/recompile-all.png)
-
-You should see immediate visual changes after compilation completes. 
-
-If you do not be sure to check for compilation errors in the runtime logs at the bottom of the ShaderInjector window. If there are that means you have created an error due to improper syntax by not following instructions or you accidentally added/removed a character that the compiler can't resolve. So undo your changes until the shader can compile again, by default all shaders can compile successfully.
-
-### Noise Reduction
-
-Currently as of 2.0 there are some effects especially with the "maximum quality preset" that are enabled by default that in their current state are quite noisy unfortunately. The reason for this is due to limitations of the injector at the moment, and it's not possible to introduce new draw passes yet where these effects can be properly filtered/optimized. The only "denoising" that is happening is from the game's TAA/DLSS effects that are done later which actually work quite well to reduce the noise, but of course it's not enough. In the meantime there are solutions you can try to reduce the noise in the image but I will show in order of most to least what effects are currently contributing to this look that you can tweak.
-
-#### SSGI_BOUNCE_LIGHT
-
-This is the primary suspect that can introduce noise into the image.
-
-```
-~FINAL FANTASY VII REBIRTH\End\Binaries\Win64\ShaderInjector\ModifiedShaders\Includes\ComputeShaderPass_ReflectionEnvironment.hlsl
-```
-
-Open this file in a text/code editor and you'll find the following fields...
-
-```GLSL
-#define SSGI_BOUNCE_LIGHT
-```
-
-Most of the noise at the moment will come from the SSGI_BOUNCE_LIGHT effect which tries to calculate localized bounce light from direct lights and emissive materials. For the most part this looks ok but it can rear it's ugly head in low lighting situations. Here's what you can do to reduce the noise...
-
-- **Increase ```SSGI_RAY_COUNT```:** This has a direct impact to the quality of the noise *(more samples become more expensive quickly)*
-- **Increase ```SSGI_RAYMARCHING_STEP_COUNT```:** This will improve the quality of the raymarch and reduce noise somewhat but of course at a big cost.
-- **Increase Rendering Resolution:** This will make the impact of the SSGI signifcantly higher because it scales with screen resolution, but more pixels means the noise becomes smaller and the final result appears cleaner.
-- **Update Game's DLSS Preset:** I have noticed while testing on multiple game versions that 1.0.0.5 seems to have an updated DLSS variant that actually led to reduced noise when SSGI was enabled. I would experiment with this as a potential avenue for improving the noise situation. **Presets L and K** reportedly have had the best results for resolving the noise much more cleanly.
-- If none of the above satisfy you enough, you can just simply disable the effect.
-
-#### SSR_ENABLE_ROUGHNESS
-
-This is the second suspect that can introduce noise into the image. 
-
-```
-~FINAL FANTASY VII REBIRTH\End\Binaries\Win64\ShaderInjector\ModifiedShaders\Includes\PixelShaderPass_SSR.hlsl
-```
-
-The SSR received some upgrades that made it higher quality and more physically based. It respect material roughness, and since the fallback cubemap reflections in the game are very inaccurate/sparse/low quality, I elected to also increase the coverage of the SSR. This is because SSR currently is the only effect currently that provides the most accurate/best quality reflection data whenever it's available. The downside with the upgrades done is that it can introduce noise into the image, so here's how you can reduce it.
-
-- **Increase ```SSR_RAY_COUNT```:** This has a direct impact to the quality of the SSR and the reduction of noise. Higher values mean better quality but it can obviously become very expensive.
-- **Increase Rendering Resolution:** This will make the impact of the SSR a little bit more expensive since it scales with screen resolution, but more pixels means the noise becomes smaller and the final result appears cleaner.
-- **Update Game's DLSS Preset:** I have noticed while testing on multiple game versions that 1.0.0.5 seems to have an updated DLSS variant that actually led to reduced noise overall. I would experiment with this as a potential avenue for improving the noise situation. **Presets L and K** reportedly have had the best results for resolving the noise much more cleanly.
-- If none of the above satisfy you enough, I will show you how you can revert the SSR to match the original game behavior which was *(mostly)* noiseless.
-
-To revert the upgrades to SSR and return to original game behavior, within this shader...
-
-```
-~FINAL FANTASY VII REBIRTH\End\Binaries\Win64\ShaderInjector\ModifiedShaders\Includes\PixelShaderPass_SSR.hlsl
-```
-
-Disable the following...
-
-```GLSL
-//enabled
-#define SSR_ENABLE_ROUGHNESS
-
-//disabled
-//#define SSR_ENABLE_ROUGHNESS
-```
-
-Then within this shader...
-
-```
-~FINAL FANTASY VII REBIRTH\End\Binaries\Win64\ShaderInjector\ModifiedShaders\Includes\ComputeShaderPass_ReflectionEnvironment.hlsl
-```
-
-You will find the following property...
-
-```GLSL
-//default
-#define SSR_CONTRIBUTION_MULTIPLIER 100000.0
-
-//original game
-#define SSR_CONTRIBUTION_MULTIPLIER 1.0
-```
-
-Change the contribution value to 1.0 which is game defaults.
-
-Those two changes will effectively revert the SSR into game defaults. This will mean that you will unfortunately lose out on the improved quality reflections but you will have far less noise from reflections.
-
-*NOTE: In the future my plans are to replace the current stohastic screen space reflections with [screen space cone traced reflections](https://www.tobias-franke.eu/publications/hermanns14ssct/hermanns14ssct_poster.pdf). This will lead to dramatically reduced reflection noise, and overall improved quality/stability at the cost of BRDF accuracy, but it's good enough.*
-
-#### SSGI_AMBIENT_OCCLUSION
-
-This is the last suspect that can introduce noise into the image.
-
-```
-~FINAL FANTASY VII REBIRTH\End\Binaries\Win64\ShaderInjector\ModifiedShaders\Includes\ComputeShaderPass_ReflectionEnvironment.hlsl
-```
-
-This is coming from the SSGI effect itself which has an ambient occlusion component. It's a much higher quality and more accurate ambient occlusion than the original game, and for the most part in my opinion this is still surprisingly clean and the noise is much less visible, but it's not entirely immune to it. It shares many of the infrastructure and parameters as the ```SSGI_BOUNCE_LIGHT``` so much of those still apply.
-
-```GLSL
-#define SSGI_AMBIENT_OCCLUSION
-```
-
-- **Increase ```SSGI_RAY_COUNT```:** This has a direct impact to the quality of the noise *(more samples become more expensive quickly)*
-- **Increase ```SSGI_RAYMARCHING_STEP_COUNT```:** This will improve the quality of the raymarch and reduce noise somewhat but of course at a big cost.
-- **Increase Rendering Resolution:** This will make the impact of the SSGI signifcantly higher because it scales with screen resolution, but more pixels means the noise becomes smaller and the final result appears cleaner.
-- **Update Game's DLSS Preset:** I have noticed while testing on multiple game versions that 1.0.0.5 seems to have an updated DLSS variant that actually led to reduced noise when SSGI was enabled. I would experiment with this as a potential avenue for improving the noise situation. **Presets L and K** reportedly have had the best results for resolving the noise much more cleanly.
-- If none of the above satisfy you enough, you can just simply disable the effect.
+On Mod Author this is on by default. This is a filter based on [actual filters within photography](https://en.wikipedia.org/wiki/Graduated_neutral-density_filter) that are used to knock down the exposure often of skies or top portions of an image. You have control over how much it can drop the exposure, how sharp/soft the gradient can be and how high or low the gradient starts.
