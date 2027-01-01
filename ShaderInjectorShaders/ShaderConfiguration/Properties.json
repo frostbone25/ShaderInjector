@@ -13993,6 +13993,24 @@
             "renderPassPropertyType": 0
         },
         {
+            "id": "Includes\\RenderPass_PixelShaderPass_PostProcessFog_DynamicSky.hlsl::AERIAL_NIGHT_HAZE_REDUCTION::0",
+            "name": "AERIAL_NIGHT_HAZE_REDUCTION",
+            "sourceFile": "RenderPass_PixelShaderPass_PostProcessFog_DynamicSky.hlsl",
+            "sourcePath": "Includes\\RenderPass_PixelShaderPass_PostProcessFog_DynamicSky.hlsl",
+            "defaultValue": "0.0",
+            "booleanUsesDefinitionPresence": false,
+            "definitionIndex": 0,
+            "sourceOrder": 23,
+            "valueType": "float",
+            "description": "Reduce the glow of near fog over outdoor scenery at night without changing fog opacity.\nZero keeps the original lighting. Dense mist and warm lights retain more of their glow.",
+            "valueRange": "[0.0, 1.0]",
+            "propertyType": 0,
+            "category": "Dynamic Sky | Inner Atmosphere",
+            "renderPassID": "",
+            "renderPassIDs": [],
+            "renderPassPropertyType": 0
+        },
+        {
             "id": "Includes\\RenderPass_PixelShaderPass_SSR_FullResolutionTemporal.hlsl::SSR_FULL_RES_TEMPORAL_DISABLE::0",
             "name": "SSR_FULL_RES_TEMPORAL_DISABLE",
             "sourceFile": "RenderPass_PixelShaderPass_SSR_FullResolutionTemporal.hlsl",
