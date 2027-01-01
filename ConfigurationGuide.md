@@ -16,7 +16,25 @@ Fortunately that is what this guide is here to help with!
 
 ## Presets
 
+<p float="left">
+    <img src="GithubContent/ConfigurationGuide300/preset-none.jpg" width="24%" />
+    <img src="GithubContent/ConfigurationGuide300/preset-perfornance.jpg" width="24%" />
+    <img src="GithubContent/ConfigurationGuide300/preset-dood.jpg" width="24%" />
+    <img src="GithubContent/ConfigurationGuide300/preset-author.jpg" width="24%" />
+</p>
+
+*Left to Right: None | Performance | Maximum Dood | Mod Author*
+
+*NOTE: You can open each image in a tab group and compare directly flipping back and fourth between them if needed*
+
 #### Preset: Performance
+
+<p float="left">
+    <img src="GithubContent/ConfigurationGuide300/preset-none.jpg" width="49%" />
+    <img src="GithubContent/ConfigurationGuide300/preset-perfornance.jpg" width="49%" />
+</p>
+
+*Left: Original | Right: Performance Preset*
 
 ***This is the default preset that is used in Shader Injector 3.0.***
 
@@ -26,11 +44,25 @@ Performance also is the cleanest and simplest of the presets, and as a result in
 
 #### Preset: Maximum Dood
 
+<p float="left">
+    <img src="GithubContent/ConfigurationGuide300/preset-none.jpg" width="49%" />
+    <img src="GithubContent/ConfigurationGuide300/preset-dood.jpg" width="49%" />
+</p>
+
+*Left: Original | Right: Maximum Dood*
+
 This builds on the Performance Preset from earlier by enabling more advanced lighting effects to the base game. It enables SSGI *(screen-space global illumination)*, Filters SSR *(Screen-Space Reflections )*, and Automatic Exposure and Local Exposure to better help balance the image in more varied lighting conditions. ***It is more demanding than the Performance Preset*** with these enabled effects so expect a hit.
 
 Just like performance preset, it is tuned to be very **faithful to the original game** and it's artistic decisions, so no dramatic changes to color/boosting of sunlight or disabling of color grading. Whatever material/light/color properties are authored within scenes are what's authored, those don't change.
 
 #### Preset: Mod Author
+
+<p float="left">
+    <img src="GithubContent/ConfigurationGuide300/preset-none.jpg" width="49%" />
+    <img src="GithubContent/ConfigurationGuide300/preset-author.jpg" width="49%" />
+</p>
+
+*Left: Original | Right: Mod Author*
 
 This is my own personal preset *(hence Mod Author)* that is tuned for my preferences. It offers a lot more visual enhancements than Maximum Dood, but does make artistic changes to the game. Sunlight Intensity boosted; Color Grading disabled; Psycho Tonemap; Graduated ND Filter; Bloom Increasd and composited with energy-conservation; Lens Flares/Glare enabled; Contact Shadows Maxed out *(Psycho Quality)*; Fog density increased, etc.
 
