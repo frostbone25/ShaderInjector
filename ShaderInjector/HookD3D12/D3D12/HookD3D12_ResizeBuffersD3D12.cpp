@@ -210,19 +210,21 @@ namespace HookD3D12
 		DXGI_FORMAT NewFormat,
 		UINT SwapChainFlags)
 	{
-		FunctionResizeBuffersD3D12 downstreamResizeBuffers = nullptr;
-		{
-			std::lock_guard<std::mutex> lock(gRTSSCompatibilityMutex);
-			downstreamResizeBuffers = gRTSSOriginalResizeBuffers;
-		}
+		SwapChainMethodTargets originals;
+		bool isActiveSwapChain = false;
 
-		if (!downstreamResizeBuffers)
+		if (!gSwapChainVTableBindings.FindOriginals(pSwapChain, originals, isActiveSwapChain))
 		{
 			if (Original_ResizeBuffersD3D12)
 				return Original_ResizeBuffersD3D12(pSwapChain, BufferCount, Width, Height, NewFormat, SwapChainFlags);
 
 			return E_POINTER;
 		}
+
+		const FunctionResizeBuffersD3D12 downstreamResizeBuffers = reinterpret_cast<FunctionResizeBuffersD3D12>(originals.resizeBuffers);
+
+		if (!isActiveSwapChain || gInsideSwapChainCompatibilityCall)
+			return downstreamResizeBuffers(pSwapChain, BufferCount, Width, Height, NewFormat, SwapChainFlags);
 
 		if (!gRuntimeReady.load(std::memory_order_acquire))
 		{

@@ -586,6 +586,7 @@
     <ClInclude Include="HookD3D12\ScopedSwapChainCompatibilityCall.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="HookD3D12\ShaderCandidate.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="HookD3D12\SwapChainCommandQueueBinding.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="HookD3D12\SwapChainVTableBindings.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="HookD3D12\ThreadDescriptorIncrements.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="ShaderResource\DatabaseShaderResources.h">
       <Filter>ShaderResource</Filter>
@@ -1092,6 +1093,9 @@
     </ClCompile>
     <ClCompile Include="Database\DatabaseStreamPSOs.cpp">
       <Filter>Database</Filter>
+    </ClCompile>
+    <ClCompile Include="HookD3D12\SwapChainVTableBindings.cpp">
+      <Filter>HookD3D12</Filter>
     </ClCompile>
     <ClCompile Include="HookD3D12\HookD3D12.cpp">
       <Filter>HookD3D12</Filter>
