@@ -65,6 +65,21 @@ submissions.
 - Do not instruct users to disable antivirus protection. Resolve false positives with signed builds
   and vendor submissions.
 
+## Compiler toolset
+
+Build release DLLs with the v143 toolset and its ATL component. In Visual Studio 2026, both are optional
+components of the installer.
+
+Engines that use BitDefender's signatures reported v145 builds of `dsound.dll` as `Gen:Variant.Ulise`.
+On 2026-12-31, VirusTotal reported 8/70 detections for v145 builds of both 3.0.0 and `main` (6ead35b),
+and 0/70 for v143 builds of the same sources. Those v143 builds linked a newer `libcpmt.lib` in place of
+`DxpRuntimeCompat.cpp`; a build of `main` with that file was also 0/70.
+
+The prebuilt DirectXShaderPatcher library was compiled with v145 and calls three C++ library helpers that
+v143 does not have. `ShaderPatch/DxpRuntimeCompat.cpp` supplies them. If a DirectXShaderPatcher update
+fails to link with an unresolved `__std_` symbol, add the missing helper there.
+
+Heuristic detections can change with every build. Scan the exact release DLL before publishing it.
 ## Development-only behavior
 
 The release DLL intentionally avoids enumerating running RenderDoc processes. RenderDoc remains
