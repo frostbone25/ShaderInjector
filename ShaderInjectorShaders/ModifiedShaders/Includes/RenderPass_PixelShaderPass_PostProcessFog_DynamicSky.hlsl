@@ -605,6 +605,12 @@ void CalculateClouds2D(
 //|||||||||||||||||||||||||||||||||| INNER ATMOSTPHERE (AERIAL PERSPECTIVE) ||||||||||||||||||||||||||||||||||
 //|||||||||||||||||||||||||||||||||| INNER ATMOSTPHERE (AERIAL PERSPECTIVE) ||||||||||||||||||||||||||||||||||
 
+//Reduce the glow of near fog over outdoor scenery at night without changing fog opacity.
+//Zero keeps the original lighting. Dense mist and warm lights retain more of their glow.
+// [CONFIG RANGE]: [0.0, 1.0]
+// [CONFIG CATEGORY]: Dynamic Sky | Inner Atmosphere
+#define AERIAL_NIGHT_HAZE_REDUCTION 0.0
+
 //|||||||||||||||||||||||||||||||||| MAIN PIXEL SHADER ||||||||||||||||||||||||||||||||||
 //|||||||||||||||||||||||||||||||||| MAIN PIXEL SHADER ||||||||||||||||||||||||||||||||||
 //|||||||||||||||||||||||||||||||||| MAIN PIXEL SHADER ||||||||||||||||||||||||||||||||||
@@ -702,6 +708,17 @@ FApplyFogPSOutput main(FApplyFogPSInput input)
         gameFogLighting.lightVisibility = pow(saturate(shaftVisibility), max(AERIAL_LIGHT_SHAFT_BOOST, 1.0));
     }
 #endif
+
+    //Reversed depth is zero for sky pixels. Fade in over 4 to 24 metres along the view ray
+    //and through twilight, with less reduction under shelter and in storms.
+    if (AERIAL_NIGHT_HAZE_REDUCTION > 0.0f && sceneBufferDeviceDepth > 0.0f && vector_sunDirection.y < -0.03f)
+    {
+        float rayMeters = max(0.0f, sceneViewDepthCm) * length(input.ViewRay) * 0.01f;
+        float pastPlayer = smoothstep(4.0f, 24.0f, rayMeters);
+        float darkness = smoothstep(0.03f, 0.33f, -vector_sunDirection.y);
+        float outdoors = saturate(skyExposure) * (1.0f - smoothstep(0.0f, 0.85f, gameFogLighting.stormOvercast));
+        gameFogLighting.nightHazeReduction = saturate(AERIAL_NIGHT_HAZE_REDUCTION) * pastPlayer * darkness * outdoors;
+    }
 
     DynamicSkyGameFog gameFogFront;
     DynamicSkyGameFog gameFog = EvaluateDynamicSkyGameFogSplit(vector_uvInt, input.ViewRay, worldViewDirection, sceneBufferDeviceDepth, sceneViewDepthCm, gameFogLighting,

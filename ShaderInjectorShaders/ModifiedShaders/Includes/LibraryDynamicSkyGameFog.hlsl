@@ -8,8 +8,8 @@ struct DynamicSkyGameFog
     float3 transmittance;
 };
 
-//light from the dynamic sky for the game's far fog contexts; radiances are already pre-exposed. Invalid (the
-//authored fog colors are used) where the dynamic sky has no light, e.g. interiors without a directional light.
+//The far fog uses pre-exposed sky radiance when available and authored colors otherwise.
+//The near fog keeps the game's integrated lighting, with an optional reduction at night.
 struct DynamicSkyFogLighting
 {
     bool valid;
@@ -19,6 +19,7 @@ struct DynamicSkyFogLighting
     float lightVisibility;     //cloud visibility of the sun/moon for the far fog (light shafts), 1 = unshadowed
     float densityScale;        //far fog density multiplier along this ray (storms), 1 = authored
     float stormOvercast;       //how much storm this ray passes through (0..1, outdoors only)
+    float nightHazeReduction;  //maximum fraction of near fog light to remove along this ray
 };
 
 DynamicSkyFogLighting CreateAuthoredDynamicSkyFogLighting()
@@ -31,6 +32,7 @@ DynamicSkyFogLighting CreateAuthoredDynamicSkyFogLighting()
     lighting.lightVisibility = 1.0;
     lighting.densityScale = 1.0;
     lighting.stormOvercast = 0.0;
+    lighting.nightHazeReduction = 0.0;
     return lighting;
 }
 
@@ -257,14 +259,24 @@ DynamicSkyGameFog EvaluateDynamicSkyGameFogSplit(int2 screenPixel, float3 viewRa
 #endif
 
     //|||||||||||||||||||||||||||||||||| NEAR FOG (GAME ORIGINAL) ||||||||||||||||||||||||||||||||||
-    //exactly the near field of the game's original post process fog (PixelShaderPass_PostProcessFog.hlsl): the
-    //integrated froxel volume (with the game's own lights, shadows and light shafts) at the jittered, clamped volume
-    //coordinate, its light scaled by the multiplier, composited in front of the far fog. no dynamic sky changes.
+    //Sample the game's integrated lighting and transmittance at the same jittered volume coordinate.
 #if !defined(DISABLE_AERIAL_NEAR_FOG)
     if (FogStruct_IntegratedScatteringVolumeTextureContext.x > 0.0)
     {
         float3 nearScattering = FogStruct_IntegratedScatteringVolumeATexture.SampleLevel(View_SharedBilinearClampedSampler, fogVolumeUVW, 0.0).rgb * AERIAL_NEAR_FOG_MULTIPLIER;
         float3 nearTransmittance = FogStruct_IntegratedScatteringVolumeBTexture.SampleLevel(View_SharedBilinearClampedSampler, fogVolumeUVW, 0.0).rgb;
+
+        //Keep more of the glow in dense mist and around warm light sources. Both fog segments
+        //use the same adjusted scattering, with the original transmittance.
+        if (lighting.nightHazeReduction > 0.0f)
+        {
+            float warmth = saturate((nearScattering.r - nearScattering.b) /
+                                    max(nearScattering.r + nearScattering.b, 1.0e-5f));
+            float warmLight = smoothstep(0.04f, 0.44f, warmth);
+            float clearAir = smoothstep(0.08f, 0.52f, nearTransmittance.g);
+            float reduction = lighting.nightHazeReduction * lerp(0.35f, 1.0f, clearAir) * (1.0f - 0.88f * warmLight);
+            nearScattering *= 1.0f - reduction;
+        }
 
         fog.scattering = nearTransmittance * fog.scattering + nearScattering;
         fog.transmittance *= nearTransmittance;
