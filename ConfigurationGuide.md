@@ -1,10 +1,10 @@
 # Configuration Guide
 
-#### NOTE: This guide is being updated gradually for 3.0 so bear with me...
+#### NOTE: This guide can recieve updates in the future, keep that in mind.
 
 #### [Configuration Guide for Legacy Versions Older than 3.0 Here](https://github.com/frostbone25/ShaderInjector/blob/main/ConfigurationGuide-Legacy.md)
 
-Configuration Guide. This will not cover every property/category, but will highlight the most common properties that get asked about.
+Configuration Guide! This will not cover every property/category, but will highlight the most common properties that get asked about.
 
 # Contents
 
