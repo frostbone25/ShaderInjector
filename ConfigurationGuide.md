@@ -4,6 +4,8 @@
 
 #### [Configuration Guide for Legacy Versions Older than 3.0 Here](https://github.com/frostbone25/ShaderInjector/blob/main/ConfigurationGuide-Legacy.md)
 
+Configuration Guide. This will not cover every property/category, but will highlight the most common properties that get asked about.
+
 # Contents
 
 - [Guide](#guide)
@@ -34,6 +36,8 @@
     - [Physical Bloom](#physical-bloom)
     - [Additive Bloom](#additive-bloom)
 - [Lens Flare / Glare](#lens-flare--glare)
+- [Visual Blemishes](#visual-blemishes)
+    - [Screen Space Global Illumination (SSGI) Ghosting/Trails](#screen-space-global-illumination-ssgi-ghostingtrails)
 
 # Guide
 
@@ -446,4 +450,55 @@ Lens Flare, or Glare. This is an 8 pointed per-pixel starburst lens flare that g
 
 # Visual Blemishes
 
-This is a section where if you run into any "artifacts" or "blemishes" to the image
+This is a section where if you run into any "artifacts" or "blemishes" to the image, they can hopefully be cured through tuning/adjustments which these will walk you through.
+
+## Screen Space Global Illumination (SSGI) Ghosting/Trails
+
+By default both Maximum Dood and Mod Author have SSGI enabled, which helps enhance the lighting presentation of the game significantly by calculating bounce light from screen-space information to improve global illumination. Glowing/Emissive surfaces also can cast actual light now onto the environment.
+
+Now despite that, the filtering/denoising pipeline is very agressive to supress the noise generated from the algorithim. Unfortunately the denoising is prone to ghosting/smearing that can appear on the final image. 
+
+<p float="left">
+    <img src="GithubContent/ConfigurationGuide300/ssgi-still.jpg" width="49%" />
+    <img src="GithubContent/ConfigurationGuide300/ssgi-ghost.jpg" width="49%" />
+</p>
+
+*SSGI Debug View*
+
+The culprit of much of this ghosting/trails is due to the Full Resolution Temporal filter, which is the last pass for the SSGI denoising pipeline.
+
+![](GithubContent/ConfigurationGuide300/ssgi-full-res-temporal-category.png)
+
+If you are OCD about ghosting/trails, the simplest and fastest way to get rid of a large majority of the ghosting/trails that can happen is by disabling the Full Resolution Temporal Pass of the SSGI Denoising pipeline.
+
+![](GithubContent/ConfigurationGuide300/ssgi-full-res-temporal-prop.png)
+
+This will resolve much of the ghosting/trails that can come from the SSGI pass significantly. but this comes with a tradeoff...
+
+<p float="left">
+    <img src="GithubContent/ConfigurationGuide300/ssgi-no-ghost1.jpg" width="49%" />
+    <img src="GithubContent/ConfigurationGuide300/ssgi-no-ghost2.jpg" width="49%" />
+</p>
+
+*SSGI Debug View*
+
+***The tradeoff is quite significant with more visible shimmering/flickering in portions of the image especially during movement.*** This is very prevelant with foliage, hair, or the borders between geometry. This is a side effect of the denoising algorithims and cannot fully be solved due to the nature of how the game handles much of it's rendering *(camera jittering via TAA also another factor)*. 
+
+So to find a better middle ground re-enable the full resolution temporal filter and reduce this property which by default is set to 32 frames of history. 
+
+![](GithubContent/ConfigurationGuide300/ssgi-full-res-temporal-prop.png)
+
+This property controls how many historical/past frames get blended and reprojected back into the final image. Reducing this will reduce the amount of ghosting/trails gradually but will bring shimmering/flickering as a consequence. Play with the value until you are happy finding a middle ground.
+
+Despite that though, if the artifacts bother you that much then the only other solution is just simply disabling the SSGI to begin with *(switching to performance preset also is another viable option)*.
+
+![](GithubContent/ConfigurationGuide300/ssgi-enable.png)
+
+**The denoising is required** as without it the SSGI will be adding a signifcant amount of noise to the final image *(which unfortunately plauged 2.x versions since a dedicated denoising pipeline couldn't be implemented due to older framework limitations)*. The tradeoff for the noise is a smoother filtered image, but prone to ghosting/trails which in my opinon is much more desirable than having no denoising to begin with. Pick your poison.
+
+<p float="left">
+    <img src="GithubContent/ConfigurationGuide300/ssgi-filtered.jpg" width="49%" />
+    <img src="GithubContent/ConfigurationGuide300/ssgi-raw.jpg" width="49%" />
+</p>
+
+*SSGI Debug View | Left: Denoised SSGI | Right: Undenoised SSGI*
