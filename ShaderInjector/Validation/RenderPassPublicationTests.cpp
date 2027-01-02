@@ -121,6 +121,8 @@ namespace
 		//the freeze behind this rule: every finished shader published for over a second, and the next one was ready by then.
 		gPublicationDuration = std::chrono::milliseconds(20);
 		gRenderPassProgress.queued = 1;
+		//the pause is 20 times the publish, so at least 400 ms here. it is longer when the 20 ms sleep runs late.
+		const auto earliestPauseEnd = std::chrono::steady_clock::now() + std::chrono::milliseconds(400);
 		DatabaseRenderPasses::RequestRuntimeShaderPublication(true);
 		DatabaseRenderPasses::FlushPendingRuntimeShaderPublication();
 		Expect(gPublicationCount == 1, "the first urgent shader of a batch publishes at once");
@@ -136,15 +138,22 @@ namespace
 		{
 			DatabaseRenderPasses::RequestRuntimeShaderPublication(true);
 			DatabaseRenderPasses::FlushPendingRuntimeShaderPublication();
+			//a busy computer can hold this thread past the pause, and then a publish is correct.
+			if (std::chrono::steady_clock::now() >= earliestPauseEnd)
+				break;
+
+			Expect(gPublicationCount == 1, "urgent shaders that finish right after a slow publish wait for the next one");
+			Expect(progress->GetSnapshot().priorityCompleted == 0, "a waiting urgent publication keeps its task pending");
 			std::this_thread::sleep_for(std::chrono::milliseconds(10));
 		}
 
-		Expect(gPublicationCount == 1, "urgent shaders that finish right after a slow publish wait for the next one");
-		Expect(progress->GetSnapshot().priorityCompleted == 0, "a waiting urgent publication keeps its task pending");
-
-		//the pause is 20 times the publish, so at least 400 ms here.
-		std::this_thread::sleep_for(std::chrono::milliseconds(500));
-		DatabaseRenderPasses::FlushPendingRuntimeShaderPublication();
+		//the pause is never longer than 2 seconds.
+		const auto publicationDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		while (gPublicationCount < 2 && std::chrono::steady_clock::now() < publicationDeadline)
+		{
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+			DatabaseRenderPasses::FlushPendingRuntimeShaderPublication();
+		}
 		Expect(gPublicationCount == 2, "the waiting shaders share one publish after the pause");
 		Expect(progress->GetSnapshot().priorityCompleted == 1, "the shared publish releases the waiting task");
 
