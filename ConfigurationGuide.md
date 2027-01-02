@@ -1,39 +1,12 @@
 # Configuration Guide
 
-#### NOTE: this guide is being rewritten for 3.0 so bear with me...
+#### NOTE: This guide is being updated gradually for 3.0 so bear with me...
 
 #### [Configuration Guide for Legacy Versions Older than 3.0 Here](https://github.com/frostbone25/ShaderInjector/blob/main/ConfigurationGuide-Legacy.md)
 
-This is a configuration guide to help assist you with any tweaks you wish to make, either to fix problems or blemishes with the existing presets, or for building your own preset.
-
-When making changes every single property/category has a description in the form of a tooltip when you mouse over with a cursor.
-
-![](GithubContent/ConfigurationGuide300/tooltip.png)
-
-When you make property changes each time you will need to click apply changes which will highlight for you when you make adjustments.
-
-![](GithubContent/ConfigurationGuide300/apply-changes.png)
-
-When a property change is occuring you will see a progress bar at the top showing you the progress of shader recompilation.
-
-![](GithubContent/ConfigurationGuide300/progress.png)
-
-During this time you might recieve some performance hitches as it compiles the active variants. Some shader properties may compile 2 or less shader variants, but some may require quite a dozen variants. To reduce the time needed to wait for changes, Shader Injector focuses on compiling "active" shader variants first. These usally take a second or a little more to compile first.
-
-![](GithubContent/ConfigurationGuide300/progress-active-done.png)
-
-When active shader variants are compiled, changes you make should display very quickly, but in the background the remaining shader variants will continue compiling. This can induce performance hitches as it continues compilation but should not be as severe as the first batch. **You do not have to wait for the rest to finish compiling**, you can continue adjusting properties or play the game in the background but keep this in mind.
-
-![](GithubContent/ConfigurationGuide300/progress-done.png)
-
-When all shader variants are compiled, performance hitches from compilation should vanish and you can continue playing the game without any hitches of compilation in the background.
-
-**IMPORTANT NOTE 1:** Shader Injector is designed to be standalone, not combo'd with ReShade. You can run both together, and ReShade does offer a wealth of image effects and filters over Shader Injector but it's critical to note that you don't need to have ReShade if you want to make any adjustments to the image rendered by Shader Injector. This is because many of the effects within Shader Injector that you add are already implemented and integrated properly within the Rendering Pipeline of the game. If further adjustments are needed to the final image the mod already offers a suite of tools and effects natively that you can adjust/enable to make it exactly how you want it to be. Fortunately that is what this guide is here to help with!
-
-**IMPORTANT NOTE 2:** Any changes to configuration applies across the whole game. So beware that tweaks made to a certain area might not look as good when you are in another area. All presets have been intentionally tuned/tweaked to look the best across a wide variety of areas.
-
 # Contents
 
+- [Guide](#guide)
 - [Presets](#presets)
     - [Preset: Performance](#preset-performance)
     - [Preset: Maximum Dood](#preset-maximum-dood)
@@ -58,6 +31,35 @@ When all shader variants are compiled, performance hitches from compilation shou
     - [Far Field Fog](#far-field-fog)
         - [Skybox Fog Disable](#skybox-fog-disable)
 
+# Guide
+
+This is a configuration guide to help assist you with any tweaks you wish to make, either to fix problems or blemishes with the existing presets, or for building your own preset.
+
+When making changes every single property/category has a description in the form of a tooltip when you mouse over with a cursor. Be sure to read them!
+
+![](GithubContent/ConfigurationGuide300/tooltip.png)
+
+When you make property changes each time you will need to click apply changes which will highlight for you when you make adjustments.
+
+![](GithubContent/ConfigurationGuide300/apply-changes.png)
+
+When a property change is occuring you will see a progress bar at the top showing you the progress of shader recompilation.
+
+![](GithubContent/ConfigurationGuide300/progress.png)
+
+During this time you might recieve some performance hitches as it compiles the active variants. Some shader properties may compile 2 or less shader variants, but some may require quite a dozen variants. To reduce the time needed to wait for changes, Shader Injector focuses on compiling "active" shader variants first. These usally take a second or a little more to compile first.
+
+![](GithubContent/ConfigurationGuide300/progress-active-done.png)
+
+When active shader variants are compiled, changes you make should display very quickly, but in the background the remaining shader variants will continue compiling. This can induce performance hitches as it continues compilation but should not be as severe as the first batch. **You do not have to wait for the rest to finish compiling**, you can continue adjusting properties or play the game in the background but keep this in mind.
+
+![](GithubContent/ConfigurationGuide300/progress-done.png)
+
+When all shader variants are compiled, performance hitches from compilation should vanish and you can continue playing the game without any hitches of compilation in the background.
+
+**IMPORTANT NOTE 1:** Shader Injector is designed to be standalone, not combo'd with ReShade. You can run both together, and ReShade does offer a wealth of image effects and filters over Shader Injector but it's critical to note that you don't need to have ReShade if you want to make any adjustments to the image rendered by Shader Injector. This is because many of the effects within Shader Injector that you add are already implemented and integrated properly within the Rendering Pipeline of the game. If further adjustments are needed to the final image the mod already offers a suite of tools and effects natively that you can adjust/enable to make it exactly how you want it to be. Fortunately that is what this guide is here to help with!
+
+**IMPORTANT NOTE 2:** Any changes to configuration applies across the whole game. So beware that tweaks made to a certain area might not look as good when you are in another area. All presets have been intentionally tuned/tweaked to look the best across a wide variety of areas.
 
 # Presets
 
