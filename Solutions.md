@@ -10,10 +10,12 @@ This document will occasionally be updated with more information collected from 
 - [Vanishing Lights](#vanishing-lights)
 - [Linux Support](#linux-support)
 - [Game Not Launching](#game-not-launching)
-- [HDR](#hdr)
 - [Optiscalar](#optiscalar)
 - [Save Error / Shader Cache Error](#save-error--shader-cache-error)
-- [Image Noise / Flickering](#image-noise--flickering)
+
+- [Resolved/Legacy Issues (Pre 3.0)](#resolvedlegacy-issues)
+    - [HDR](#hdr)
+    - [Image Noise / Flickering](#image-noise--flickering)
 
 ---
 
@@ -175,12 +177,6 @@ Don't forget to click the ➕ button to save your change to the table.
 
 Some uesrs have reported that when installing the ShaderInjector that the game wouldn't start. A user has reported that Windows' Smart App Control was blocking the dll from being used, and turning it off fixed it and allowed the game to run.
 
----
-
-#### HDR
-
-As of 2.0 there are some issues currently with the mod that has come to my attention. For best results until a fix is rolled out I would advise playing in SDR for now. [Your game image may become incredibly dark and very contrasted than intended](https://imgur.com/a/HKkba5E). **This is a bug and there are a number of reasons for this.** Main one being at the moment there's no HDR shader variant of "PostProcessFinal" that I have created. This means many of the image adjustments/tonemaps/auto-exposure won't apply or be usable. This should be resolved in future updates. On a similar note, if you are in SDR I'd advise checking your monitor image settings if you have image issues also. I've made all of these tweaks on calibrated SDR monitors and the mod should not crush the darks of the image so ensure your monitor is properly calibrated and not using image presets that overly punches the image more than it should. Any image adjustments can be done through "PostProcessFinal" which has [wired up parameters](https://github.com/frostbone25/ShaderInjector/blob/main/ConfigurationGuide.md) that you can use to tune the image to your liking.
-
 #### Optiscalar
 
 [*(Courtesy of dmorazasanchez)*](https://github.com/dmorazasanchez)
@@ -213,31 +209,7 @@ For users having Saving Errors, or Shader Cache errors when first booting the ga
 
 ---
 
-#### Image Noise / Flickering
-
-The current implmentations of the following effects...
-
-- [```SSGI_BOUNCE_LIGHT```](https://github.com/frostbone25/ShaderInjector/blob/main/ConfigurationGuide.md#ssgi--ao)
-- [```SSGI_AMBIENT_OCCLUSION```](https://github.com/frostbone25/ShaderInjector/blob/main/ConfigurationGuide.md#ssgi--ao)
-- [```AUTO_EXPOSURE```](https://github.com/frostbone25/ShaderInjector/blob/main/ConfigurationGuide.md#auto-exposure)
-
-Are still experimental, and their implementations are currently flawed due to limitations with the current injector framework. The maximum quality preset does have these effects enabled by default, while the performance preset does not *(because again their implementations are quite heavy at the moment)*
-
-For instance with ```SSGI_BOUNCE_LIGHT``` and ```SSGI_AMBIENT_OCCLUSION``` I cannot introduce new rendering passes yet which would allow me to do downsampling/filtering to both optimize and clean up those effects for a smoother and more stable final result. Currently the game's TAA/DLSS solutions act as the only denoiser for them but they are obviously not perfect. With that said in the [configuration guide](https://github.com/frostbone25/ShaderInjector/blob/main/ConfigurationGuide.md) I have written [solutions](https://github.com/frostbone25/ShaderInjector/blob/main/ConfigurationGuide.md#ssgi--ao) that you can employ to mitigate these artifacts for a final cleaner result. My recomended order of operations for reducing noise is to go in order...
-
-- ```SSGI_BOUNCE_LIGHT```: this currently especially in low light is a significant source of noise/fireflies. [Adjust settings or disable](https://github.com/frostbone25/ShaderInjector/blob/main/ConfigurationGuide.md#ssgi--ao).
-- ```SSGI_AMBIENT_OCCLUSION```: this is noisy but it's much less prevelant than the prior, but it's current implementation can introduce noise in shadowed areas. [Adjust settings or disable](https://github.com/frostbone25/ShaderInjector/blob/main/ConfigurationGuide.md#ssgi--ao).
-
-The ```AUTO_EXPOSURE``` also is another experimental effect, and it's current implementation is flawed. Once again due to limitations with the injector framework where it samples a grid of points in the image to get a rough average of the overall exposure to try to balance the origina image. It is slow *(and of course this will be optimized in future updates)* and it is also prone to flicker. [You can adjust the variables associated with it to reduce flickering, or just flat out disable it](https://github.com/frostbone25/ShaderInjector/blob/main/ConfigurationGuide.md#auto-exposure).
-
-In addition, for some users who might still recieve flickering even if auto-exposure is off, this is likely due to an Engine.ini mod/tweak that you may have installed. Please ensure that in the UE4 Engine.ini file that the following is set/disabled.
-
-```INI
-[SystemSettings]
-r.EyeAdaptationQuality=0
-```
-
-# Resolved Issues
+# Resolved/Legacy Issues (Pre 3.0)
 
 These are issues that are already resolved, but I am keeping them around just in-case there is are some users still running into issues that should have been resolved in future updates
 
@@ -275,3 +247,35 @@ Now if you need the performance boost you can instead edit Engine.ini or use [FF
 For users who are experiencing light sources "vanishing" in interior spaces, if you are not a fan then I would advise disabling the shader replacement for Local Lights. 
 
 Unfortunately this is something that is out of my control as often light sources in the game are placed inside solid objects *(that have shadow casting disabled)*. The side effect is since the mod adds precise shadowing to local lights, those light sources that were visible before now end up appearing blocked because physically... its being blocked by geometry!
+
+---
+
+#### (Mostly Resolved in 3.0) Image Noise / Flickering
+
+The current implmentations of the following effects...
+
+- [```SSGI_BOUNCE_LIGHT```](https://github.com/frostbone25/ShaderInjector/blob/main/ConfigurationGuide-Legacy.md#ssgi--ao)
+- [```SSGI_AMBIENT_OCCLUSION```](https://github.com/frostbone25/ShaderInjector/blob/main/ConfigurationGuide-Legacy.md#ssgi--ao)
+- [```AUTO_EXPOSURE```](https://github.com/frostbone25/ShaderInjector/blob/main/ConfigurationGuide-Legacy.md#auto-exposure)
+
+Are still experimental, and their implementations are currently flawed due to limitations with the current injector framework. The maximum quality preset does have these effects enabled by default, while the performance preset does not *(because again their implementations are quite heavy at the moment)*
+
+For instance with ```SSGI_BOUNCE_LIGHT``` and ```SSGI_AMBIENT_OCCLUSION``` I cannot introduce new rendering passes yet which would allow me to do downsampling/filtering to both optimize and clean up those effects for a smoother and more stable final result. Currently the game's TAA/DLSS solutions act as the only denoiser for them but they are obviously not perfect. With that said in the [configuration guide](https://github.com/frostbone25/ShaderInjector/blob/main/ConfigurationGuide-Legacy.md) I have written [solutions](https://github.com/frostbone25/ShaderInjector/blob/main/ConfigurationGuide-Legacy.md#ssgi--ao) that you can employ to mitigate these artifacts for a final cleaner result. My recomended order of operations for reducing noise is to go in order...
+
+- ```SSGI_BOUNCE_LIGHT```: this currently especially in low light is a significant source of noise/fireflies. [Adjust settings or disable](https://github.com/frostbone25/ShaderInjector/blob/main/ConfigurationGuide-Legacy.md#ssgi--ao).
+- ```SSGI_AMBIENT_OCCLUSION```: this is noisy but it's much less prevelant than the prior, but it's current implementation can introduce noise in shadowed areas. [Adjust settings or disable](https://github.com/frostbone25/ShaderInjector/blob/main/ConfigurationGuide-Legacy.md#ssgi--ao).
+
+The ```AUTO_EXPOSURE``` also is another experimental effect, and it's current implementation is flawed. Once again due to limitations with the injector framework where it samples a grid of points in the image to get a rough average of the overall exposure to try to balance the origina image. It is slow *(and of course this will be optimized in future updates)* and it is also prone to flicker. [You can adjust the variables associated with it to reduce flickering, or just flat out disable it](https://github.com/frostbone25/ShaderInjector/blob/main/ConfigurationGuide-Legacy.md#auto-exposure).
+
+In addition, for some users who might still recieve flickering even if auto-exposure is off, this is likely due to an Engine.ini mod/tweak that you may have installed. Please ensure that in the UE4 Engine.ini file that the following is set/disabled.
+
+```INI
+[SystemSettings]
+r.EyeAdaptationQuality=0
+```
+
+---
+
+#### (Native HDR Support in 3.0) HDR
+
+As of 2.0 there are some issues currently with the mod that has come to my attention. For best results until a fix is rolled out I would advise playing in SDR for now. [Your game image may become incredibly dark and very contrasted than intended](https://imgur.com/a/HKkba5E). **This is a bug and there are a number of reasons for this.** Main one being at the moment there's no HDR shader variant of "PostProcessFinal" that I have created. This means many of the image adjustments/tonemaps/auto-exposure won't apply or be usable. This should be resolved in future updates. On a similar note, if you are in SDR I'd advise checking your monitor image settings if you have image issues also. I've made all of these tweaks on calibrated SDR monitors and the mod should not crush the darks of the image so ensure your monitor is properly calibrated and not using image presets that overly punches the image more than it should. Any image adjustments can be done through "PostProcessFinal" which has [wired up parameters](https://github.com/frostbone25/ShaderInjector/blob/main/ConfigurationGuide-Legacy.md) that you can use to tune the image to your liking.
