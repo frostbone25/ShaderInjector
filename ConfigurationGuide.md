@@ -547,7 +547,7 @@ As usual reducing these values will improve the ghosting/trails that can occur, 
 
 ### Screen Space Stohastic Reflections
 
-The other option you have is to switch the SSR Filtered Reflections *(enabled by default on Maximum Dood and Mod Author)* to SSR Stohastic Reflections. 
+The other option you have is to switch the SSR Filtered Reflections *(enabled by default on Maximum Dood and Mod Author)* to SSR Stohastic Reflections. *(enabled by default on Performance)*
 
 ***NOTE: SSR Stohastic is enabled by default on Performance Preset***
 
