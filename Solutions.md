@@ -6,16 +6,17 @@ This document will occasionally be updated with more information collected from 
 - [Lyall FF7RebirthFix (Ultrawide)](#lyall-ff7rebirthfix-ultrawide)
 - [Reshade](#reshade)
 - [Anti-Virus Shenanigans / False Positives](#anti-virus-shenanigans--false-positives)
-- [Shader Adjustments](#shader-configuration-tweaking)
-- [Vanishing Lights](#vanishing-lights)
 - [Linux Support](#linux-support)
 - [Game Not Launching](#game-not-launching)
 - [Optiscalar](#optiscalar)
 - [Save Error / Shader Cache Error](#save-error--shader-cache-error)
-
-- [Resolved/Legacy Issues (Pre 3.0)](#resolvedlegacy-issues)
-    - [HDR](#hdr)
-    - [Image Noise / Flickering](#image-noise--flickering)
+- [Shader: Brightness / Darkness Issues](https://github.com/frostbone25/ShaderInjector/blob/main/ConfigurationGuide.md#brightness)
+- [Shader: Vignettes](https://github.com/frostbone25/ShaderInjector/blob/main/ConfigurationGuide.md#vignette)
+- [Resolved/Legacy Issues (Pre 3.0)](#resolvedlegacy-issues-pre-30)
+    - [Vanishing Lights](#fixed-in-200-vanishing-lights)
+    - [HDR](#native-hdr-support-in-30-hdr)
+    - [Image Noise / Flickering](#mostly-resolved-in-30-image-noise--flickering)
+    - [Shader Adjustments](#shader-adjustments-22-now-has-a-dedicated-shader-configuration-system-in-menu)
 
 ---
 
@@ -54,7 +55,7 @@ ReShade reportedly is unstable for some users. Make sure that you are using the 
 
 However if you're running into issues, [Zaccachino](https://www.nexusmods.com/profile/Zaccachino) reported that you can disable ReShade during the setup process of Shader Injector ***(dragging dxgi.dll temporarily out of the game directory)***. When Shader Injector is fully setup you can go into [ShaderInjector.ini](https://github.com/frostbone25/ShaderInjector/blob/main/InjectorSettings.md) and change ```MenuOpen``` so the menu does not open anymore by default *(it helps to change the keybind to a key you might not hit)*. Then re-enable Reshade and now they should be able to co-exist.
 
-**Preferably this mod should be run without Reshade, as if you need to make image adjustments there are already settings wired up in [```PostProcessFinal.hlsl```](https://github.com/frostbone25/ShaderInjector/blob/main/ConfigurationGuide.md#image-adjustments) that you can adjust to tune the image to your liking.**
+**Preferably this mod should be run without Reshade, as if you need to make image adjustments there are already settings wired up in [```PostProcessFinal.hlsl```](https://github.com/frostbone25/ShaderInjector/blob/main/ConfigurationGuide-Legacy.md#image-adjustments) that you can adjust to tune the image to your liking.**
 
 ---
 
@@ -63,26 +64,6 @@ However if you're running into issues, [Zaccachino](https://www.nexusmods.com/pr
 Reportedly for some users anti-virus flags dsound.dll and sometimes other parts of the mod as "severe" threats *(trojan, etc)*. **This is a false positive.** Unfortunately due to the severity level the Anti-Virus software can delete dsound.dll or some files of ShaderInjector either during installation or when booting the game. 
 
 This can lead to a cascade of issues during the installation/setup of ShaderInjector *(most common one being that shader injector does not ever appear during the setup process)*. **You need to whitelist or disable your Anti-Virus protections** as the false actions it takes can create a whole mess of problems by deleting many of it's files. **Again, it is a false positive it is not malware**, and if you don't trust it the source code is available here on Github and you can inspect the code, or even build the mod yourself.
-
----
-
-#### [Shader Adjustments](https://github.com/frostbone25/ShaderInjector/blob/main/LiveShaderEditing.md)
-
-The shader comes with many default settings i.e. Contact Shadows, Micro Shadows, BRDF changes, and more. You can tweak or toggle any features within the shader source code HLSL files if things are not to your liking. For example some common ones are...
-
-- Pumping the quality settings for better and more stable shadows. 
-- Increasing/Decreasing Ray Length for more or shorter shadow coverage.
-- Reducing thickness factor to mitigate false shadowing.
-- Swapping BRDF back to game's original Lambert shading.
-- Reduce Contact/Micro shadow strength.
-
-I would suggest doing this if you spot artifacts that you may not like brought on either by default settings or different effects *(for example micro shadows is known to introduce overdarkening on some objects)*.
-
-<p float="left">
-    <img src="GithubContent/Solutions/pre-processor-macros.png" width="49%" />
-</p>
-
-***NOTE:*** *When making shader changes don't forget to Rebuild Replacement Shader to apply changes.*
 
 ---
 
@@ -141,7 +122,7 @@ sudo rpm-ostree install DirectXShaderCompiler
 
 - Click on the game to open the game profile
 - Mouse over the vertical three dots in the upper-right to view the menu
-- Click 🍷 *Browse Wine Prefix*
+- Click *Browse Wine Prefix*
 - Navigate to the following path: `drive_c/users/$USER/My Documents/My 
 Games/FINAL FANTASY VII REBRITH/Saved/`
 - Delete the `*.ushaderprecache` files
@@ -169,7 +150,7 @@ Variables*. Add the following item:
 |------------------|----------------|
 | WINEDLLOVERRIDES | dsound.dll=n,b |
 
-Don't forget to click the ➕ button to save your change to the table.
+Don't forget to click the + button to save your change to the table.
 
 ---
 
@@ -279,3 +260,23 @@ r.EyeAdaptationQuality=0
 #### (Native HDR Support in 3.0) HDR
 
 As of 2.0 there are some issues currently with the mod that has come to my attention. For best results until a fix is rolled out I would advise playing in SDR for now. [Your game image may become incredibly dark and very contrasted than intended](https://imgur.com/a/HKkba5E). **This is a bug and there are a number of reasons for this.** Main one being at the moment there's no HDR shader variant of "PostProcessFinal" that I have created. This means many of the image adjustments/tonemaps/auto-exposure won't apply or be usable. This should be resolved in future updates. On a similar note, if you are in SDR I'd advise checking your monitor image settings if you have image issues also. I've made all of these tweaks on calibrated SDR monitors and the mod should not crush the darks of the image so ensure your monitor is properly calibrated and not using image presets that overly punches the image more than it should. Any image adjustments can be done through "PostProcessFinal" which has [wired up parameters](https://github.com/frostbone25/ShaderInjector/blob/main/ConfigurationGuide-Legacy.md) that you can use to tune the image to your liking.
+
+---
+
+#### [Shader Adjustments (2.2+ now has a dedicated Shader Configuration system in-menu)](https://github.com/frostbone25/ShaderInjector/blob/main/LiveShaderEditing.md)
+
+The shader comes with many default settings i.e. Contact Shadows, Micro Shadows, BRDF changes, and more. You can tweak or toggle any features within the shader source code HLSL files if things are not to your liking. For example some common ones are...
+
+- Pumping the quality settings for better and more stable shadows. 
+- Increasing/Decreasing Ray Length for more or shorter shadow coverage.
+- Reducing thickness factor to mitigate false shadowing.
+- Swapping BRDF back to game's original Lambert shading.
+- Reduce Contact/Micro shadow strength.
+
+I would suggest doing this if you spot artifacts that you may not like brought on either by default settings or different effects *(for example micro shadows is known to introduce overdarkening on some objects)*.
+
+<p float="left">
+    <img src="GithubContent/Solutions/pre-processor-macros.png" width="49%" />
+</p>
+
+***NOTE:*** *When making shader changes don't forget to Rebuild Replacement Shader to apply changes.*

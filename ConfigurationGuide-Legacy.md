@@ -1,6 +1,8 @@
 # Configuration Guide
 
-#### NOTE: 2.2.0+
+# [For 3.0 versions use this guide](https://github.com/frostbone25/ShaderInjector/blob/main/ConfigurationGuide.md)
+
+#### NOTE: 2.2.0
 
 Starting with 2.2.0, while most of this guide is still applicable, there is now an in-menu UI called Shader Configuration, which parses many of the wired up pre-processor macros in the HLSL shaders. Allowing users to easily find/search and adjust parameters in-game without needing to tab out of the game, edit shader files, then tab back in to recompile shaders.
 
