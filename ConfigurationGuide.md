@@ -12,7 +12,10 @@ Fortunately that is what this guide is here to help with!
 
 #### Contents
 
-- [Maximum Visual Quality Configuration](#maximum-visual-quality-configuration)
+- [Presets](#presets)
+    - [Preset: Performance](#preset-performance)
+    - [Preset: Maximum Dood](#preset-maximum-dood)
+    - [Preset: Mod Author](#preset-mod-author)
 
 ## Presets
 
@@ -72,13 +75,34 @@ This is my own personal preset *(hence Mod Author)* that is tuned for my prefere
 
 By default HDR post process shader variants are be used when it is enabled in your game. The settings for adjusting it are located here in this category.
 
+![](GithubContent/ConfigurationGuide300/hdr-category.png)
+![](GithubContent/ConfigurationGuide300/hdr-props.png)
+
 ## Brightness
 
 If you are not satisfied with Image Brightness, either it's too bright or too dark then this section is for you. The final rendered image "brightness" issues many players have can be attributed to many things *(i.e. The actual Exposure effects, corrections to lighting/reflection accuracy that can leaves certain areas darker than the original, etc.)
 
 #### Automatic Exposure
 
-Automatic Exposure gradually changes over time the brightness of the entire image to balance the final image. If an image is too overexposed *(bright)* Auto Exposure knocks it down *(darkens)*, and If an image is too underexposed *(dark)* it raises it *(brightens)* to a more even level. This is enabled by default on Maximum Dood and Mod Author. You can control how much it brightens/darkens and how fast it does it.
+![](GithubContent/ConfigurationGuide300/auto-expose-category.png)
+
+Automatic Exposure gradually changes over time the brightness of the entire image to balance the final image. If an image is too overexposed *(bright)* Auto Exposure knocks it down *(darkens)*, and If an image is too underexposed *(dark)* it raises it *(brightens)* to a more even level. 
+
+This is enabled by default on Maximum Dood and Mod Author. You can control how much it brightens/darkens and how fast it does it.
+
+![](GithubContent/ConfigurationGuide300/auto-expose-props.png)
+
+<p float="left">
+    <img src="GithubContent/ConfigurationGuide300/auto-expose-off1.jpg" width="49%" />
+    <img src="GithubContent/ConfigurationGuide300/auto-expose-on1.jpg" width="49%" />
+</p>
+
+<p float="left">
+    <img src="GithubContent/ConfigurationGuide300/auto-expose-off2.jpg" width="49%" />
+    <img src="GithubContent/ConfigurationGuide300/auto-expose-on2.jpg" width="49%" />
+</p>
+
+*Left: Auto Exposure Off | Right: Auto Exposure On*
 
 #### Local Exposure
 
