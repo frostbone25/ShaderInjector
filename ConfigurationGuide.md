@@ -19,7 +19,7 @@ Fortunately that is what this guide is here to help with!
 
 <hr>
 
-## Presets
+# Presets
 
 <p float="left">
     <img src="GithubContent/ConfigurationGuide300/preset-none.jpg" width="24%" />
@@ -32,7 +32,7 @@ Fortunately that is what this guide is here to help with!
 
 *NOTE: You can open each image in a tab group and compare directly flipping back and fourth between them if needed*
 
-#### Preset: Performance
+## Preset: Performance
 
 <p float="left">
     <img src="GithubContent/ConfigurationGuide300/preset-none.jpg" width="49%" />
@@ -47,7 +47,7 @@ It is tuned to be as ***lightweight as possible performance wise*** while still 
 
 Performance also is the cleanest and simplest of the presets, and as a result in terms of visual stability is better
 
-#### Preset: Maximum Dood
+## Preset: Maximum Dood
 
 <p float="left">
     <img src="GithubContent/ConfigurationGuide300/preset-none.jpg" width="49%" />
@@ -60,7 +60,7 @@ This builds on the Performance Preset from earlier by enabling more advanced lig
 
 Just like performance preset, it is tuned to be very **faithful to the original game** and it's artistic decisions, so no dramatic changes to color/boosting of sunlight or disabling of color grading. Whatever material/light/color properties are authored within scenes are what's authored, those don't change.
 
-#### Preset: Mod Author
+## Preset: Mod Author
 
 <p float="left">
     <img src="GithubContent/ConfigurationGuide300/preset-none.jpg" width="49%" />
@@ -75,7 +75,7 @@ This is my own personal preset *(hence Mod Author)* that is tuned for my prefere
 
 <hr>
 
-## Brightness
+# Brightness
 
 If you are not satisfied with Image Brightness, either it's too bright or too dark then this section is for you. The final rendered image "brightness" issues many players have can be attributed to many things *(i.e. The actual Exposure effects, corrections to lighting/reflection accuracy that can leaves certain areas darker than the original, etc.)
 
@@ -85,14 +85,14 @@ If you are not satisfied with Image Brightness, either it's too bright or too da
 - [Lighting](#lighting)
 - [Image Adjustments: Brightness](#image-adjustments-brightness)
 
-#### HDR
+## HDR
 
 By default HDR post process shader variants are be used when it is enabled in your game. The settings for adjusting it are located here in this category.
 
 ![](GithubContent/ConfigurationGuide300/hdr-category.png)
 ![](GithubContent/ConfigurationGuide300/hdr-props.png)
 
-#### Automatic Exposure
+## Automatic Exposure
 
 ![](GithubContent/ConfigurationGuide300/auto-expose-category.png)
 
@@ -114,35 +114,35 @@ This is enabled by default on Maximum Dood and Mod Author. You can control how m
 
 *Left: Auto Exposure Off | Right: Auto Exposure On*
 
-#### Local Exposure
+## Local Exposure
 
 Local Exposure changes the brightness of specific parts of the image. Overexposed highlights get dropped in exposure, and areas in shadow get raised in exposure. This functions almost like inverse bloom, and retains contrast in many areas but it can be prone to dark "halos" around bright highlights or particles.
 
-#### Lighting
+## Lighting
 
 In the lighting category these are controls over the different lighting aspects of the games rendering. For instance you can boost the directional light *(sun)* intensity, or the intensity of local lights *(lamps, flashlights, torches, etc.)*, or the intensity of the baked ambient lighting or reflections.
 
-#### Image Adjustments: Brightness
+## Image Adjustments: Brightness
 
 In the Image Adjustments category there are controls over overall image brightness, gamma, and contrast that you can adjust to suit your needs.
 
 <hr>
 
-## Color
+# Color
 
-#### Saturation
+## Saturation
 
 Saturation controls how "strong" colors can be in an image. ***By default none of the presets make any adjustments to saturation***. 
 
 If you want to reduce or increase the level of saturation the controls are here.
 
-#### Vibrance
+## Vibrance
 
 Vibrance is similar to saturation, but more controls how "many" colors can appear in an image *(not really making colors stronger)*. ***By default none of the presets make any adjustments to vibrance***. 
 
 If you want to reduce or increase the level of vibrance the controls are here.
 
-#### White Balance / Tint
+## White Balance / Tint
 
 White Balance gives you control over how warm *(yellow/orange)* or cold *(blue)* the final image has. ***By default none of the presets make any adjustments to white balance/tint***. 
 
@@ -157,12 +157,12 @@ If the image is too cold *(blue)* for you, you can increase the white balance va
 
 <hr>
 
-## Vignette
+# Vignette
 
 - [Original Game Vignette](#original-game-vignette)
 - [Graduated ND Filter](#graduated-nd-filter)
 
-#### Original Game Vignette
+## Original Game Vignette
 
 ![](GithubContent/ConfigurationGuide300/vignette-category.png)
 
@@ -177,7 +177,7 @@ The original game uses a more common radial vignette darkening corners of the im
 
 *Left: Mod Author Preset with Vignette Off | Right: Mod Author Preset with Vignette On*
 
-#### Graduated ND Filter
+## Graduated ND Filter
 
 ![](GithubContent/ConfigurationGuide300/grad-nd-category.png)
 
