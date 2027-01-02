@@ -33,6 +33,11 @@ This is a configuration guide to help assist you with any tweaks you wish to mak
 - [Vignette](#vignette)
     - [Original Game Vignette](#original-game-vignette)
     - [Graduated ND Filter](#graduated-nd-filter)
+- [Fog](#fog)
+    - [Near Field Fog](#near-field-fog)
+    - [Far Field Fog](#far-field-fog)
+        - [Skybox Fog Disable](#skybox-fog-disable)
+
 
 # Presets
 
@@ -316,3 +321,58 @@ The original game uses a more common radial vignette darkening corners of the im
 </p>
 
 *Left: Mod Author Preset with Graduated ND Off | Right: Mod Author Preset with Graduated ND On*
+
+# Fog
+
+- [Near Field Fog](#near-field-fog)
+- [Far Field Fog](#far-field-fog)
+    - [Skybox Fog Disable](#skybox-fog-disable)
+
+![](GithubContent/ConfigurationGuide300/fog-category.png)
+
+This controls vanillia game fog and how it's rendered/composited.
+
+![](GithubContent/ConfigurationGuide300/fog-props.png)
+
+## Near Field Fog
+
+Near field fog refers to a close range volumetric fog near the player that supports volumetric shadows from the sun and light sources/surrounding environment. By default Performance and Maximum Dood presets don't touch fog density, Mod Author bumps near field density to 2.
+
+![](GithubContent/ConfigurationGuide300/fog-near.png)
+
+<p float="left">
+    <img src="GithubContent/ConfigurationGuide300/fog-near2.jpg" width="49%" />
+    <img src="GithubContent/ConfigurationGuide300/fog-near8.jpg" width="49%" />
+</p>
+
+*Left: Mod Author Preset with Near Fog Density 2 | Right: Mod Author Preset with Near Fog Density 8*
+
+## Far Field Fog
+
+Far field fog refers to a distant fog far from player that is much simpler. By default Performance and Maximum Dood presets don't touch fog density, Mod Author bumps far field density to 8.
+
+![](GithubContent/ConfigurationGuide300/fog-near.png)
+
+<p float="left">
+    <img src="GithubContent/ConfigurationGuide300/fog-default.jpg" width="49%" />
+    <img src="GithubContent/ConfigurationGuide300/fog-far-8.jpg" width="49%" />
+</p>
+
+*Left: Mod Author Preset with Far Fog Density 1 | Right: Mod Author Preset with Far Fog Density 8*
+
+#### Skybox Fog Disable
+
+Default behavior of far field fog is that increased density will obscure the skybox. This is physically accurate but increased fog density can obscure the original skybox if turned up too high. You can disable this behavior using this toggle which will have the fog only affect geometry.
+
+![](GithubContent/ConfigurationGuide300/fog-skybox-disable.png)
+
+<p float="left">
+    <img src="GithubContent/ConfigurationGuide300/fog-far-8.jpg" width="49%" />
+    <img src="GithubContent/ConfigurationGuide300/fog-far-8-skybox-off.jpg" width="49%" />
+</p>
+
+*Left: Mod Author Preset with Far Fog Density 8 | Right: Mod Author Preset with Far Fog Density 8 with Skybox Fog Disabled*
+
+# Visual Blemishes
+
+This is a section where if you run into any "artifacts" or "blemishes" to the image
