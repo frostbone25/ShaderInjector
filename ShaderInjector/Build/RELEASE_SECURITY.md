@@ -75,7 +75,7 @@ On 2026-12-31, VirusTotal reported 8/70 detections for v145 builds of both 3.0.0
 and 0/70 for v143 builds of the same sources. Those v143 builds linked a newer `libcpmt.lib` in place of
 `DxpRuntimeCompat.cpp`; a build of `main` with that file was also 0/70.
 
-The prebuilt DirectXShaderPatcher library was compiled with v145 and calls three C++ library helpers that
+The prebuilt DirectXShaderPatcher library was compiled with v145 and calls four C++ library helpers that
 v143 does not have. `ShaderPatch/DxpRuntimeCompat.cpp` supplies them. If a DirectXShaderPatcher update
 fails to link with an unresolved `__std_` symbol, add the missing helper there.
 

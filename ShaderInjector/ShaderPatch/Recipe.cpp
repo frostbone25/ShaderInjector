@@ -66,6 +66,9 @@ namespace ShaderPatch
 			for (const auto& entry : report->new_bindings)
 			{
 				const auto& binding = entry.second;
+				//signature elements have no resource to bind.
+				if (binding.binding_class == dxp::BindingClass::Input || binding.binding_class == dxp::BindingClass::Output)
+					continue;
 				if (binding.binding_class != dxp::BindingClass::Texture || binding.handle.empty())
 				{
 					result.error = "Only named texture SRVs can be added by shader recipes";
