@@ -159,6 +159,8 @@ namespace HookD3D12
 	UINT gBufferCount = 0;
 
 	FrameContext* gFrameContexts = nullptr;
+	OverlayDrawSlot gOverlayDrawSlots[overlayDrawSlotCount];
+	UINT gNextOverlayDrawSlot = 0;
 	bool gInitialized = false;
 	bool gShutdown = false;
 	ULONGLONG gOverlayInitializedTick = 0;

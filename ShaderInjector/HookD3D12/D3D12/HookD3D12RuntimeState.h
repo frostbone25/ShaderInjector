@@ -29,6 +29,8 @@ namespace HookD3D12
 	extern UINT64 gOverlayFenceValue;
 	extern UINT gBufferCount;
 	extern FrameContext* gFrameContexts;
+	extern OverlayDrawSlot gOverlayDrawSlots[overlayDrawSlotCount];
+	extern UINT gNextOverlayDrawSlot;
 	extern bool gInitialized;
 	extern bool gShutdown;
 	extern ULONGLONG gOverlayInitializedTick;
