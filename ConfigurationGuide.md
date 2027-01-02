@@ -118,7 +118,21 @@ This is enabled by default on Maximum Dood and Mod Author. You can control how m
 
 ## Local Exposure
 
-Local Exposure changes the brightness of specific parts of the image. Overexposed highlights get dropped in exposure, and areas in shadow get raised in exposure. This functions almost like inverse bloom, and retains contrast in many areas but it can be prone to dark "halos" around bright highlights or particles.
+![](GithubContent/ConfigurationGuide300/local-expose-category.png)
+
+Local Exposure changes the brightness of specific parts of the image. Overexposed highlights get dropped in exposure, and areas in shadow get raised in exposure. 
+
+This functions almost like inverse bloom, and retains contrast in many areas but it can be prone to dark "halos" around bright highlights or particles so beware.
+
+![](GithubContent/ConfigurationGuide300/local-expose-props.png)
+
+<p float="left">
+    <img src="GithubContent/ConfigurationGuide300/local-expose-off1.jpg" width="32%" />
+    <img src="GithubContent/ConfigurationGuide300/local-expose-on1-low.jpg" width="32%" />
+    <img src="GithubContent/ConfigurationGuide300/local-expose-on1-high.jpg" width="32%" />
+</p>
+
+*Left: Local Exposure Off | Middle: Local Exposure On 0.315 | Right: Local Exposure On 1.0*
 
 ## Lighting
 
