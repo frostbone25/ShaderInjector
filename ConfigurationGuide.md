@@ -29,6 +29,7 @@ This is a configuration guide to help assist you with any tweaks you wish to mak
     - [Vibrance](#vibrance)
     - [White Balance / Tint](#white-balance--tint)
     - [Preserve Color Grading](#preserve-color-grading)
+- [Tonemaps](#tonemaps)
 - [Vignette](#vignette)
     - [Original Game Vignette](#original-game-vignette)
     - [Graduated ND Filter](#graduated-nd-filter)
@@ -241,7 +242,7 @@ If the image is too cold *(blue)* for you, you can increase the white balance va
 
 *Left: Mod Author Preset with Warmer White Balance Adjustment | Right: Mod Author Preset with Colder White Balance Adjustment*
 
-# Preserve Color Grading
+## Preserve Color Grading
 
 ![](GithubContent/ConfigurationGuide300/tonemap-category.png)
 
@@ -255,6 +256,31 @@ By default color grading is preserved in both Performance and Maximum Dood prese
 </p>
 
 *Left: Mod Author Preset with Color Grade Off | Right: Mod Author Preset with Color Grade On*
+
+# Tonemaps
+
+![](GithubContent/ConfigurationGuide300/tonemap-category.png)
+
+***NOTE:*** In HDR Psycho Tonemap is used by default. However in SDR Performance and Maximum Dood revert to the original game tonemapping.
+
+Tonemapping is about compressing the values of the final rendered HDR image buffer into a range that can be displayed best. There are a whole suite of tonemapping options you can choose from and all have their own unique styles and looks.
+
+By default the original game uses ACES_FITTED
+
+![](GithubContent/ConfigurationGuide300/tonemap.png)
+
+<p float="left">
+    <img src="GithubContent/ConfigurationGuide300/tonemap-none.jpg" width="24%" />
+    <img src="GithubContent/ConfigurationGuide300/tonemap-psycho.jpg" width="24%" />
+    <img src="GithubContent/ConfigurationGuide300/tonemap-gt7.jpg" width="24%" />
+    <img src="GithubContent/ConfigurationGuide300/tonemap-reinhard.jpg" width="24%" />
+</p>
+
+*Left to Right: None | Psycho (ACES Curve) | Gran Turismo 7 | Reinhard*
+
+*NOTE 1: In these screenshots Preserve Color Grade is off. You can swap the tonemap for anything and still preserve the color grade if you wish.*
+
+*NOTE 2: The Psycho Tonemap has an additional toggle enabled by default which matches it to an ACES curve, close to the original game ACES_FITTED*
 
 # Vignette
 
