@@ -6,9 +6,11 @@
 
 This is a configuration guide to help assist you with any tweaks you wish to make, either to fix problems or blemishes with the existing presets, or for building your own preset.
 
-**IMPORTANT NOTE 1:** that Shader Injector is designed to be standalone, not combo'd with ReShade. You can run both together, and ReShade does offer a wealth of image effects and filters over Shader Injector but it's critical to note that you don't need to have ReShade if you want to make any adjustments to the image rendered by Shader Injector. This is because many of the effects within Shader Injector that you add are already implemented and integrated properly within the Rendering Pipeline of the game. If further adjustments are needed to the final image the mod also already offers a suite of tools and effects natively that you can adjust/enable to make it exactly how you want it to be. Fortunately that is what this guide is here to help with!
+**IMPORTANT NOTE 1:** Shader Injector is designed to be standalone, not combo'd with ReShade. You can run both together, and ReShade does offer a wealth of image effects and filters over Shader Injector but it's critical to note that you don't need to have ReShade if you want to make any adjustments to the image rendered by Shader Injector. This is because many of the effects within Shader Injector that you add are already implemented and integrated properly within the Rendering Pipeline of the game. If further adjustments are needed to the final image the mod already offers a suite of tools and effects natively that you can adjust/enable to make it exactly how you want it to be. Fortunately that is what this guide is here to help with!
 
 **IMPORTANT NOTE 2:** Any changes to configuration applies across the whole game. So beware that tweaks made to a certain area might not look as good when you are in another area. All presets have been intentionally tuned/tweaked to look the best across a wide variety of areas.
+
+**IMPORTANT NOTE 3:** All properties/categories have detailed descriptions when you mouse over with your cusor. They will tell you exactly what they do!
 
 #### Contents
 
@@ -79,7 +81,7 @@ This is my own personal preset *(hence Mod Author)* that is tuned for my prefere
 
 # Brightness
 
-If you are not satisfied with Image Brightness, either it's too bright or too dark then this section is for you. The final rendered image "brightness" issues many players have can be attributed to many things *(i.e. The actual Exposure effects, corrections to lighting/reflection accuracy that can leaves certain areas darker than the original, etc.)
+If you are not satisfied with Image Brightness, either it's too bright or too dark then this section is for you. The final rendered image "brightness" issues many players have can be attributed to many things *(i.e. actual exposure effects, corrections to lighting/reflection accuracy that can leaves certain areas darker than the original, etc.)*
 
 - [HDR](#hdr)
 - [Automatic Exposure](#automatic-exposure)
@@ -89,9 +91,10 @@ If you are not satisfied with Image Brightness, either it's too bright or too da
 
 ## HDR
 
+![](GithubContent/ConfigurationGuide300/hdr-category.png)
+
 By default HDR post process shader variants are be used when it is enabled in your game. The settings for adjusting it are located here in this category.
 
-![](GithubContent/ConfigurationGuide300/hdr-category.png)
 ![](GithubContent/ConfigurationGuide300/hdr-props.png)
 
 ## Automatic Exposure
@@ -172,11 +175,26 @@ In the Image Adjustments category there are controls over overall image brightne
 
 # Color
 
+![](GithubContent/ConfigurationGuide300/image-adjust-category.png)
+
+***By default none of the presets make any adjustments to saturation***
+
+![](GithubContent/ConfigurationGuide300/image-adjust-props.png)
+
 ## Saturation
 
 Saturation controls how "strong" colors can be in an image. ***By default none of the presets make any adjustments to saturation***. 
 
 If you want to reduce or increase the level of saturation the controls are here.
+
+![](GithubContent/ConfigurationGuide300/saturation.png)
+
+<p float="left">
+    <img src="GithubContent/ConfigurationGuide300/color-none.jpg" width="49%" />
+    <img src="GithubContent/ConfigurationGuide300/color-saturation.jpg" width="49%" />
+</p>
+
+*Left: Saturation 1.0 | Right: Saturation 2.0*
 
 ## Vibrance
 
@@ -184,11 +202,22 @@ Vibrance is similar to saturation, but more controls how "many" colors can appea
 
 If you want to reduce or increase the level of vibrance the controls are here.
 
+![](GithubContent/ConfigurationGuide300/vibrance.png)
+
+<p float="left">
+    <img src="GithubContent/ConfigurationGuide300/color-none.jpg" width="49%" />
+    <img src="GithubContent/ConfigurationGuide300/color-vibrance.jpg" width="49%" />
+</p>
+
+*Left: Vibrance 0.0 | Right: Vibrance 1.0*
+
 ## White Balance / Tint
 
 White Balance gives you control over how warm *(yellow/orange)* or cold *(blue)* the final image has. ***By default none of the presets make any adjustments to white balance/tint***. 
 
 If the image is too cold *(blue)* for you, you can increase the white balance value to make it warmer *(more yellow/orange)*. If the image is too warm for you *(yellow/orange)*, you can increase the white balance value to make it colder *(blue)*.
+
+![](GithubContent/ConfigurationGuide300/white-balance-tint.png)
 
 <p float="left">
     <img src="GithubContent/ConfigurationGuide300/white-balance-warm.jpg" width="49%" />
@@ -196,6 +225,21 @@ If the image is too cold *(blue)* for you, you can increase the white balance va
 </p>
 
 *Left: Mod Author Preset with Warmer White Balance Adjustment | Right: Mod Author Preset with Colder White Balance Adjustment*
+
+# Preserve Color Grading
+
+![](GithubContent/ConfigurationGuide300/tonemap-category.png)
+
+By default color grading is preserved in both Performance and Maximum Dood presets. ***In Mod Author color grading is disabled.*** Some areas in the game have a unique color grade applied to them so if you wish to preserve it you can enable the property.
+
+![](GithubContent/ConfigurationGuide300/tonemap-preserve-grade.png)
+
+<p float="left">
+    <img src="GithubContent/ConfigurationGuide300/color-grade-off.jpg" width="49%" />
+    <img src="GithubContent/ConfigurationGuide300/color-grade-on.jpg" width="49%" />
+</p>
+
+*Left: Mod Author Preset with Color Grade Off | Right: Mod Author Preset with Color Grade On*
 
 # Vignette
 
