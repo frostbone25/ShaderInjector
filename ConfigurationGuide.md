@@ -12,7 +12,7 @@ This is a configuration guide to help assist you with any tweaks you wish to mak
 
 **IMPORTANT NOTE 3:** All properties/categories have detailed descriptions when you mouse over with your cusor. They will tell you exactly what they do!
 
-#### Contents
+# Contents
 
 - [Presets](#presets)
     - [Preset: Performance](#preset-performance)
@@ -175,13 +175,11 @@ In the Image Adjustments category there are controls over overall image brightne
 
 # Color
 
-![](GithubContent/ConfigurationGuide300/image-adjust-category.png)
-
-***By default none of the presets make any adjustments to saturation***
-
 ![](GithubContent/ConfigurationGuide300/image-adjust-props.png)
 
 ## Saturation
+
+![](GithubContent/ConfigurationGuide300/image-adjust-category.png)
 
 Saturation controls how "strong" colors can be in an image. ***By default none of the presets make any adjustments to saturation***. 
 
@@ -198,6 +196,8 @@ If you want to reduce or increase the level of saturation the controls are here.
 
 ## Vibrance
 
+![](GithubContent/ConfigurationGuide300/image-adjust-category.png)
+
 Vibrance is similar to saturation, but more controls how "many" colors can appear in an image *(not really making colors stronger)*. ***By default none of the presets make any adjustments to vibrance***. 
 
 If you want to reduce or increase the level of vibrance the controls are here.
@@ -212,6 +212,8 @@ If you want to reduce or increase the level of vibrance the controls are here.
 *Left: Vibrance 0.0 | Right: Vibrance 1.0*
 
 ## White Balance / Tint
+
+![](GithubContent/ConfigurationGuide300/image-adjust-category.png)
 
 White Balance gives you control over how warm *(yellow/orange)* or cold *(blue)* the final image has. ***By default none of the presets make any adjustments to white balance/tint***. 
 
