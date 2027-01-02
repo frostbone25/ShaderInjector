@@ -491,7 +491,7 @@ This will resolve much of the ghosting/trails that can come from the SSGI pass s
 
 So to find a better middle ground re-enable the full resolution temporal filter and reduce this property which by default is set to 32 frames of history. 
 
-![](GithubContent/ConfigurationGuide300/ssgi-full-res-temporal-prop.png)
+![](GithubContent/ConfigurationGuide300/ssgi-full-res-temporal-history-prop.png)
 
 This property controls how many historical/past frames get blended and reprojected back into the final image. Reducing this will reduce the amount of ghosting/trails gradually but will bring shimmering/flickering as a consequence. Play with the value until you are happy finding a middle ground.
 
