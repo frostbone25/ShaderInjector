@@ -24,6 +24,14 @@ This is a configuration guide to help assist you with any tweaks you wish to mak
     - [Local Exposure](#local-exposure)
     - [Lighting](#lighting)
     - [Image Adjustments: Brightness](#image-adjustments-brightness)
+- [Color](#color)
+    - [Saturation](#saturation)
+    - [Vibrance](#vibrance)
+    - [White Balance / Tint](#white-balance--tint)
+    - [Preserve Color Grading](#preserve-color-grading)
+- [Vignette](#vignette)
+    - [Original Game Vignette](#original-game-vignette)
+    - [Graduated ND Filter](#graduated-nd-filter)
 
 # Presets
 
@@ -174,6 +182,11 @@ In the Image Adjustments category there are controls over overall image brightne
 *Left: No Image Adjustments | Middle: Brightness set to 1 | Right: Gamma set to 1.4*
 
 # Color
+
+- [Saturation](#saturation)
+- [Vibrance](#vibrance)
+- [White Balance / Tint](#white-balance--tint)
+- [Preserve Color Grading](#preserve-color-grading)
 
 ![](GithubContent/ConfigurationGuide300/image-adjust-props.png)
 
