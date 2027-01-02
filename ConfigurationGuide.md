@@ -38,6 +38,11 @@ Configuration Guide. This will not cover every property/category, but will highl
 - [Lens Flare / Glare](#lens-flare--glare)
 - [Visual Blemishes](#visual-blemishes)
     - [Screen Space Global Illumination (SSGI) Ghosting/Trails](#screen-space-global-illumination-ssgi-ghostingtrails)
+    - [Screen Space Filtered Reflections Ghosting/Trails](#screen-space-filtered-reflections-ghostingtrails)
+        - [Screen Space Stohastic Reflections](#screen-space-stohastic-reflections)
+        - [Screen Space Reflections (Sharp)](#screen-space-reflections-sharp)
+    - [Flickering Contact Shadows](#flickering-contact-shadows)
+    - [Contact Shadows Falloff](#contact-shadows-falloff)
 
 # Guide
 
@@ -473,7 +478,7 @@ If you are OCD about ghosting/trails, the simplest and fastest way to get rid of
 
 ![](GithubContent/ConfigurationGuide300/ssgi-full-res-temporal-prop.png)
 
-This will resolve much of the ghosting/trails that can come from the SSGI pass significantly. but this comes with a tradeoff...
+This will resolve much of the ghosting/trails that can come from the SSGI pass significantly in motion, but this comes with a tradeoff...
 
 <p float="left">
     <img src="GithubContent/ConfigurationGuide300/ssgi-no-ghost1.jpg" width="49%" />
@@ -490,7 +495,7 @@ So to find a better middle ground re-enable the full resolution temporal filter 
 
 This property controls how many historical/past frames get blended and reprojected back into the final image. Reducing this will reduce the amount of ghosting/trails gradually but will bring shimmering/flickering as a consequence. Play with the value until you are happy finding a middle ground.
 
-Despite that though, if the artifacts bother you that much then the only other solution is just simply disabling the SSGI to begin with *(switching to performance preset also is another viable option)*.
+Despite that though, if the artifacts bother you that much then the only other solution is just simply disabling the SSGI to begin with. Or you can switch to performance preset which has SSGI disabled and overall is a much cleaner final image.
 
 ![](GithubContent/ConfigurationGuide300/ssgi-enable.png)
 
@@ -502,3 +507,146 @@ Despite that though, if the artifacts bother you that much then the only other s
 </p>
 
 *SSGI Debug View | Left: Denoised SSGI | Right: Undenoised SSGI*
+
+## Screen Space Filtered Reflections Ghosting/Trails
+
+SSR Alternatives elaborated on later.
+- [Screen Space Stohastic Reflections](#screen-space-stohastic-reflections)
+- [Screen Space Reflections (Sharp)](#screen-space-reflections-sharp)
+
+3.0 Shipped with Screen-Space Filtered Reflections, which is an old-school style approach of doing SSR by blurring the traced reflection buffer afterwards to simulate glossy/blurry reflections on rough materials. The reflections are not as accurate as ```SSR_STOHASTIC``` but they are noiseless and the end result is very coherent/smooth reflections on surfaces.
+
+<p float="left">
+    <img src="GithubContent/ConfigurationGuide300/ssr-filtered-still.jpg" width="100%" />
+</p>
+
+Now similar to the [SSGI](#screen-space-global-illumination-ssgi-ghostingtrails), with how the game handles much of it's rendering there are issues that create instability in the image during motion that creep into the SSR and can cause shimmering/flickering to reflections. To combat this, in the filtering pipeline of the SSR buffer there is a full resolution temporal filter to stabilize the image during motion. It works quite well but just like with SSGI this full resolution temporal filter can be prone to ghosting/trails or smears that can muddy up reflection quality.
+
+<p float="left">
+    <img src="GithubContent/ConfigurationGuide300/ssr-filtered-still.jpg" width="49%" />
+    <img src="GithubContent/ConfigurationGuide300/ssr-filtered-move.jpg" width="49%" />
+</p>
+
+*Screen Space Filtered Reflections: Left is a still frame, right is movement within the scene revealing ghosting/trails/smears in reflections*
+
+To manage this, the easiest solution is to disable this full resolution temporal filter which will help mitigate much of the ghosting/smearing, but not entirely.
+
+![](GithubContent/ConfigurationGuide300/ssr-full-res-temporal-disable.png)
+
+The downside however *(just like with the SSGI)* disabling this will reduce the stability of the reflections and cause more shimmering/flickering to occur in the final reflections as a consequence. So for finer control, re-enable the full resolution temporal filter and the settings to adjust the amount of blended historical frames are these two sections.
+
+![](GithubContent/ConfigurationGuide300/ssr-full-res-temporal-frames.png)
+
+*SSR Filtered: Full Resolution Temporal History Frames*
+
+![](GithubContent/ConfigurationGuide300/ssr-temporal-frames.png)
+
+*SSR Filtered: First Low-Res Temporal Pass History Frames*
+
+As usual reducing these values will improve the ghosting/trails that can occur, but comes with the downside/consequence of increased shimmering/flickering that can occur during motion. This is just a side effect of filtering. Now unlike SSGI you fortunately have more options to deal with the artifacts that can come about from screen-space reflections.
+
+### Screen Space Stohastic Reflections
+
+The other option you have is to switch the SSR Filtered Reflections *(enabled by default on Maximum Dood and Mod Author)* to SSR Stohastic Reflections. 
+
+***NOTE: SSR Stohastic is enabled by default on Performance Preset***
+
+![](GithubContent/ConfigurationGuide300/ssr-stohastic-toggle.png)
+
+<p float="left">
+    <img src="GithubContent/ConfigurationGuide300/ssr-filtered.jpg" width="49%" />
+    <img src="GithubContent/ConfigurationGuide300/ssr-stohastic.jpg" width="49%" />
+</p>
+
+*Left: SSR Filtered | Right: SSR Stohastic*
+
+Stohastic Reflections are the same as what shipped in 2.x versions and are technically higher quality and more accurate than the filtered SSR. The filtering artifacts from SSR are not present so in motion you won't get any smearing/trails. However, the Stohastic SSR does have it's own tradeoffs...
+
+![](GithubContent/ConfigurationGuide300/ssr-stohastic-noise1.jpg)
+
+In-motion noise can creep into the reflections. Not as extreme as the SSGI noise in 2.x versions but certainly there. Now there is still good news here in that with SSR Stohastic you can increase the amount of rays to reduce the noise during motion. This also of course has the added benifit of improving the quality of the SSR Stohastic Reflections, but comes at a large performance cost.
+
+![](GithubContent/ConfigurationGuide300/ssr-stohastic-category.png)
+
+![](GithubContent/ConfigurationGuide300/ssr-stohastic-rays-prop.png)
+
+<p float="left">
+    <img src="GithubContent/ConfigurationGuide300/ssr-stohastic.jpg" width="49%" />
+    <img src="GithubContent/ConfigurationGuide300/ssr-stohastic-max.jpg" width="49%" />
+</p>
+
+*Left: SSR Stohastic 1 ray per pixel | Right: SSR Stohastic 64 ray per pixel*
+
+*NOTE: If you are pumping the amount of rays I recomend switching to white noise from blue noise for SSR Stohastic. As blue noise will only have the samples converge at a specific point since there is only so many slices in the blue noise texture.*
+
+![](GithubContent/ConfigurationGuide300/ssr-stohastic-white-noies.png)
+
+Now increasing the rays per pixel for SSR Stohastic will impact performance signifcantly. Quality and noise will be dramatically improved but if you don't have the performance headroom for it and are still OCD about noise then there is another option for you.
+
+### Screen Space Reflections (Sharp)
+
+This is the last option for Screen-Space Reflections that you can have with the mod. This does not have any filtering or any noise, and the unfortunate side effect is that it does not support rough/glossy reflections so reflections are always perfectly sharp. Despite that it is the most artifact "free" SSR that you could have.
+
+![](GithubContent/ConfigurationGuide300/ssr-sharp-toggle.png)
+
+<p float="left">
+    <img src="GithubContent/ConfigurationGuide300/ssr-stohastic.jpg" width="49%" />
+    <img src="GithubContent/ConfigurationGuide300/ssr-sharp.jpg" width="49%" />
+</p>
+
+*Left: SSR Stohastic | Right: SSR Sharp*
+
+SSR Sharp reflections are much simpler, and quite similar to how the original game does it except coverage is increased *(because fallback reflection quality in the game is quite poor, so have to overcompensate with SSR)* but as mentioned earlier with it being much simpler there is no support for "glossy/blurry" reflections for rough materials. With rougher surfaces the intensity of these reflections are reduced to give the impression of a rougher material.
+
+<p float="left">
+    <img src="GithubContent/ConfigurationGuide300/ssr-sharp2.jpg" width="49%" />
+    <img src="GithubContent/ConfigurationGuide300/ssr-filtered2.jpg" width="49%" />
+</p>
+
+*Left: SSR Sharp | Right: SSR Filtered*
+
+Now... despite all of that, if you are not satisfied with the results or any of the alternatives then the only other option is to disable SSR. So pick your poison.
+
+## Flickering Contact Shadows
+
+![](GithubContent/ConfigurationGuide300/contact-shadow-psycho.png)
+
+***On Mod Author Preset*** especially contact shadows have the following property enabled that effectively maxes out the quality/precision of screen-space contact shadows and switches to a per-pixel-step march. The visual uplift from this property is very significant. 
+
+<p float="left">
+    <img src="GithubContent/ConfigurationGuide300/contact-shadow-psycho-off.jpg" width="49%" />
+    <img src="GithubContent/ConfigurationGuide300/contact-shadow-psycho-on.jpg" width="49%" />
+</p>
+
+*Left: Contact Shadows Psycho Quality Off | Contact Shadows Psycho Quality On*
+
+But... just like with any effects it comes with tradeoffs. The increased precision can cause visible flickering/shimmering with shadows from hair especially on characters during motion, or sometimes the environment itself. 
+
+If this is undesired you can disable this property which will undo the max settings for the contact shadows. Relinquishing control back to the following regular properties that you can adjust to refine the quality/look of the contact shadows with reduced shimmering.
+
+![](GithubContent/ConfigurationGuide300/contact-shadow-sun.png)
+
+*Screen Space Contact Shadow Settings for Directional/Sun Light*
+
+![](GithubContent/ConfigurationGuide300/contact-shadow-local.png)
+
+*Screen Space Contact Shadow Settings for Local Lights (Lamps, Flashlights, Torches, Spotlights, etc)*
+
+## Contact Shadows Falloff
+
+Contact Shadows in Performance and Maximum Dood preset have a falloff option enabled by default. ***On Mod Author preset this falloff option is disabled.*** *(The reason being that it reduces the influence of the precise contact shadows in this preset, but the falloff introduces light leaking)*. Despite that it's understandable the downsides that this can create visually.
+
+<p float="left">
+    <img src="GithubContent/ConfigurationGuide300/contact-shadow-falloff-off.jpg" width="49%" />
+    <img src="GithubContent/ConfigurationGuide300/contact-shadow-falloff-on.jpg" width="49%" />
+</p>
+
+*Left: Contact Shadows Falloff Off | Contact Shadows Falloff On*
+
+The falloff is an option where as the contact shadow gets further from it's primary occluder, will drop/fade in intensity the further the contact shadow travels. For integration this works really well transitioning into the regular game shadowmaps, but can introduce light leaking as the shadow does not fully block out light that might bleed through it. 
+
+Despite that, with it off it can give the impression of a flawed and artifacty shadow as it appears incomplete since the contact shadow rays can only travel so far. If you prefer to have the falloff on then this is how you can re-enable.
+
+![](GithubContent/ConfigurationGuide300/contact-shadow-category.png)
+
+![](GithubContent/ConfigurationGuide300/contact-shadow-fallof-props.png)
