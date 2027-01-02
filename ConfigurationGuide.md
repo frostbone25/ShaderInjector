@@ -30,6 +30,10 @@
     - [Near Field Fog](#near-field-fog)
     - [Far Field Fog](#far-field-fog)
         - [Skybox Fog Disable](#skybox-fog-disable)
+- [Bloom](#bloom)
+    - [Physical Bloom](#physical-bloom)
+    - [Additive Bloom](#additive-bloom)
+- [Lens Flare / Glare](#lens-flare--glare)
 
 # Guide
 
@@ -394,6 +398,51 @@ Default behavior of far field fog is that increased density will obscure the sky
 </p>
 
 *Left: Mod Author Preset with Far Fog Density 8 | Right: Mod Author Preset with Far Fog Density 8 with Skybox Fog Disabled*
+
+# Bloom
+
+![](GithubContent/ConfigurationGuide300/bloom-category.png)
+
+Bloom controls. Can be enabled or disabled. Compositing can be changed to Physical/Additive with controls over it's intensity. By default on Performance and Maximum Dood bloom uses the original game behavior, but in Mod Author bloom is set to Physical Bloom compositing with intensity turned up a bit for a more natural final image.
+
+![](GithubContent/ConfigurationGuide300/bloom-props.png)
+
+## Physical Bloom
+
+Bloom is composited into the final image in an energy conserving manner. So highlights don't become brighter compared to an additive composite, giving a softer and more naturalistic image.
+
+<p float="left">
+    <img src="GithubContent/ConfigurationGuide300/bloom-default.jpg" width="49%" />
+    <img src="GithubContent/ConfigurationGuide300/bloom-physical.jpg" width="49%" />
+</p>
+
+*Left: Mod Author Preset with Default Bloom | Right: Mod Author Preset with Physical Bloom and Intensity Boosted for Demonstration*
+
+## Additive Bloom
+
+Bloom is composited into the final image using a classic add. Tradditional bloom approach, but highlights will become brighter compared to the physical composite. The upside is image can appear to retain it's sharpness.
+
+<p float="left">
+    <img src="GithubContent/ConfigurationGuide300/bloom-default.jpg" width="49%" />
+    <img src="GithubContent/ConfigurationGuide300/bloom-additive.jpg" width="49%" />
+</p>
+
+*Left: Mod Author Preset with Default Bloom | Right: Mod Author Preset with Additive Bloom and Intensity Boosted for Demonstration*
+
+# Lens Flare / Glare
+
+![](GithubContent/ConfigurationGuide300/glare-category.png)
+
+Lens Flare, or Glare. This is an 8 pointed per-pixel starburst lens flare that gives you extra pizzazz to the final rendered image! By default on Performance and Maximum Dood has this disabled, but Mod Author has this enabled at low intensity.
+
+![](GithubContent/ConfigurationGuide300/glare-props.png)
+
+<p float="left">
+    <img src="GithubContent/ConfigurationGuide300/glare-off.jpg" width="49%" />
+    <img src="GithubContent/ConfigurationGuide300/glare-on.jpg" width="49%" />
+</p>
+
+*Left: Mod Author Preset with Glare Off | Right: Mod Author Preset with Glare On with Intensity Boosted for Demonstration*
 
 # Visual Blemishes
 
