@@ -17,6 +17,8 @@ Fortunately that is what this guide is here to help with!
     - [Preset: Maximum Dood](#preset-maximum-dood)
     - [Preset: Mod Author](#preset-mod-author)
 
+<hr>
+
 ## Presets
 
 <p float="left">
@@ -71,16 +73,24 @@ This is my own personal preset *(hence Mod Author)* that is tuned for my prefere
 
 ***The larger amount of visual enhancements over Maximum Dood does make this preset more demanding performance wise***, but also some of these enhancements can be prone to visual flaws and blemishes to the final image. *(More flickers/noise/artifacts in the final image, or other potential visual bugs)*.
 
+<hr>
+
+## Brightness
+
+If you are not satisfied with Image Brightness, either it's too bright or too dark then this section is for you. The final rendered image "brightness" issues many players have can be attributed to many things *(i.e. The actual Exposure effects, corrections to lighting/reflection accuracy that can leaves certain areas darker than the original, etc.)
+
+- [HDR](#hdr)
+- [Automatic Exposure](#automatic-exposure)
+- [Local Exposure](#local-exposure)
+- [Lighting](#lighting)
+- [Image Adjustments: Brightness](#image-adjustments-brightness)
+
 #### HDR
 
 By default HDR post process shader variants are be used when it is enabled in your game. The settings for adjusting it are located here in this category.
 
 ![](GithubContent/ConfigurationGuide300/hdr-category.png)
 ![](GithubContent/ConfigurationGuide300/hdr-props.png)
-
-## Brightness
-
-If you are not satisfied with Image Brightness, either it's too bright or too dark then this section is for you. The final rendered image "brightness" issues many players have can be attributed to many things *(i.e. The actual Exposure effects, corrections to lighting/reflection accuracy that can leaves certain areas darker than the original, etc.)
 
 #### Automatic Exposure
 
@@ -116,6 +126,8 @@ In the lighting category these are controls over the different lighting aspects 
 
 In the Image Adjustments category there are controls over overall image brightness, gamma, and contrast that you can adjust to suit your needs.
 
+<hr>
+
 ## Color
 
 #### Saturation
@@ -143,12 +155,39 @@ If the image is too cold *(blue)* for you, you can increase the white balance va
 
 *Left: Mod Author Preset with Warmer White Balance Adjustment | Right: Mod Author Preset with Colder White Balance Adjustment*
 
+<hr>
+
 ## Vignette
+
+- [Original Game Vignette](#original-game-vignette)
+- [Graduated ND Filter](#graduated-nd-filter)
 
 #### Original Game Vignette
 
+![](GithubContent/ConfigurationGuide300/vignette-category.png)
+
 The original game uses a more common radial vignette darkening corners of the image. Enabled by default on Performance preset; disabled on Maximum Dood and Mod Author.
+
+![](GithubContent/ConfigurationGuide300/vignette-props.png)
+
+<p float="left">
+    <img src="GithubContent/ConfigurationGuide300/grad-nd-off.jpg" width="49%" />
+    <img src="GithubContent/ConfigurationGuide300/vignette-on.jpg" width="49%" />
+</p>
+
+*Left: Mod Author Preset with Vignette Off | Right: Mod Author Preset with Vignette On*
 
 #### Graduated ND Filter
 
-On Mod Author this is on by default. This is a filter based on [actual filters within photography](https://en.wikipedia.org/wiki/Graduated_neutral-density_filter) that are used to knock down the exposure often of skies or top portions of an image. You have control over how much it can drop the exposure, how sharp/soft the gradient can be and how high or low the gradient starts.
+![](GithubContent/ConfigurationGuide300/grad-nd-category.png)
+
+***On Mod Author this is on by default.*** This is a filter based on [actual filters within photography](https://en.wikipedia.org/wiki/Graduated_neutral-density_filter) that are used to knock down the exposure often of skies or top portions of an image. You have control over how much it can drop the exposure, how sharp/soft the gradient can be and how high or low the gradient starts.
+
+![](GithubContent/ConfigurationGuide300/grad-nd-props.png)
+
+<p float="left">
+    <img src="GithubContent/ConfigurationGuide300/grad-nd-off.jpg" width="49%" />
+    <img src="GithubContent/ConfigurationGuide300/grad-nd-on.jpg" width="49%" />
+</p>
+
+*Left: Mod Author Preset with Graduated ND Off | Right: Mod Author Preset with Graduated ND On*
