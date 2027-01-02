@@ -6,9 +6,9 @@
 
 This is a configuration guide to help assist you with any tweaks you wish to make, either to fix problems or blemishes with the existing presets, or for building your own preset.
 
-**IMPORTANT NOTE:** that Shader Injector is designed to be standalone, not combo'd with ReShade. You can run both together, and ReShade does offer a wealth of image effects and filters over Shader Injector but it's critical to note that you don't need to have ReShade if you want to make any adjustments to the image rendered by Shader Injector. This is because many of the effects within Shader Injector that you add are already implemented and integrated properly within the Rendering Pipeline of the game. If further adjustments are needed to the final image the mod also already offers a suite of tools and effects natively that you can adjust/enable to make it exactly how you want it to be. 
+**IMPORTANT NOTE 1:** that Shader Injector is designed to be standalone, not combo'd with ReShade. You can run both together, and ReShade does offer a wealth of image effects and filters over Shader Injector but it's critical to note that you don't need to have ReShade if you want to make any adjustments to the image rendered by Shader Injector. This is because many of the effects within Shader Injector that you add are already implemented and integrated properly within the Rendering Pipeline of the game. If further adjustments are needed to the final image the mod also already offers a suite of tools and effects natively that you can adjust/enable to make it exactly how you want it to be. Fortunately that is what this guide is here to help with!
 
-Fortunately that is what this guide is here to help with!
+**IMPORTANT NOTE 2:** Any changes to configuration applies across the whole game. So beware that tweaks made to a certain area might not look as good when you are in another area. All presets have been intentionally tuned/tweaked to look the best across a wide variety of areas.
 
 #### Contents
 
@@ -136,11 +136,39 @@ This functions almost like inverse bloom, and retains contrast in many areas but
 
 ## Lighting
 
+![](GithubContent/ConfigurationGuide300/lighting-category.png)
+
 In the lighting category these are controls over the different lighting aspects of the games rendering. For instance you can boost the directional light *(sun)* intensity, or the intensity of local lights *(lamps, flashlights, torches, etc.)*, or the intensity of the baked ambient lighting or reflections.
+
+![](GithubContent/ConfigurationGuide300/lighting-props.png)
+
+<p float="left">
+    <img src="GithubContent/ConfigurationGuide300/lighting-default.jpg" width="32%" />
+    <img src="GithubContent/ConfigurationGuide300/lighting-sun.jpg" width="32%" />
+    <img src="GithubContent/ConfigurationGuide300/lighting-sun-amb.jpg" width="32%" />
+</p>
+
+*Left: Lighting Defaults*
+*Middle: Directional/Sun Brightness Boosted to 2.25*
+*Right: Directional/Sun Brightness Boosted to 2.25 + Ambient Irradiance/Radiance Brightness boosted 3.0*
+
+***Author Tip:*** *If you are wanting to boost/brighten shadows I recomend intensifying both the AMBIENT_IRRADIANCE and AMBIENT_RADIANCE as these control the intensity of the game's baked global illumination directly and looks better. AMBIENT_TOTAL boosts the entire ambient lighting term including reflections and even SSGI which might make it look funky in certain conditions.*
 
 ## Image Adjustments: Brightness
 
-In the Image Adjustments category there are controls over overall image brightness, gamma, and contrast that you can adjust to suit your needs.
+![](GithubContent/ConfigurationGuide300/image-adjust-category.png)
+
+In the Image Adjustments category there are controls over overall image brightness, gamma, and contrast that you can adjust to suit your needs. By default none of the presets make any adjustments to brightness/contrast/gamma/etc. 
+
+![](GithubContent/ConfigurationGuide300/image-adjust-props.png)
+
+<p float="left">
+    <img src="GithubContent/ConfigurationGuide300/image-adjust-none.jpg" width="32%" />
+    <img src="GithubContent/ConfigurationGuide300/image-adjust-brightness.jpg" width="32%" />
+    <img src="GithubContent/ConfigurationGuide300/image-adjust-gamma.jpg" width="32%" />
+</p>
+
+*Left: No Image Adjustments | Middle: Brightness set to 1 | Right: Gamma set to 1.4*
 
 # Color
 
