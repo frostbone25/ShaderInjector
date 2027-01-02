@@ -328,11 +328,11 @@ namespace HookD3D12
 			gFrameContexts = new FrameContext[gBufferCount];
 			ZeroMemory(gFrameContexts, sizeof(FrameContext) * gBufferCount);
 
-			//Create command allocator for each frame
+			//Create a command allocator for each overlay drawing that can be in flight
 			//IMPORTANT NOTE: this seems to pass fortunately, it doesn't fail
-			for (UINT i = 0; i < gBufferCount; ++i)
+			for (OverlayDrawSlot& drawSlot : gOverlayDrawSlots)
 			{
-				if (FAILED(gDevice->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&gFrameContexts[i].commandAllocator))))
+				if (!drawSlot.commandAllocator && FAILED(gDevice->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&drawSlot.commandAllocator))))
 				{
 					ShaderInjectorGUI::WriteToRuntimeLogError("HookD3D12->HandlePresentD3D12: CreateCommandAllocator fail");
 					return CallOriginalPresent();
@@ -391,7 +391,8 @@ namespace HookD3D12
 			ImGui_ImplDX12_InitInfo imguiInitialization;
 			imguiInitialization.Device = gDevice;
 			imguiInitialization.CommandQueue = gCommandQueue;
-			imguiInitialization.NumFramesInFlight = static_cast<int>(gBufferCount);
+			//ImGui moves to its next set of buffers with every drawing, as the slots do, so both are free at the same time.
+			imguiInitialization.NumFramesInFlight = static_cast<int>(overlayDrawSlotCount);
 			imguiInitialization.RTVFormat = desc.BufferDesc.Format;
 			imguiInitialization.SrvDescriptorHeap = gHeapSRV;
 			imguiInitialization.SrvDescriptorAllocFn = AllocateOverlayDescriptor;
@@ -556,23 +557,25 @@ namespace HookD3D12
 
 			FrameContext& ctx = gFrameContexts[frameIdx];
 
-			if (!ctx.commandAllocator || !ctx.renderTargetResource)
+			OverlayDrawSlot& drawSlot = gOverlayDrawSlots[gNextOverlayDrawSlot];
+
+			if (!drawSlot.commandAllocator || !ctx.renderTargetResource)
 			{
 				ImGui::EndFrame();
 				return CallOriginalPresent();
 			}
 
 			//Each allocator can only be reset after the GPU has completed the overlay
-			//submission that used that specific back buffer.
+			//submission that used it. The slots are used in turn, so the next one is the oldest.
 			bool canRender = true;
 
 			if (!gOverlayFence || !gFenceEvent)
 			{
 				//Missing synchronization objects, skip waiting
 			}
-			else if (ctx.fenceValue != 0 && gOverlayFence->GetCompletedValue() < ctx.fenceValue)
+			else if (drawSlot.fenceValue != 0 && gOverlayFence->GetCompletedValue() < drawSlot.fenceValue)
 			{
-				HRESULT hr = gOverlayFence->SetEventOnCompletion(ctx.fenceValue, gFenceEvent);
+				HRESULT hr = gOverlayFence->SetEventOnCompletion(drawSlot.fenceValue, gFenceEvent);
 
 				if (SUCCEEDED(hr))
 				{
@@ -605,7 +608,7 @@ namespace HookD3D12
 			}
 
 			//Reset allocator and command list using frame-specific allocator
-			HRESULT hr = ctx.commandAllocator->Reset();
+			HRESULT hr = drawSlot.commandAllocator->Reset();
 
 			if (FAILED(hr))
 			{
@@ -616,7 +619,7 @@ namespace HookD3D12
 
 			if (!gCommandList)
 			{
-				hr = gDevice->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, ctx.commandAllocator, nullptr, IID_PPV_ARGS(&gCommandList));
+				hr = gDevice->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, drawSlot.commandAllocator, nullptr, IID_PPV_ARGS(&gCommandList));
 
 				if (FAILED(hr))
 				{
@@ -628,7 +631,7 @@ namespace HookD3D12
 				gCommandList->Close();
 			}
 
-			hr = gCommandList->Reset(ctx.commandAllocator, nullptr);
+			hr = gCommandList->Reset(drawSlot.commandAllocator, nullptr);
 
 			if (FAILED(hr))
 			{
@@ -651,6 +654,7 @@ namespace HookD3D12
 
 			ImGui::Render();
 			ImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), gCommandList);
+			gNextOverlayDrawSlot = (gNextOverlayDrawSlot + 1) % overlayDrawSlotCount;
 
 			//Transition back to present
 			barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
@@ -682,7 +686,7 @@ namespace HookD3D12
 
 					if (SUCCEEDED(hr))
 					{
-						ctx.fenceValue = submittedFenceValue;
+						drawSlot.fenceValue = submittedFenceValue;
 						++gOverlaySubmissionCount;
 
 						if (gOverlaySubmissionCount == 1)

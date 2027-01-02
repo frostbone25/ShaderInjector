@@ -81,17 +81,21 @@ namespace HookD3D12
 					gFrameContexts[i].renderTargetResource->Release();
 					gFrameContexts[i].renderTargetResource = nullptr;
 				}
-
-				if (gFrameContexts[i].commandAllocator)
-				{
-					gFrameContexts[i].commandAllocator->Release();
-					gFrameContexts[i].commandAllocator = nullptr;
-				}
 			}
 
 			delete[] gFrameContexts;
 			gFrameContexts = nullptr;
 		}
+
+		for (OverlayDrawSlot& drawSlot : gOverlayDrawSlots)
+		{
+			if (drawSlot.commandAllocator)
+				drawSlot.commandAllocator->Release();
+
+			drawSlot = {};
+		}
+
+		gNextOverlayDrawSlot = 0;
 
 		if (gHeapRTV)
 		{
