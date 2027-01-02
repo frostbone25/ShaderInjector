@@ -663,6 +663,9 @@ namespace ShaderConfiguration
 
 int main()
 {
+	//compile workers run at the lowest thread priority, so on a busy computer they may not start before a check gives up.
+	SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
+
 	try
 	{
 		TestCancellationRemovesQueuedAndDeferredWork();
