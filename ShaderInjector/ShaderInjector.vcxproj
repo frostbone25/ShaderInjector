@@ -711,7 +711,7 @@
   </ItemGroup>
   <!--the DXP static SDK is too large to commit; it is downloaded from the pinned release once per version.-->
   <PropertyGroup>
-    <DxpVersion>0.8.2</DxpVersion>
+    <DxpVersion>0.13.1</DxpVersion>
     <DxpAsset>DirectXShaderPatcher-ninja-x64-static.zip</DxpAsset>
     <DxpReleaseUrl>https://github.com/Izueh/DirectXShaderPatcher/releases/download/v$(DxpVersion)</DxpReleaseUrl>
     <DxpDir>$(MSBuildProjectDirectory)\packages\DirectXShaderPatcher\$(DxpVersion)\</DxpDir>

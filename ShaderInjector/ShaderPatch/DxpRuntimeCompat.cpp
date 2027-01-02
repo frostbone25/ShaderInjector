@@ -1,5 +1,5 @@
 //DxpRuntimeCompat.cpp
-//the prebuilt DirectXShaderPatcher library was compiled with v145 and calls three C++ library helpers that the
+//the prebuilt DirectXShaderPatcher library was compiled with v145 and calls four C++ library helpers that the
 //v143 library does not have. they are supplied here so this DLL can be built with v143; v145 has its own.
 #if defined(_MSC_VER) && _MSC_VER < 1950
 #include <algorithm>
@@ -30,6 +30,12 @@ extern "C"
 				return static_cast<size_t>(current - begin);
 		}
 		return static_cast<size_t>(-1);
+	}
+
+	//removes consecutive duplicate 32-bit values and returns the new end.
+	void* __stdcall __std_unique_4(void* first, void* last) noexcept
+	{
+		return std::unique(static_cast<uint32_t*>(first), static_cast<uint32_t*>(last));
 	}
 }
 #endif

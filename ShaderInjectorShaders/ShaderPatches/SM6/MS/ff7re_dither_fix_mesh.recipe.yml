@@ -1,0 +1,74 @@
+# FF7 Rebirth's mesh shader foliage: a stable layer key for the pixel shader's opacity dither (PS/ff7re_dither_fix).
+# TEXCOORD0 carries the material index in its high 12 bits, and the low 20 bits of the meshlet's index in the culled list, which no
+# pixel shader reads and which changes from frame to frame. These 20 bits become a hash of the plant (index in the placement buffer),
+# its meshlet (index in the mesh) and the vertex: the same triangle keeps its key for as long as its LOD stays.
+version: 1
+meta:
+  name: FF7 Rebirth Dithering Fix (Experimental)
+  description: Gives the overlapping leaves of mesh shader foliage a stable key for their own dithering.
+  default_enabled: true
+  visibility: release
+steps:
+  - kind: apply_rule
+    name: culled_index
+    required: false
+    rewrite_mode: none
+    match_mode: first
+    rule:
+      name: culled_index_rule
+      match:
+        - opcode: or
+          operands:
+            - index: 0
+              kind: call
+              instruction:
+                opcode: and
+                operands:
+                  - index: 0
+                    kind: call
+                    instruction:
+                      opcode: add
+                      operands:
+                        - index: 0
+                          kind: call
+                          instruction:
+                            opcode: shl
+                            operands:
+                              - {index: 1, kind: constant, component_type: I32, constant_int_values: [20]}
+                        - index: 1
+                          kind: call
+                          capture: packed_instance
+                          instruction:
+                            opcode: extractvalue
+                            extract_index: 1
+                            operands:
+                              - {index: 0, kind: call, capture: batched_meshlet, instruction: {opcode: BufferLoad}}
+                  - {index: 1, kind: constant, component_type: I32, constant_int_values: [-1048576]}
+            - index: 1
+              kind: call
+              capture: culled_bits
+              instruction:
+                opcode: and
+                operands:
+                  - {index: 1, kind: constant, component_type: I32, constant_int_values: [1048575]}
+  - kind: apply_rule
+    name: stable_key
+    condition: {is: culled_index}
+    rewrite_mode: replace
+    match_mode: first
+    rule:
+      name: stable_key_rule
+      match:
+        - {opcode: and, match_capture: culled_bits}
+      emit:
+        - {name: packed_meshlet, aggregate: batched_meshlet, extract_index: 0}
+        - {opcode: and, name: instance, result_component_type: I32, operands: [{index: 0, capture: packed_instance}, {index: 1, kind: constant, constant_int_values: [1048575]}]}
+        - {opcode: and, name: meshlet, result_component_type: I32, operands: [{index: 0, capture: packed_meshlet}, {index: 1, kind: constant, constant_int_values: [16777215]}]}
+        - {opcode: ThreadIdInGroup, name: vertex, result_component_type: I32, operands: [{index: 1, kind: constant, component_type: I32, constant_int_values: [0]}]}
+        - {opcode: mul, name: instance_key, result_component_type: I32, operands: [{index: 0, capture: instance}, {index: 1, kind: constant, constant_int_values: [1597334677]}]}
+        - {opcode: mul, name: meshlet_key, result_component_type: I32, operands: [{index: 0, capture: meshlet}, {index: 1, kind: constant, constant_int_values: [668265263]}]}
+        - {opcode: mul, name: vertex_key, result_component_type: I32, operands: [{index: 0, capture: vertex}, {index: 1, kind: constant, constant_int_values: [374761393]}]}
+        - {opcode: add, name: plant_key, result_component_type: I32, operands: [{index: 0, capture: instance_key}, {index: 1, capture: meshlet_key}]}
+        - {opcode: add, name: key, result_component_type: I32, operands: [{index: 0, capture: plant_key}, {index: 1, capture: vertex_key}]}
+        - {opcode: lshr, name: high_bits, result_component_type: I32, operands: [{index: 0, capture: key}, {index: 1, kind: constant, constant_int_values: [12]}]}
+        - {opcode: and, name: key_bits, result_component_type: I32, replace_captured: culled_bits, operands: [{index: 0, capture: high_bits}, {index: 1, kind: constant, constant_int_values: [1048575]}]}
