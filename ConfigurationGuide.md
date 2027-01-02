@@ -16,8 +16,12 @@ Fortunately that is what this guide is here to help with!
     - [Preset: Performance](#preset-performance)
     - [Preset: Maximum Dood](#preset-maximum-dood)
     - [Preset: Mod Author](#preset-mod-author)
-
-<hr>
+- [Brightness](#brightness)
+    - [HDR](#hdr)
+    - [Automatic Exposure](#automatic-exposure)
+    - [Local Exposure](#local-exposure)
+    - [Lighting](#lighting)
+    - [Image Adjustments: Brightness](#image-adjustments-brightness)
 
 # Presets
 
@@ -73,8 +77,6 @@ This is my own personal preset *(hence Mod Author)* that is tuned for my prefere
 
 ***The larger amount of visual enhancements over Maximum Dood does make this preset more demanding performance wise***, but also some of these enhancements can be prone to visual flaws and blemishes to the final image. *(More flickers/noise/artifacts in the final image, or other potential visual bugs)*.
 
-<hr>
-
 # Brightness
 
 If you are not satisfied with Image Brightness, either it's too bright or too dark then this section is for you. The final rendered image "brightness" issues many players have can be attributed to many things *(i.e. The actual Exposure effects, corrections to lighting/reflection accuracy that can leaves certain areas darker than the original, etc.)
@@ -126,8 +128,6 @@ In the lighting category these are controls over the different lighting aspects 
 
 In the Image Adjustments category there are controls over overall image brightness, gamma, and contrast that you can adjust to suit your needs.
 
-<hr>
-
 # Color
 
 ## Saturation
@@ -154,8 +154,6 @@ If the image is too cold *(blue)* for you, you can increase the white balance va
 </p>
 
 *Left: Mod Author Preset with Warmer White Balance Adjustment | Right: Mod Author Preset with Colder White Balance Adjustment*
-
-<hr>
 
 # Vignette
 
