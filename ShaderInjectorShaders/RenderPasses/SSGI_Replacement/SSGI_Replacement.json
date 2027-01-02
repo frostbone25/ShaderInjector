@@ -68,7 +68,7 @@
     "sourceTextureShaderRegister": 0,
     "sourceTextureRegisterSpace": 0,
     "trackResourceBindings": true,
-    "maximumTrackedDescriptors": 64,
+    "maximumTrackedDescriptors": 1024,
     "inheritedGameBindings": {
         "shaderResources": true,
         "constantBuffers": true
